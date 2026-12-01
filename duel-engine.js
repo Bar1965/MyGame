@@ -11,6 +11,84 @@
   const ctx = canvas.getContext("2d");
   const sound = new DuelSoundEngine();
 
+  // Persistent Battle Scars Layer (cleared on resetMatch)
+  const scarCanvas = document.createElement("canvas");
+  scarCanvas.width = ARENA_SIZE;
+  scarCanvas.height = ARENA_SIZE;
+  const scarCtx = scarCanvas.getContext("2d");
+
+  function clearScars() {
+    scarCtx.clearRect(0, 0, ARENA_SIZE, ARENA_SIZE);
+  }
+
+  function stampScar(kind, x1, y1, x2, y2, color, radius = 48) {
+    scarCtx.save();
+    scarCtx.beginPath();
+    scarCtx.rect(WALL_PAD + 2, WALL_PAD + 2, ARENA_SIZE - WALL_PAD * 2 - 4, ARENA_SIZE - WALL_PAD * 2 - 4);
+    scarCtx.clip();
+    scarCtx.lineCap = "round";
+    if (kind === "line") {
+      scarCtx.globalAlpha = 0.24;
+      scarCtx.strokeStyle = color;
+      scarCtx.lineWidth = Math.max(4, radius * 0.26);
+      scarCtx.beginPath();
+      scarCtx.moveTo(x1, y1);
+      scarCtx.lineTo(x2, y2);
+      scarCtx.stroke();
+      scarCtx.globalAlpha = 0.34;
+      scarCtx.strokeStyle = "#0f172a";
+      scarCtx.lineWidth = 1.6;
+      scarCtx.stroke();
+    } else if (kind === "scorch") {
+      scarCtx.globalAlpha = 0.22;
+      scarCtx.fillStyle = color;
+      scarCtx.beginPath();
+      scarCtx.arc(x1, y1, radius * 0.62, 0, TWO_PI);
+      scarCtx.fill();
+      const g = scarCtx.createRadialGradient(x1, y1, 2, x1, y1, radius);
+      g.addColorStop(0, "rgba(15,23,42,0.44)");
+      g.addColorStop(0.55, "rgba(15,23,42,0.16)");
+      g.addColorStop(1, "rgba(0,0,0,0)");
+      scarCtx.globalAlpha = 1;
+      scarCtx.fillStyle = g;
+      scarCtx.beginPath();
+      scarCtx.arc(x1, y1, radius, 0, TWO_PI);
+      scarCtx.fill();
+      scarCtx.strokeStyle = color;
+      scarCtx.globalAlpha = 0.30;
+      scarCtx.lineWidth = 1.5;
+      for (let k = 0; k < 5; k++) {
+        const a = (k / 5) * TWO_PI + Math.random() * 0.4;
+        scarCtx.beginPath();
+        scarCtx.moveTo(x1 + Math.cos(a) * 6, y1 + Math.sin(a) * 6);
+        scarCtx.lineTo(x1 + Math.cos(a) * radius * 0.72, y1 + Math.sin(a) * radius * 0.72);
+        scarCtx.stroke();
+      }
+    } else if (kind === "crack") {
+      scarCtx.strokeStyle = "#1e293b";
+      scarCtx.globalAlpha = 0.42;
+      scarCtx.lineWidth = 2.1;
+      for (let k = 0; k < 5; k++) {
+        const a = (k - 2) * 0.42 + (x2 || 0);
+        const len = 18 + Math.random() * 24;
+        scarCtx.beginPath();
+        scarCtx.moveTo(x1, y1);
+        const mx = x1 + Math.cos(a + 0.14) * len * 0.55;
+        const my = y1 + Math.sin(a + 0.14) * len * 0.55;
+        scarCtx.lineTo(mx, my);
+        scarCtx.lineTo(mx + Math.cos(a - 0.18) * len * 0.5, my + Math.sin(a - 0.18) * len * 0.5);
+        scarCtx.stroke();
+      }
+      scarCtx.strokeStyle = color;
+      scarCtx.globalAlpha = 0.25;
+      scarCtx.lineWidth = 1.2;
+      scarCtx.beginPath();
+      scarCtx.arc(x1, y1, 14, 0, TWO_PI);
+      scarCtx.stroke();
+    }
+    scarCtx.restore();
+  }
+
   let DPR = 1;
   function setupCanvas() {
     DPR = Math.min(window.devicePixelRatio || 1, 2);
@@ -169,17 +247,22 @@
     impactBoltSeeds: [],
     blackFlashCooldown: 0,
     overdriveZoneShown: false,
+    finalShowdownTriggered: false,
     secretBanner: null, // { text, color, life, maxLife }
     duelAlertTimer: 0,
     hudDirty: false,
+    cam: { x: ARENA_SIZE * 0.5, y: ARENA_SIZE * 0.5, zoom: 1 },
 
     clash: {
       active: false,
       timer: 0,
-      duration: 3.2,
+      duration: 2.2,
       balance: 0, // -1 (P1 loses) to +1 (P1 wins)
       resolvedWinner: null,
       tickAudioTimer: 0,
+      midX: ARENA_SIZE * 0.5,
+      midY: ARENA_SIZE * 0.5,
+      axisAng: 0,
     },
 
     fighters: [],
@@ -479,6 +562,16 @@
       secretCooldown: 0,
       miracleUsed: false,
 
+      // Movement State Machine & Kinetic Combat
+      moveState: "stalk",
+      moveTimer: 0.75 + Math.random() * 0.55,
+      strafeDir: Math.random() < 0.5 ? 1 : -1,
+      dashAngle: 0,
+      spinBoostTimer: 0,
+      knockedTimer: 0,
+      knockbackResistTimer: 0,
+      warpBlinked: false,
+
       // Cooldowns & FX
       parryCooldown: 0,
       hitCooldown: 0,
@@ -560,10 +653,16 @@
     state.impactFrameTimer = 0;
     state.blackFlashCooldown = 0;
     state.overdriveZoneShown = false;
+    state.finalShowdownTriggered = false;
     state.secretBanner = null;
     state.duelAlertTimer = 0;
     state.hudDirty = false;
-    state.clash = { active: false, timer: 0, duration: 3.2, balance: 0, resolvedWinner: null, tickAudioTimer: 0 };
+    state.cam = { x: ARENA_SIZE * 0.5, y: ARENA_SIZE * 0.5, zoom: 1 };
+    state.clash = {
+      active: false, timer: 0, duration: 2.2, balance: 0, resolvedWinner: null, tickAudioTimer: 0,
+      midX: ARENA_SIZE * 0.5, midY: ARENA_SIZE * 0.5, axisAng: 0,
+    };
+    clearScars();
 
     state.bumpers = state.mods.bumpers
       ? [
@@ -669,6 +768,7 @@
     }));
 
     spawnImpact(x, y, "#ef4444", 66, 12);
+    stampScar("scorch", x, y, 0, 0, "#ef4444", 54);
     state.shockwaves.push({ x, y, r: 16, maxR: 150, color: "#dc2626", life: 0.34, maxLife: 0.34 });
     spawnParticles(x, y, "#f43f5e", 18, 420, true);
     spawnText(x, y - 24, "BLACK FLASH!", "#fde047", 1.25);
@@ -752,16 +852,14 @@
         f.condCount = 0;
         f.pierceBonus = Math.min(0.64, f.pierceBonus + 0.08);
         const a = Math.atan2(opp.y - f.y, opp.x - f.x);
-        state.beams.push({
-          x1: opp.x - Math.cos(a + 0.65) * 70, y1: opp.y - Math.sin(a + 0.65) * 70,
-          x2: opp.x + Math.cos(a + 0.65) * 70, y2: opp.y + Math.sin(a + 0.65) * 70,
-          color: "#f43f5e", width: 5, life: 0.24, maxLife: 0.24,
-        });
-        state.beams.push({
-          x1: opp.x - Math.cos(a - 0.65) * 70, y1: opp.y - Math.sin(a - 0.65) * 70,
-          x2: opp.x + Math.cos(a - 0.65) * 70, y2: opp.y + Math.sin(a - 0.65) * 70,
-          color: "#fda4af", width: 5, life: 0.24, maxLife: 0.24,
-        });
+        const cx1 = opp.x - Math.cos(a + 0.65) * 70, cy1 = opp.y - Math.sin(a + 0.65) * 70;
+        const cx2 = opp.x + Math.cos(a + 0.65) * 70, cy2 = opp.y + Math.sin(a + 0.65) * 70;
+        const dx1 = opp.x - Math.cos(a - 0.65) * 70, dy1 = opp.y - Math.sin(a - 0.65) * 70;
+        const dx2 = opp.x + Math.cos(a - 0.65) * 70, dy2 = opp.y + Math.sin(a - 0.65) * 70;
+        state.beams.push({ x1: cx1, y1: cy1, x2: cx2, y2: cy2, color: "#f43f5e", width: 5, life: 0.24, maxLife: 0.24 });
+        state.beams.push({ x1: dx1, y1: dy1, x2: dx2, y2: dy2, color: "#fda4af", width: 5, life: 0.24, maxLife: 0.24 });
+        stampScar("line", cx1, cy1, cx2, cy2, "#f43f5e", 22);
+        stampScar("line", dx1, dy1, dx2, dy2, "#fda4af", 18);
         const cleaveDmg = isAwake ? 20 : 15;
         applyDamage(f, opp, cleaveDmg, opp.x, opp.y, opp.x - f.x, opp.y - f.y, false, isAwake ? 1.0 : f.pierceBonus, "skill");
         if (isAwake && opp.alive) opp.bleedTimer = 3.0;
@@ -807,6 +905,7 @@
         const bx2 = f.x + Math.cos(ang) * 460;
         const by2 = f.y + Math.sin(ang) * 460;
         state.beams.push({ x1: f.x, y1: f.y, x2: bx2, y2: by2, color: "#facc15", width: 9, life: 0.28, maxLife: 0.28 });
+        stampScar("line", f.x, f.y, bx2, by2, "#facc15", 32);
         if (distPointToSeg(opp.x, opp.y, f.x, f.y, bx2, by2) <= opp.radius + 16) {
           applyDamage(f, opp, isAwake ? 22 : 16, opp.x, opp.y, Math.cos(ang), Math.sin(ang), false, 0.4, "skill");
           if (isAwake && opp.alive) opp.burnTimer = 2.8;
@@ -847,8 +946,26 @@
       target.shield = Math.max(target.shield, target.id === "aegis" ? 24 : 18);
       target.comebackMul = Math.min(1.30, target.comebackMul + 0.12);
       target.tension = Math.min(100, target.tension + 20);
+      stampScar("crack", target.x, target.y, Math.random() * TWO_PI, 0, target.color, 34);
+      if (target.phaseStage === 2) {
+        target.weaponReach = Math.round(target.weaponReach * 1.08);
+        target.knockbackResistTimer = 2.2;
+      }
       if (target.id === "tempest" && target.phaseStage >= 3 && target.weaponAngles.length < 4) {
         target.weaponAngles = [0, Math.PI * 0.5, Math.PI, Math.PI * 1.5];
+      }
+
+      const oppFinal = state.fighters.find((f) => f !== target && f.alive);
+      if (oppFinal && target.phasesLeft === 1 && oppFinal.phasesLeft === 1 && !state.finalShowdownTriggered) {
+        state.finalShowdownTriggered = true;
+        state.hitStop = Math.max(state.hitStop, 0.05);
+        for (const pf of state.fighters) {
+          if (!pf.alive) continue;
+          pf.baseSpeed *= 1.10;
+          pf.ultMul *= 1.25;
+        }
+        triggerSecretBanner("FINAL SHOWDOWN // LAST PHASE!", "#fde047");
+        pushKillFeed("⚡ FINAL SHOWDOWN — BOTH FIGHTERS IN FINAL PHASE!");
       }
 
       state.projectiles = state.projectiles.filter((p) => p.owner === target); // clean hostile projectiles on phase shatter
@@ -918,11 +1035,19 @@
     const timeRamp = state.elapsed >= 45 ? 1 + (state.elapsed - 45) * 0.085 : 1.0;
     let dmg = rawAmt * timeRamp;
     let isCrit = false;
+    let consumedWarp = false;
 
     if (attacker && attacker !== target && (isMelee || sourceKind === "proj" || sourceKind === "skill")) {
       const overdriveMul = attacker.overdriveTimer > 0 ? 1.35 : 1.0;
       const stageMul = attacker.phaseStage === 3 ? 1.16 : attacker.phaseStage === 2 ? 1.08 : 1.0;
       dmg *= overdriveMul * stageMul;
+
+      if (attacker.id === "abyss" && attacker.warpReady && isMelee) {
+        attacker.warpReady = false;
+        attacker.warpBlinked = false;
+        consumedWarp = true;
+        dmg *= 1.60;
+      }
 
       if (sourceKind !== "dot") {
         let critChance = (attacker.baseCritRate || 12) / 100;
@@ -963,10 +1088,10 @@
       }
     }
 
-    // ABYSS Warp Strike 40% Lifesteal
-    if (attacker && attacker.id === "abyss" && attacker.warpReady && isMelee) {
-      attacker.warpReady = false;
+    // ABYSS Warp Strike 40% Lifesteal (bonus +60% damage applied above)
+    if (consumedWarp) {
       applyHeal(attacker, Math.round(hpDmg * 0.40), true);
+      spawnText(hitX, hitY - 26, "WARP STRIKE!", "#c084fc", 1.10);
     }
 
     // Check Last Stand Miracle before lethal phase break (never cancels Center Force Clash finisher!)
@@ -1029,10 +1154,14 @@
     // Knockback
     const len = Math.hypot(kbDirX, kbDirY) || 1;
     const kbAng = Math.atan2(kbDirY, kbDirX);
-    const kbAmt = (attacker ? attacker.knockback : 140) * (target.id === "aegis" && target.phaseStage >= 3 ? 0.45 : 1.0);
+    const heavyHit = isCrit || hpDmg >= 14 || sourceKind === "clash" || sourceKind === "skill";
+    const baseKb = attacker ? attacker.knockback : 140;
+    let kbAmt = baseKb * (heavyHit ? 1.45 : 1.0) * (target.id === "aegis" && target.phaseStage >= 3 ? 0.45 : 1.0);
+    if (target.knockbackResistTimer > 0 && !heavyHit) kbAmt *= 0.45;
     if (sourceKind !== "dot") {
       target.vx += (kbDirX / len) * kbAmt;
       target.vy += (kbDirY / len) * kbAmt;
+      if (heavyHit) target.knockedTimer = Math.max(target.knockedTimer, 0.40);
     }
 
     // VFX + Sakurai Hitstop
@@ -1066,27 +1195,38 @@
     const [p1, p2] = state.fighters;
     if (!p1 || !p2 || !p1.alive || !p2.alive) return;
 
-    // Clear stale arena projectiles & wells during center Force Clash
+    // Clear stale arena projectiles & wells during In-Place Blade Storm Clash
     state.projectiles = [];
     state.wells = [];
     state.clashes += 1;
-    state.clash.active = true;
-    state.clash.timer = 0;
-    state.clash.duration = 2.5;
-    state.clash.balance = (Math.random() - 0.5) * 0.25;
-    state.clash.resolvedWinner = null;
-    state.clash.tickAudioTimer = 0;
 
-    p1.tension = 0;
-    p2.tension = 0;
-    p1.overcharged = false;
-    p2.overcharged = false;
+    const cl = state.clash;
+    const pad = state.wallInset + Math.max(p1.radius, p2.radius) + 42;
+    cl.active = true;
+    cl.timer = 0;
+    cl.duration = 2.2;
+    cl.balance = (Math.random() - 0.5) * 0.25;
+    cl.resolvedWinner = null;
+    cl.tickAudioTimer = 0;
+    cl.midX = clamp((p1.x + p2.x) * 0.5, pad, ARENA_SIZE - pad);
+    cl.midY = clamp((p1.y + p2.y) * 0.5, pad, ARENA_SIZE - pad);
+    const cdx = p2.x - p1.x;
+    const cdy = p2.y - p1.y;
+    cl.axisAng = Math.hypot(cdx, cdy) > 1 ? Math.atan2(cdy, cdx) : 0;
+
+    p1.tension = 0; p2.tension = 0;
+    p1.overcharged = false; p2.overcharged = false;
+    p1.vx = 0; p1.vy = 0;
+    p2.vx = 0; p2.vy = 0;
+    p1.moveState = "recover"; p1.moveTimer = 0.22;
+    p2.moveState = "recover"; p2.moveTimer = 0.22;
 
     state.hitStop = Math.max(state.hitStop, 0.05);
     triggerShake(10, 0.22);
     sound.playClashBurst();
-    triggerAlertBanner(forced ? "⚡ DIRECTOR CLASH ENGAGED!" : "⚡ CENTER FORCE CLASH!");
-    pushKillFeed(`⚡ ${p1.name} vs ${p2.name} FORCE CLASH!`);
+    spawnRipple(cl.midX, cl.midY, "#fde047", 72);
+    triggerAlertBanner(forced ? "⚡ DIRECTOR CLASH ENGAGED!" : "⚡ BLADE STORM CLASH!");
+    pushKillFeed(`⚡ ${p1.name} vs ${p2.name} BLADE STORM CLASH!`);
     if (ui.parryPill) ui.parryPill.textContent = `${state.parries} Parries • ${state.clashes} Clashes`;
     syncTransport();
   }
@@ -1094,52 +1234,91 @@
   function stepClash(dt) {
     const cl = state.clash;
     const [p1, p2] = state.fighters;
-    const cx = ARENA_SIZE / 2;
-    const cy = ARENA_SIZE / 2;
+    const pad = state.wallInset + Math.max(p1.radius, p2.radius) + 26;
+    const ux = Math.cos(cl.axisAng);
+    const uy = Math.sin(cl.axisAng);
+    const halfSep = (p1.radius + p2.radius + 12) * 0.5;
     cl.timer += dt;
 
-    // Position fighters dramatically on left & right of center struggle
-    p1.x += (cx - 145 - p1.x) * Math.min(1, dt * 8);
-    p1.y += (cy - p1.y) * Math.min(1, dt * 8);
-    p2.x += (cx + 145 - p2.x) * Math.min(1, dt * 8);
-    p2.y += (cy - p2.y) * Math.min(1, dt * 8);
-
-    const spin = 9.5;
-    p1.weaponAngles = p1.weaponAngles.map((a) => a + spin * dt);
-    p2.weaponAngles = p2.weaponAngles.map((a) => a - spin * dt);
-
-    if (cl.timer < 2.0) {
-      // Dynamic Tug-of-War clash oscillation weighted slightly by Phase & comeback
+    if (cl.timer < 0.35) {
+      // Act 1 (0.00-0.35s): Magnetic Convergence toward clamped midpoint
+      const convBlend = Math.min(1, dt * 16);
+      const tx1 = cl.midX - ux * halfSep;
+      const ty1 = cl.midY - uy * halfSep;
+      const tx2 = cl.midX + ux * halfSep;
+      const ty2 = cl.midY + uy * halfSep;
+      p1.x += (tx1 - p1.x) * convBlend;
+      p1.y += (ty1 - p1.y) * convBlend;
+      p2.x += (tx2 - p2.x) * convBlend;
+      p2.y += (ty2 - p2.y) * convBlend;
+      const spin1 = 10.5;
+      p1.weaponAngles = p1.weaponAngles.map((a) => a + spin1 * dt);
+      p2.weaponAngles = p2.weaponAngles.map((a) => a - spin1 * dt);
+    } else if (cl.timer < 1.85) {
+      // Act 2 (0.35-1.85s): High-Frequency Blade Lock at r1+r2+12px
+      const u = (cl.timer - 0.35) / 1.50;
       const adv = (p1.phaseStage - p2.phaseStage) * 0.15 + (p1.overdriveTimer > 0 ? 0.35 : 0) - (p2.overdriveTimer > 0 ? 0.35 : 0);
-      cl.balance = clamp(cl.balance + (Math.sin(cl.timer * 7.5) * 0.65 + (Math.random() - 0.5) * 2.2 + adv) * dt, -0.88, 0.88);
+      cl.balance = clamp(cl.balance + (Math.sin(cl.timer * 8.5) * 0.72 + (Math.random() - 0.5) * 2.1 + adv) * dt, -0.88, 0.88);
+      const pushShift = cl.balance * (18 + u * 16);
+      const lockX = clamp(cl.midX + ux * pushShift, pad, ARENA_SIZE - pad);
+      const lockY = clamp(cl.midY + uy * pushShift, pad, ARENA_SIZE - pad);
+      p1.x = lockX - ux * halfSep;
+      p1.y = lockY - uy * halfSep;
+      p2.x = lockX + ux * halfSep;
+      p2.y = lockY + uy * halfSep;
+
+      const lockSpin = 15.5;
+      p1.weaponAngles = p1.weaponAngles.map((a) => a + lockSpin * dt);
+      p2.weaponAngles = p2.weaponAngles.map((a) => a - lockSpin * dt);
+
       cl.tickAudioTimer -= dt;
       if (cl.tickAudioTimer <= 0) {
-        cl.tickAudioTimer = 0.09;
+        cl.tickAudioTimer = 0.095;
+        sound.playParry(2);
         sound.playClashTick();
-        const midX = cx + cl.balance * 85;
-        spawnParticles(midX, cy, Math.random() < 0.5 ? p1.color : p2.color, 5, 320, true);
+        spawnParticles(lockX, lockY, Math.random() < 0.5 ? p1.color : p2.color, 6, 360, true);
+        state.slashes.push({
+          x: lockX + (Math.random() - 0.5) * 18,
+          y: lockY + (Math.random() - 0.5) * 18,
+          ang: cl.axisAng + (Math.random() < 0.5 ? 0.75 : -0.75),
+          color: Math.random() < 0.5 ? p1.color : p2.color,
+          life: 0.16,
+          maxLife: 0.16,
+          parry: true,
+        });
       }
-      triggerShake(3.2, 0.06);
+      triggerShake(3.8, 0.08);
     } else if (cl.resolvedWinner === null) {
+      // Act 3 (1.85-2.20s): Guard Break, Impact Frame & Wall-Slam Launch
       const scoreP1 = cl.balance + (Math.random() - 0.5) * 0.35 + (p1.comebackMul - p2.comebackMul);
       cl.resolvedWinner = scoreP1 >= 0 ? 0 : 1;
-      cl.balance = cl.resolvedWinner === 0 ? 0.95 : -0.95;
-      sound.playClashBurst();
-      triggerShake(14, 0.28);
-      const midX = cx + cl.balance * 55;
-      spawnImpact(midX, cy, "#fde047", 72, 14);
-      state.shockwaves.push({ x: midX, y: cy, r: 20, maxR: 220, color: "#fde047", life: 0.42, maxLife: 0.42 });
-    }
-
-    if (cl.timer >= cl.duration) {
       const winner = cl.resolvedWinner === 0 ? p1 : p2;
       const loser = cl.resolvedWinner === 0 ? p2 : p1;
+      const lockX = (p1.x + p2.x) * 0.5;
+      const lockY = (p1.y + p2.y) * 0.5;
+      const launchDir = cl.resolvedWinner === 0 ? 1 : -1;
+
       cl.active = false;
-      p1.vx = -310; p1.vy = (Math.random() - 0.5) * 280;
-      p2.vx = 310; p2.vy = (Math.random() - 0.5) * 280;
-      spawnText(winner.x, winner.y - winner.radius - 20, "CLASH WON!", "#fde047", 1.2);
+      state.impactFrameTimer = Math.max(state.impactFrameTimer, 0.09);
+      state.hitStop = Math.max(state.hitStop, 0.055);
+      sound.playClashBurst();
+      triggerShake(14, 0.28);
+      spawnImpact(lockX, lockY, "#fde047", 74, 14);
+      stampScar("scorch", lockX, lockY, 0, 0, winner.color, 44);
+      state.shockwaves.push({ x: lockX, y: lockY, r: 20, maxR: 220, color: "#fde047", life: 0.42, maxLife: 0.42 });
+      spawnText(winner.x, winner.y - winner.radius - 20, "GUARD BREAK!", "#fde047", 1.22);
+
       winner.clashesWon += 1;
-      applyDamage(winner, loser, 38, loser.x, loser.y, loser.x - winner.x, loser.y - winner.y, false, 0.75, "clash");
+      const clashDmg = Math.max(32, Math.round(loser.maxHp * 0.28));
+      applyDamage(winner, loser, clashDmg, loser.x, loser.y, launchDir * ux, launchDir * uy, false, 0.75, "clash");
+
+      // Launch loser at 680 px/s with knockedTimer=0.45 to guarantee Wall Slam on wall contact
+      loser.vx = launchDir * ux * 680;
+      loser.vy = launchDir * uy * 680;
+      loser.knockedTimer = 0.45;
+      winner.vx = -launchDir * ux * 190;
+      winner.vy = -launchDir * uy * 190;
+      applyHeal(winner, Math.round(winner.maxHp * 0.08), true);
       syncTransport();
     }
   }
@@ -1284,6 +1463,9 @@
       if (f.overdriveTimer > 0) f.overdriveTimer -= dt;
       if (f.secretCooldown > 0) f.secretCooldown -= dt;
       if (f.ghostTimer > 0) f.ghostTimer -= dt;
+      if (f.spinBoostTimer > 0) f.spinBoostTimer -= dt;
+      if (f.knockedTimer > 0) f.knockedTimer -= dt;
+      if (f.knockbackResistTimer > 0) f.knockbackResistTimer -= dt;
 
       if (f.bleedTimer > 0) {
         f.bleedTimer -= dt;
@@ -1307,8 +1489,13 @@
       }
 
       const sqB = Math.min(1, dt * 15);
-      f.scaleX += (1 - f.scaleX) * sqB;
-      f.scaleY += (1 - f.scaleY) * sqB;
+      if (f.moveState === "telegraph") {
+        f.scaleX += (0.86 - f.scaleX) * Math.min(1, dt * 18);
+        f.scaleY += (1.14 - f.scaleY) * Math.min(1, dt * 18);
+      } else {
+        f.scaleX += (1 - f.scaleX) * sqB;
+        f.scaleY += (1 - f.scaleY) * sqB;
+      }
 
       // AETHER passive Repel Barrier regen before Endgame Overdrive (50s+) so 5-Block Reverse Pulse triggers reliably
       if (f.id === "aether" && state.elapsed < 50) {
@@ -1316,33 +1503,106 @@
       }
 
       const opp = state.fighters.find((x) => x !== f && x.alive);
+      f.moveTimer -= dt;
+      const tempoPace = (f.overdriveTimer > 0 || state.elapsed >= 45) ? 0.74 : 1.0;
+
       if (opp) {
         const dx = opp.x - f.x;
         const dy = opp.y - f.y;
         const d = Math.hypot(dx, dy) || 1;
-        // Aggressive homing nudge + ABYSS Warp Siphon lunge speed-up
-        const chaseBias = f.warpReady ? 390 : f.overdriveTimer > 0 ? 310 : 215;
-        f.vx += (dx / d) * chaseBias * dt;
-        f.vy += (dy / d) * chaseBias * dt;
+        const ux = dx / d;
+        const uy = dy / d;
+        const tx = -uy * f.strafeDir;
+        const ty = ux * f.strafeDir;
+        const angToOpp = Math.atan2(dy, dx);
+
+        if (f.moveState === "stalk") {
+          if (f.knockedTimer <= 0) {
+            if (d > 168) {
+              f.vx += (ux * 225 + tx * 115) * dt;
+              f.vy += (uy * 225 + ty * 115) * dt;
+            } else if (d < 86) {
+              f.vx += (-ux * 95 + tx * 190) * dt;
+              f.vy += (-uy * 95 + ty * 190) * dt;
+            } else {
+              f.vx += (ux * 85 + tx * 165) * dt;
+              f.vy += (uy * 85 + ty * 165) * dt;
+            }
+          }
+          if (f.moveTimer <= 0) {
+            if (Math.random() < 0.45) f.strafeDir *= -1;
+            f.moveState = "telegraph";
+            f.moveTimer = (0.16 + Math.random() * 0.04) * tempoPace;
+            f.dashAngle = angToOpp;
+            f.scaleX = 0.86;
+            f.scaleY = 1.14;
+          }
+        } else if (f.moveState === "telegraph") {
+          f.dashAngle = angToOpp;
+          if (f.moveTimer <= 0) {
+            let launchAng = f.dashAngle;
+            // ABYSS Warp Blink Teleport when within 190px & warpReady
+            if (f.id === "abyss" && f.warpReady && !f.warpBlinked && d < 190) {
+              spawnParticles(f.x, f.y, "#a855f7", 10, 260, true);
+              spawnRipple(f.x, f.y, "#a855f7", 36);
+              const blinkAng = angToOpp + (Math.random() < 0.5 ? 0.35 : -0.35);
+              const blinkDist = f.radius + opp.radius + 16;
+              f.x = clamp(opp.x + Math.cos(blinkAng) * blinkDist, minB + f.radius, maxB - f.radius);
+              f.y = clamp(opp.y + Math.sin(blinkAng) * blinkDist, minB + f.radius, maxB - f.radius);
+              f.warpBlinked = true;
+              spawnAfterimage(f, 0.42);
+              spawnParticles(f.x, f.y, "#c084fc", 12, 280, true);
+              launchAng = Math.atan2(opp.y - f.y, opp.x - f.x);
+              f.dashAngle = launchAng;
+            }
+            f.moveState = "dash";
+            f.moveTimer = 0.24 + Math.random() * 0.06;
+            if (f.knockedTimer <= 0) {
+              const burstSpd = f.baseSpeed * 2.15 * f.comebackMul * (f.overdriveTimer > 0 ? 1.12 : 1.0);
+              f.vx = Math.cos(launchAng) * burstSpd;
+              f.vy = Math.sin(launchAng) * burstSpd;
+            }
+          }
+        } else if (f.moveState === "dash") {
+          if (f.knockedTimer <= 0) {
+            f.vx += Math.cos(f.dashAngle) * 320 * dt;
+            f.vy += Math.sin(f.dashAngle) * 320 * dt;
+          }
+          if (f.moveTimer <= 0) {
+            f.moveState = "recover";
+            f.moveTimer = 0.22 * tempoPace;
+            if (f.knockedTimer <= 0) {
+              f.vx *= 0.72;
+              f.vy *= 0.72;
+            }
+          }
+        } else {
+          if (f.moveTimer <= 0) {
+            f.moveState = "stalk";
+            f.moveTimer = (1.1 + Math.random() * 0.8) * tempoPace;
+          }
+        }
       }
 
       const tempestMul = f.id === "tempest" ? Math.min(1.60, 1 + f.tempestSpeedStacks * 0.14) : 1.0;
       const warpMul = f.warpReady ? 1.22 : 1.0;
-      const targetSpd = f.baseSpeed * f.comebackMul * tempestMul * warpMul * (f.overcharged ? 1.10 : 1.0) * (f.overdriveTimer > 0 ? 1.18 : 1.0);
+      const moveMul = f.moveState === "dash" ? 2.15 : f.moveState === "telegraph" ? 0.35 : f.moveState === "recover" ? 0.76 : 1.0;
+      const targetSpd = f.baseSpeed * moveMul * f.comebackMul * tempestMul * warpMul * (f.overcharged ? 1.10 : 1.0) * (f.overdriveTimer > 0 ? 1.18 : 1.0);
       const curSpd = Math.hypot(f.vx, f.vy) || 1;
-      const blended = curSpd + (targetSpd - curSpd) * Math.min(1, dt * 4.5);
+      const blendRate = f.moveState === "dash" ? 9.0 : f.moveState === "telegraph" ? 12.0 : 5.0;
+      const blended = f.knockedTimer > 0 ? Math.min(720, curSpd) : curSpd + (targetSpd - curSpd) * Math.min(1, dt * blendRate);
       f.vx = (f.vx / curSpd) * blended;
       f.vy = (f.vy / curSpd) * blended;
 
-      // Minimum X velocity lock prevents pure vertical infinite wall-bouncing
-      if (Math.abs(f.vx) < targetSpd * 0.24) {
-        f.vx = (f.vx >= 0 ? 1 : -1) * targetSpd * 0.24;
+      // Minimum X velocity lock only during stalk prevents pure vertical infinite wall-bouncing
+      if (f.knockedTimer <= 0 && f.moveState === "stalk" && Math.abs(f.vx) < targetSpd * 0.22) {
+        f.vx = (f.vx >= 0 ? 1 : -1) * targetSpd * 0.22;
       }
 
       f.x += f.vx * dt;
       f.y += f.vy * dt;
 
-      // Perfect elastic walls + ±4 deg anti-loop angle jitter
+      // Perfect elastic walls + ±4 deg anti-loop angle jitter + Wall Slam trigger
       let hitWall = false;
       let inX = 0; let inY = 0; let wx = f.x; let wy = f.y;
       if (f.x - f.radius < minB) { f.x = minB + f.radius; f.vx = Math.abs(f.vx); hitWall = true; inX = 1; wx = minB; }
@@ -1351,30 +1611,45 @@
       else if (f.y + f.radius > maxB) { f.y = maxB - f.radius; f.vy = -Math.abs(f.vy); hitWall = true; inY = -1; wy = maxB; }
 
       if (hitWall) {
+        const wasWallSlam = f.knockedTimer > 0 && curSpd > f.baseSpeed * 1.32;
+        if (wasWallSlam) {
+          f.knockedTimer = 0;
+          stampScar("crack", wx, wy, Math.atan2(-inY, -inX), 0, f.color, 26);
+          state.hitStop = Math.max(state.hitStop, 0.035);
+          triggerShake(7.5, 0.16);
+          state.shockwaves.push({ x: wx, y: wy, r: 10, maxR: 76, color: f.color, life: 0.26, maxLife: 0.26 });
+          spawnText(clamp(wx + inX * 28, 70, ARENA_SIZE - 70), clamp(wy + inY * 22, 48, ARENA_SIZE - 48), "WALL SLAM!", "#fb923c", 1.06);
+          if (opp) applyDamage(opp, f, 8, wx, wy, inX, inY, false, 0.5, "wall");
+        }
         const jAng = (Math.random() - 0.5) * 0.14;
         const cA = Math.cos(jAng);
         const sA = Math.sin(jAng);
         const nvx = f.vx * cA - f.vy * sA;
         const nvy = f.vx * sA + f.vy * cA;
         f.vx = nvx; f.vy = nvy;
+        if (wasWallSlam) {
+          f.vx = (f.vx + (ARENA_SIZE * 0.5 - f.x) * 0.45) * 0.72;
+          f.vy = (f.vy + (ARENA_SIZE * 0.5 - f.y) * 0.45) * 0.72;
+        }
         f.scaleX = 0.84; f.scaleY = 1.18;
         state.wallFlash = 0.45;
         sound.playBounce();
-        spawnParticles(wx, wy, f.color, 5, 190, true, Math.atan2(inY, inX), 0.85);
+        spawnParticles(wx, wy, f.color, wasWallSlam ? 11 : 5, wasWallSlam ? 290 : 190, true, Math.atan2(inY, inX), 0.85);
         if (f.id === "solar") triggerConditionalSkill(f, opp, "clash");
         if (f.id === "aether" && state.elapsed < 50) f.shield = Math.min(20, f.shield + 2.5);
       }
 
-      // Spin Energy Weapons & Aura
-      const spinRate = f.weaponSpin * f.spinDir * (f.overdriveTimer > 0 ? 1.25 : 1.0) * f.comebackMul;
+      // Spin Energy Weapons & Aura (+70% during Dash, +25% on Parry Exchange Boost)
+      const dashSpinMul = f.moveState === "dash" ? 1.7 : f.spinBoostTimer > 0 ? 1.25 : 1.0;
+      const spinRate = f.weaponSpin * f.spinDir * dashSpinMul * (f.overdriveTimer > 0 ? 1.25 : 1.0) * f.comebackMul;
       for (let w = 0; w < f.weaponAngles.length; w++) {
         f.weaponAngles[w] += spinRate * dt;
       }
       f.auraSpin += 2.2 * dt;
 
-      if ((blended > f.baseSpeed * 1.18 || f.overdriveTimer > 0) && f.ghostTimer <= 0) {
-        f.ghostTimer = 0.055;
-        spawnAfterimage(f, 0.22);
+      if ((f.moveState === "dash" || blended > f.baseSpeed * 1.18 || f.overdriveTimer > 0) && f.ghostTimer <= 0) {
+        f.ghostTimer = f.moveState === "dash" ? 0.028 : 0.055;
+        spawnAfterimage(f, f.moveState === "dash" ? 0.34 : 0.22);
       }
 
       f.trail.push({ x: f.x, y: f.y });
@@ -1414,7 +1689,22 @@
           p1.vx += vn * nx; p1.vy += vn * ny;
           p2.vx -= vn * nx; p2.vy -= vn * ny;
         }
-        if (p1.bodyCooldown <= 0 && p2.bodyCooldown <= 0) {
+        if (p1.moveState === "dash" && p2.moveState === "dash" && p1.parryCooldown <= 0 && p2.parryCooldown <= 0) {
+          const hx = (p1.x + p2.x) * 0.5;
+          const hy = (p1.y + p2.y) * 0.5;
+          p1.parryCooldown = 0.20; p2.parryCooldown = 0.20;
+          state.parries += 1;
+          state.parryStreak += 1;
+          p1.vx = -nx * 240; p1.vy = -ny * 240;
+          p2.vx = nx * 240; p2.vy = ny * 240;
+          p1.spinBoostTimer = 0.5; p2.spinBoostTimer = 0.5;
+          sound.playParry(Math.max(2, state.parryStreak));
+          spawnImpact(hx, hy, "#fde047", 48, 10);
+          spawnParticles(hx, hy, "#fde047", 14, 380, true);
+          spawnText(hx, hy - 18, "HEAD-ON PARRY!", "#fde047", 1.12);
+          state.hitStop = Math.max(state.hitStop, 0.045);
+          triggerShake(6.5, 0.14);
+        } else if (p1.bodyCooldown <= 0 && p2.bodyCooldown <= 0) {
           p1.bodyCooldown = 0.25; p2.bodyCooldown = 0.25;
           spawnRipple((p1.x + p2.x) * 0.5, (p1.y + p2.y) * 0.5, "#ffffff", 28);
           if (p1.id === "solar") triggerConditionalSkill(p1, p2, "clash");
@@ -1449,11 +1739,21 @@
               if (p1.speedOnParry) p1.tempestSpeedStacks = Math.min(4, p1.tempestSpeedStacks + 1);
               if (p2.speedOnParry) p2.tempestSpeedStacks = Math.min(4, p2.tempestSpeedStacks + 1);
 
-              // Separate fighters cleanly on parry
+              // Tight Blade Exchange: Parry 1-2 stays close for multi-clash rally; Parry 3+ blasts apart!
+              const isFinisherParry = state.parryStreak >= 3;
+              const pushSep = isFinisherParry ? 270 : 105;
               const dx = p2.x - p1.x; const dy = p2.y - p1.y;
               const dl = Math.hypot(dx, dy) || 1;
-              p1.vx -= (dx / dl) * 165; p1.vy -= (dy / dl) * 165;
-              p2.vx += (dx / dl) * 165; p2.vy += (dy / dl) * 165;
+              const nx = dx / dl; const ny = dy / dl;
+              const tx = -ny; const ty = nx;
+              const t1 = (p1.vx * tx + p1.vy * ty) * 0.35;
+              const t2 = (p2.vx * tx + p2.vy * ty) * 0.35;
+              p1.vx = -nx * pushSep + tx * t1; p1.vy = -ny * pushSep + ty * t1;
+              p2.vx = nx * pushSep + tx * t2; p2.vy = ny * pushSep + ty * t2;
+              if (!isFinisherParry) {
+                p1.spinBoostTimer = 0.50;
+                p2.spinBoostTimer = 0.50;
+              }
 
               p1.tension = Math.min(100, p1.tension + 7 * p1.ultMul);
               p2.tension = Math.min(100, p2.tension + 7 * p2.ultMul);
@@ -1494,9 +1794,9 @@
         for (const s1 of pts1) {
           if (distPointToSeg(p2.x, p2.y, s1.x1, s1.y1, s1.x2, s1.y2) <= p2.radius + 7) {
             p1.hitCooldown = 0.20;
+            applyDamage(p1, p2, p1.damage, (s1.x2 + p2.x) * 0.5, (s1.y2 + p2.y) * 0.5, p2.x - p1.x, p2.y - p1.y, true, 0, "melee");
             state.parryStreak = 0;
             p1.parryLocalStreak = 0;
-            applyDamage(p1, p2, p1.damage, (s1.x2 + p2.x) * 0.5, (s1.y2 + p2.y) * 0.5, p2.x - p1.x, p2.y - p1.y, true, 0, "melee");
             break;
           }
         }
@@ -1505,9 +1805,9 @@
         for (const s2 of pts2) {
           if (distPointToSeg(p1.x, p1.y, s2.x1, s2.y1, s2.x2, s2.y2) <= p1.radius + 7) {
             p2.hitCooldown = 0.20;
+            applyDamage(p2, p1, p2.damage, (s2.x2 + p1.x) * 0.5, (s2.y2 + p1.y) * 0.5, p1.x - p2.x, p1.y - p2.y, true, 0, "melee");
             state.parryStreak = 0;
             p2.parryLocalStreak = 0;
-            applyDamage(p2, p1, p2.damage, (s2.x2 + p1.x) * 0.5, (s2.y2 + p1.y) * 0.5, p1.x - p2.x, p1.y - p2.y, true, 0, "melee");
             break;
           }
         }
@@ -1557,6 +1857,7 @@
             const sy = (pr.y + red.y) * 0.5;
             state.projectiles = state.projectiles.filter((o) => o !== pr && o !== red);
             spawnImpact(sx, sy, "#a855f7", 68, 12);
+            stampScar("scorch", sx, sy, 0, 0, "#a855f7", 62);
             state.shockwaves.push({ x: sx, y: sy, r: 16, maxR: 155, color: "#a855f7", life: 0.36, maxLife: 0.36 });
             spawnText(sx, sy - 16, "SINGULARITY!", "#e879f9", 1.2);
             const opp = state.fighters.find((f) => f !== pr.owner && f.alive);
@@ -1671,6 +1972,33 @@
       t.life -= dt;
       if (t.life <= 0) state.texts.splice(i, 1);
     }
+
+    // Exponential-smoothed dynamic zoom camera (1.08x close exchange, 1.18x Blade Storm Clash)
+    const [fp1, fp2] = state.fighters;
+    let targetCamX = ARENA_SIZE * 0.5;
+    let targetCamY = ARENA_SIZE * 0.5;
+    let targetZoom = 1.0;
+    if (state.clash.active) {
+      targetCamX = state.clash.midX;
+      targetCamY = state.clash.midY;
+      targetZoom = 1.18;
+    } else if (fp1 && fp2 && fp1.alive && fp2.alive) {
+      const distF = Math.hypot(fp1.x - fp2.x, fp1.y - fp2.y);
+      if (distF < 160) {
+        targetCamX = (fp1.x + fp2.x) * 0.5;
+        targetCamY = (fp1.y + fp2.y) * 0.5;
+        targetZoom = 1.08;
+      }
+    }
+    if (targetZoom > 1.001) {
+      const halfSpan = (ARENA_SIZE * 0.5) / targetZoom;
+      targetCamX = clamp(targetCamX, halfSpan, ARENA_SIZE - halfSpan);
+      targetCamY = clamp(targetCamY, halfSpan, ARENA_SIZE - halfSpan);
+    }
+    const camBlend = 1 - Math.exp(-8 * rawDt);
+    state.cam.x += (targetCamX - state.cam.x) * camBlend;
+    state.cam.y += (targetCamY - state.cam.y) * camBlend;
+    state.cam.zoom += (targetZoom - state.cam.zoom) * camBlend;
   }
 
   function render() {
@@ -1688,7 +2016,7 @@
     ctx.fillStyle = isImpactFrame ? "#030408" : isLight ? "#ffffff" : "#070b14";
     ctx.fillRect(0, 0, W, H);
 
-    // Subtle Camera Shake + KO Slow-Mo Focus Zoom
+    // Subtle Camera Shake + KO Slow-Mo Focus Zoom + Dynamic Midpoint Clash Zoom
     if (state.koPending) {
       const prog = 1 - clamp(state.koTimer / (state.koDuration || 2.0), 0, 1);
       const zoomCurve = Math.sin(prog * Math.PI);
@@ -1698,6 +2026,13 @@
       ctx.translate(cx, cy);
       ctx.scale(zoom, zoom);
       ctx.translate(-cx - (fx - cx) * 0.25 * zoomCurve, -cy - (fy - cy) * 0.25 * zoomCurve);
+    } else if (state.cam.zoom > 1.002) {
+      const curHalf = (W * 0.5) / state.cam.zoom;
+      const camX = clamp(state.cam.x, curHalf, W - curHalf);
+      const camY = clamp(state.cam.y, curHalf, H - curHalf);
+      ctx.translate(cx, cy);
+      ctx.scale(state.cam.zoom, state.cam.zoom);
+      ctx.translate(-camX, -camY);
     }
 
     if (state.shakeTime > 0) {
@@ -1705,13 +2040,17 @@
     }
 
     if (!isImpactFrame) {
-      // Subtle Arena Blueprint Dot Grid
+      // Subtle Arena Blueprint Dot Grid + Persistent Battle Scars Layer
       ctx.fillStyle = isLight ? "rgba(15, 23, 42, 0.12)" : "rgba(148, 163, 184, 0.12)";
       for (let x = 32; x <= W - 32; x += 32) {
         for (let y = 32; y <= H - 32; y += 32) {
           ctx.fillRect(x - 1, y - 1, 2, 2);
         }
       }
+      ctx.save();
+      ctx.globalAlpha = isLight ? 0.58 : 0.78;
+      ctx.drawImage(scarCanvas, 0, 0);
+      ctx.restore();
     } else {
       // Branching Black-Flash Jagged Crimson/White Lightning!
       ctx.save();
@@ -1781,55 +2120,51 @@
       ctx.restore();
     }
 
-    // Force Clash Center Beam Struggle!
+    // In-Place Blade Storm Clash!
     if (state.clash.active) {
       const [p1, p2] = state.fighters;
-      const clashX = cx + state.clash.balance * 88;
-      const flare = 24 + Math.sin(performance.now() * 0.045) * 7;
+      const cl = state.clash;
+      const lockX = (p1.x + p2.x) * 0.5;
+      const lockY = (p1.y + p2.y) * 0.5;
+      const flare = 20 + Math.sin(performance.now() * 0.055) * 6;
+      const perp = cl.axisAng + Math.PI * 0.5;
 
       ctx.save();
-      // Left Beam (P1)
-      ctx.strokeStyle = p1.color;
-      ctx.lineWidth = 18;
-      ctx.lineCap = "round";
-      ctx.beginPath();
-      ctx.moveTo(p1.x, p1.y);
-      ctx.lineTo(clashX, cy);
-      ctx.stroke();
-      ctx.strokeStyle = "#ffffff";
-      ctx.lineWidth = 7;
-      ctx.stroke();
+      for (let rIdx = 0; rIdx < 2; rIdx++) {
+        ctx.beginPath();
+        ctx.arc(lockX, lockY, 34 + rIdx * 18 + Math.sin(performance.now() * 0.03 + rIdx) * 4, 0, TWO_PI);
+        ctx.strokeStyle = rIdx === 0 ? p1.color : p2.color;
+        ctx.globalAlpha = 0.42;
+        ctx.lineWidth = 2.6;
+        ctx.setLineDash([12, 8]);
+        ctx.lineDashOffset = (rIdx === 0 ? 1 : -1) * performance.now() * 0.14;
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 0.90;
 
-      // Right Beam (P2)
-      ctx.strokeStyle = p2.color;
-      ctx.lineWidth = 18;
-      ctx.beginPath();
-      ctx.moveTo(p2.x, p2.y);
-      ctx.lineTo(clashX, cy);
-      ctx.stroke();
-      ctx.strokeStyle = "#ffffff";
-      ctx.lineWidth = 7;
-      ctx.stroke();
+      for (let k = -1; k <= 1; k += 2) {
+        const arcA = perp + k * 0.36 + Math.sin(performance.now() * 0.04) * 0.14;
+        const reachArc = 44 + Math.sin(performance.now() * 0.06 + k) * 10;
+        ctx.strokeStyle = k < 0 ? p1.color : p2.color;
+        ctx.lineWidth = 6.5;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(lockX - Math.cos(arcA) * reachArc, lockY - Math.sin(arcA) * reachArc);
+        ctx.lineTo(lockX + Math.cos(arcA) * reachArc, lockY + Math.sin(arcA) * reachArc);
+        ctx.stroke();
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 2.4;
+        ctx.stroke();
+      }
 
-      // Center Clash Energy Core
       ctx.beginPath();
-      ctx.arc(clashX, cy, flare, 0, TWO_PI);
+      ctx.arc(lockX, lockY, flare, 0, TWO_PI);
       ctx.fillStyle = "#ffffff";
       ctx.fill();
-      ctx.lineWidth = 4;
+      ctx.lineWidth = 3.5;
       ctx.strokeStyle = "#fde047";
       ctx.stroke();
-
-      ctx.fillStyle = "rgba(15, 23, 42, 0.9)";
-      ctx.fillRect(cx - 72, cy - 64, 144, 22);
-      ctx.strokeStyle = "#fde047";
-      ctx.lineWidth = 1.6;
-      ctx.strokeRect(cx - 72, cy - 64, 144, 22);
-      ctx.fillStyle = "#fde047";
-      ctx.font = "900 11px 'Segoe UI', sans-serif";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillText("FORCE CLASH!", cx, cy - 53);
       ctx.restore();
     }
 
@@ -1904,11 +2239,18 @@
       }
       drawCoreFighter(ctx, f, isLight && !isImpactFrame);
 
-      // Fighter Name + HP Label cleanly beneath or above Core
+      // Fighter Name + HP Label cleanly outlined beneath Core
+      ctx.save();
       ctx.font = "900 11px 'Segoe UI', sans-serif";
       ctx.textAlign = "center";
+      ctx.lineJoin = "round";
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = isLight && !isImpactFrame ? "rgba(255,255,255,0.92)" : "rgba(7,11,20,0.90)";
+      const nameTxt = `${f.name} · ${Math.ceil(f.hp)}`;
+      ctx.strokeText(nameTxt, f.x, f.y + f.radius + 17);
       ctx.fillStyle = isImpactFrame || !isLight ? "#f8fafc" : "#0f172a";
-      ctx.fillText(`${f.name} · ${Math.ceil(f.hp)}`, f.x, f.y + f.radius + 17);
+      ctx.fillText(nameTxt, f.x, f.y + f.radius + 17);
+      ctx.restore();
     }
 
     // Projectiles (Orbs, Wind Slashes, Solar Flares)
@@ -2062,31 +2404,65 @@
       ctx.restore();
     }
 
-    // Secret Trigger Banner Drawn Inside Canvas (cleanly visible in Clean HUD & 9:16 Clip!)
+    // Blade Storm Clash Tag rendered cleanly above spinning weapons & cores
+    if (state.clash.active) {
+      const [cp1, cp2] = state.fighters;
+      if (cp1 && cp2) {
+        const lockX = (cp1.x + cp2.x) * 0.5;
+        const lockY = (cp1.y + cp2.y) * 0.5;
+        const tagX = clamp(lockX, 92, W - 92);
+        const tagY = clamp(lockY > 165 ? lockY - 94 : lockY + 94, 54, H - 44);
+        ctx.save();
+        ctx.fillStyle = "rgba(15, 23, 42, 0.94)";
+        ctx.fillRect(tagX - 80, tagY - 12, 160, 24);
+        ctx.strokeStyle = "#fde047";
+        ctx.lineWidth = 1.6;
+        ctx.strokeRect(tagX - 80, tagY - 12, 160, 24);
+        ctx.fillStyle = "#fde047";
+        ctx.font = "900 10.5px 'Segoe UI', sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("BLADE STORM CLASH!", tagX, tagY);
+        ctx.restore();
+      }
+    }
+
+    // Shrinking Hazard Wall Boundary (rendered inside world transform when shrunk)
+    const pad = state.wallInset;
+    if (pad > WALL_PAD + 1) {
+      ctx.save();
+      ctx.strokeStyle = "#ef4444";
+      ctx.lineWidth = 2.8;
+      ctx.setLineDash([10, 6]);
+      ctx.strokeRect(pad, pad, W - pad * 2, H - pad * 2);
+      ctx.restore();
+    }
+
+    ctx.restore();
+
+    // Screen-Space Outer Arena Bezel (always crisp & uncropped during dynamic camera zoom)
+    ctx.save();
+    if (typeof ctx.setTransform === "function") ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    ctx.strokeStyle = state.wallFlash > 0 ? "#fde047" : pad > WALL_PAD + 1 ? "#ef4444" : isLight ? "#0f172a" : "#38bdf8";
+    ctx.lineWidth = 3.5;
+    ctx.strokeRect(WALL_PAD, WALL_PAD, W - WALL_PAD * 2, H - WALL_PAD * 2);
+
+    // Secret / Final Showdown Trigger Banner Drawn Inside Screen Space (visible in Clean HUD & 9:16 Clip!)
     if (state.secretBanner) {
       const sb = state.secretBanner;
       const fade = clamp(sb.life / 0.35, 0, 1) * clamp((sb.maxLife - sb.life) / 0.12, 0, 1);
-      ctx.save();
       ctx.globalAlpha = fade;
       ctx.fillStyle = "rgba(15, 23, 42, 0.94)";
-      ctx.fillRect(cx - 190, 22, 380, 28);
+      ctx.fillRect(cx - 190, 24, 380, 28);
       ctx.strokeStyle = sb.color;
       ctx.lineWidth = 2;
-      ctx.strokeRect(cx - 190, 22, 380, 28);
+      ctx.strokeRect(cx - 190, 24, 380, 28);
       ctx.fillStyle = "#fde047";
       ctx.font = "900 12px 'Segoe UI', sans-serif";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(sb.text, cx, 36);
-      ctx.restore();
+      ctx.fillText(sb.text, cx, 38);
     }
-
-    // Outer Border Frame
-    const pad = state.wallInset;
-    ctx.strokeStyle = state.wallFlash > 0 ? "#fde047" : pad > WALL_PAD + 1 ? "#ef4444" : isLight ? "#0f172a" : "#38bdf8";
-    ctx.lineWidth = 4.5;
-    ctx.strokeRect(pad, pad, W - pad * 2, H - pad * 2);
-
     ctx.restore();
 
     // Slow-Mo Victory Splash Banner
@@ -2382,14 +2758,14 @@
         kit: clamp(parseInt(ui.cP1Kit?.value || "0", 10) || 0, 0, ARCHETYPES.length - 1),
         color: ui.cP1Color?.value || "#38bdf8",
         phases: clamp(parseInt(ui.cP1Phases?.value || "3", 10) || 3, 1, 5),
-        hpPerPhase: clamp(parseInt(ui.cP1Hp?.value || "190", 10) || 190, 80, 600),
+        hpPerPhase: clamp(parseInt(ui.cP1Hp?.value || "150", 10) || 150, 80, 600),
       },
       p2: {
         name: (ui.cP2Name?.value || "CRIMSON").trim().slice(0, 14),
         kit: clamp(parseInt(ui.cP2Kit?.value || "1", 10) || 1, 0, ARCHETYPES.length - 1),
         color: ui.cP2Color?.value || "#f43f5e",
         phases: clamp(parseInt(ui.cP2Phases?.value || "3", 10) || 3, 1, 5),
-        hpPerPhase: clamp(parseInt(ui.cP2Hp?.value || "190", 10) || 190, 80, 600),
+        hpPerPhase: clamp(parseInt(ui.cP2Hp?.value || "150", 10) || 150, 80, 600),
       },
       speedMul: clamp(parseFloat(ui.cSpeedMul?.value || "1") || 1, 0.75, 1.45),
       ultMul: clamp(parseFloat(ui.cUltMul?.value || "1") || 1, 0.5, 2.5),

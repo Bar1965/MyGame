@@ -142,13 +142,35 @@
 
     ctx.save();
     ctx.translate(f.x + (f.renderOffsetX || 0), f.y + (f.renderOffsetY || 0));
+
+    // Dash Telegraph Aim Flash & Direction Chevron (drawn un-scaled around core toward target)
+    if (f.moveState === "telegraph" && f.dashAngle !== undefined) {
+      ctx.save();
+      ctx.rotate(f.dashAngle);
+      ctx.strokeStyle = "#ffffff";
+      ctx.globalAlpha = 0.85;
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(r + 12, -8);
+      ctx.lineTo(r + 24, 0);
+      ctx.lineTo(r + 12, 8);
+      ctx.stroke();
+      ctx.strokeStyle = f.color;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(r + 22, 0);
+      ctx.lineTo(r + 65, 0);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     ctx.scale(f.scaleX || 1, f.scaleY || 1);
 
     // Awakened / Overdrive Aura Halo
     if (isAwake || f.overcharged) {
       ctx.save();
       const pulse = 1 + 0.08 * Math.sin(performance.now() * 0.014);
-      ctx.strokeStyle = f.overdriveTimer > 0 ? "#fde047" : f.color;
+      ctx.strokeStyle = f.overdriveTimer > 0 ? "#fde047" : f.phaseStage >= 3 && f.id === "aether" ? "#a855f7" : f.color;
       ctx.globalAlpha = f.overdriveTimer > 0 ? 0.65 : 0.42;
       ctx.lineWidth = f.overdriveTimer > 0 ? 4 : 2.6;
       ctx.setLineDash([7, 5]);
@@ -200,63 +222,153 @@
       ctx.restore();
     }
 
-    // Orbiting Energy Weapons (360-deg kinetic arcs)
+    // SOLAR Thermal Corona Gauge Ring around Core
+    if (f.id === "solar" && f.condCount > 0) {
+      const heatPct = Math.min(1, f.condCount / 6);
+      ctx.save();
+      ctx.strokeStyle = "#fde047";
+      ctx.globalAlpha = 0.35 + heatPct * 0.6;
+      ctx.lineWidth = 2.2 + heatPct * 2.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, r + 2, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * heatPct);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Orbiting Energy Weapons — 6 Distinct Weapon Silhouettes!
     const angles = f.weaponAngles || [f.spinAngle || 0];
     const reach = f.weaponReach || 48;
     const isAwakeBlades = f.phaseStage >= 3;
+    const isDashing = f.moveState === "dash";
+    const sweepDir = f.spinDir || 1;
+
     for (let w = 0; w < angles.length; w++) {
       const ang = angles[w];
       ctx.save();
       ctx.rotate(ang);
 
-      // Tapered kinetic slash aura behind blade
-      const sweepDir = f.spinDir || 1;
+      // Motion slash arc behind orbiting weapons
       ctx.strokeStyle = f.overdriveTimer > 0 ? "#fde047" : col;
-      ctx.globalAlpha = isAwakeBlades ? 0.42 : 0.24;
-      ctx.lineWidth = isAwakeBlades ? 7 : 5;
+      ctx.globalAlpha = isDashing ? 0.52 : isAwakeBlades ? 0.40 : 0.22;
+      ctx.lineWidth = isDashing ? 8.5 : isAwakeBlades ? 6.5 : 4.5;
       ctx.lineCap = "round";
       ctx.beginPath();
-      ctx.arc(0, 0, r + reach * 0.72, -sweepDir * 0.46, 0, sweepDir < 0);
+      ctx.arc(0, 0, r + reach * 0.72, -sweepDir * (isDashing ? 0.65 : 0.44), 0, sweepDir < 0);
       ctx.stroke();
-
-      // Core weapon shape by archetype silhouette
       ctx.globalAlpha = 1;
-      if (f.id === "aegis") {
-        // Bastion Arc Shield Paddle
-        const wid = f.phaseStage >= 3 ? 0.62 : 0.44;
+
+      if (f.id === "aether") {
+        // 1. AETHER: Twin Polarity Orbs (Blue Convergence + Red Divergence on thin orbital rails)
+        const orbCol = w % 2 === 0 ? "#38bdf8" : "#f43f5e";
+        const orbR = 9.5;
+        const orbDist = r + reach * 0.72;
         ctx.beginPath();
-        ctx.arc(0, 0, r + reach * 0.52, -wid, wid);
+        ctx.moveTo(r + 2, 0);
+        ctx.lineTo(orbDist - orbR, 0);
         ctx.strokeStyle = strokeCol;
-        ctx.lineWidth = 10;
-        ctx.lineCap = "round";
+        ctx.globalAlpha = 0.55;
+        ctx.lineWidth = 1.8;
         ctx.stroke();
-        ctx.strokeStyle = col;
-        ctx.lineWidth = 6.2;
-        ctx.stroke();
-      } else {
-        // Tapered Energy Blade / Scythe / Lance extending cleanly from core edge
-        const tipX = r + reach;
-        const baseX = r - 2;
-        const halfW = f.id === "crimson" ? 6.5 : f.id === "tempest" ? 5.2 : 5.8;
+        ctx.globalAlpha = 1;
+
         ctx.beginPath();
-        ctx.moveTo(tipX, 0);
-        ctx.lineTo(baseX + reach * 0.28, -halfW);
-        ctx.lineTo(baseX, -2.5);
-        ctx.lineTo(baseX, 2.5);
-        ctx.lineTo(baseX + reach * 0.28, halfW);
+        ctx.arc(orbDist, 0, orbR + 3, 0, Math.PI * 2);
+        ctx.strokeStyle = orbCol;
+        ctx.globalAlpha = 0.45;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+
+        ctx.beginPath();
+        ctx.arc(orbDist, 0, orbR, 0, Math.PI * 2);
+        ctx.fillStyle = f.flashTimer > 0 ? "#ffffff" : orbCol;
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = strokeCol;
+        ctx.stroke();
+      } else if (f.id === "crimson") {
+        // 2. CRIMSON: Curved Twin Katana / Scythe Blades
+        const tipX = r + reach;
+        const baseX = r;
+        ctx.beginPath();
+        ctx.moveTo(baseX, -3);
+        ctx.quadraticCurveTo(baseX + reach * 0.55, -13, tipX, -2);
+        ctx.quadraticCurveTo(baseX + reach * 0.62, -1.5, baseX + 4, 3);
         ctx.closePath();
         ctx.fillStyle = f.flashTimer > 0 ? "#ffffff" : col;
         ctx.fill();
         ctx.lineWidth = 2;
         ctx.strokeStyle = strokeCol;
         ctx.stroke();
-
-        // Inner bright plasma spine
+      } else if (f.id === "tempest") {
+        // 3. TEMPEST: 3–4 Blooming Gale Crescent Moon Blades
+        const bloom = Math.min(8, (f.parryLocalStreak || 0) * 2.5);
+        const cx = r + reach * 0.62 + bloom;
         ctx.beginPath();
-        ctx.moveTo(baseX + 4, 0);
-        ctx.lineTo(tipX - 5, 0);
-        ctx.strokeStyle = "#ffffff";
-        ctx.lineWidth = 1.6;
+        ctx.arc(cx, 0, 12, -1.35, 1.35);
+        ctx.quadraticCurveTo(cx + 2, 0, cx + Math.cos(1.35) * 12, Math.sin(1.35) * 12);
+        ctx.closePath();
+        ctx.fillStyle = f.flashTimer > 0 ? "#ffffff" : col;
+        ctx.fill();
+        ctx.lineWidth = 1.9;
+        ctx.strokeStyle = strokeCol;
+        ctx.stroke();
+      } else if (f.id === "abyss") {
+        // 4. ABYSS: Jagged Void Claws / Serrated Fangs
+        const tipX = r + reach;
+        const baseX = r - 1;
+        ctx.beginPath();
+        ctx.moveTo(baseX, -5);
+        ctx.lineTo(baseX + reach * 0.35, -8.5);
+        ctx.lineTo(baseX + reach * 0.45, -3.5);
+        ctx.lineTo(baseX + reach * 0.72, -6.5);
+        ctx.lineTo(tipX, 0);
+        ctx.lineTo(baseX + reach * 0.68, 5.5);
+        ctx.lineTo(baseX + reach * 0.40, 3);
+        ctx.lineTo(baseX + reach * 0.25, 7);
+        ctx.lineTo(baseX, 3);
+        ctx.closePath();
+        ctx.fillStyle = f.flashTimer > 0 ? "#ffffff" : "#4c1d95";
+        ctx.fill();
+        ctx.lineWidth = 2.1;
+        ctx.strokeStyle = f.warpReady ? "#e879f9" : col;
+        ctx.stroke();
+      } else if (f.id === "solar") {
+        // 5. SOLAR: Radiant Plasma Spear + Bright Inner Lance Core
+        const tipX = r + reach + 4;
+        const baseX = r - 2;
+        ctx.beginPath();
+        ctx.moveTo(baseX, -3);
+        ctx.lineTo(baseX + reach * 0.58, -3);
+        ctx.lineTo(baseX + reach * 0.66, -7);
+        ctx.lineTo(tipX, 0);
+        ctx.lineTo(baseX + reach * 0.66, 7);
+        ctx.lineTo(baseX + reach * 0.58, 3);
+        ctx.lineTo(baseX, 3);
+        ctx.closePath();
+        ctx.fillStyle = f.flashTimer > 0 ? "#ffffff" : col;
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = strokeCol;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(baseX + 6, 0);
+        ctx.lineTo(tipX - 6, 0);
+        ctx.strokeStyle = "#fef08a";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      } else {
+        // 6. AEGIS: Twin Heavy Bastion Arc Paddles (brighter orange-gold near 38 Nova charge!)
+        const wid = f.phaseStage >= 3 ? 0.62 : 0.44;
+        const chargePct = Math.min(1, (f.condCount || 0) / 38);
+        ctx.beginPath();
+        ctx.arc(0, 0, r + reach * 0.52, -wid, wid);
+        ctx.strokeStyle = strokeCol;
+        ctx.lineWidth = 11;
+        ctx.lineCap = "round";
+        ctx.stroke();
+        ctx.strokeStyle = chargePct > 0.65 ? "#fde047" : col;
+        ctx.lineWidth = 6.8;
         ctx.stroke();
       }
       ctx.restore();
