@@ -42,6 +42,8 @@
           <button type="button" class="seg-btn active" data-mode="standard">Duel 3P</button>
           <button type="button" class="seg-btn" data-mode="boss">Boss 5P</button>
           <button type="button" class="seg-btn" data-mode="hyper">Hyper</button>
+          <button type="button" class="seg-btn" data-mode="gauntlet">Gauntlet</button>
+          <button type="button" class="seg-btn" data-mode="bracket">Bracket</button>
           <button type="button" class="seg-btn" data-mode="custom">Custom</button>
         </div>
 
@@ -76,6 +78,11 @@
               <circle cx="12" cy="12" r="3" />
             </svg>
             <span class="btn-label">Clean</span>
+          </button>
+
+          <button type="button" id="btnRecord" class="btn-toggle btn-record" aria-pressed="false" title="Record 60fps WebM Clip (Shortcut: V)">
+            <span class="rec-dot" aria-hidden="true"></span>
+            <span class="btn-label">REC</span>
           </button>
 
           <button type="button" id="btnIntro" class="btn-toggle active" aria-pressed="true" title="Toggle Setup, Customizer &amp; History (Esc)">
@@ -124,12 +131,17 @@
       <span>Show UI (H)</span>
     </button>
 
-    <!-- Modifiers Drawer -->
+    <!-- Modifiers & Arena Map Drawer -->
     <div id="modsBar" class="mods-bar hidden">
-      <button type="button" id="modOrbs" class="btn-toggle active" aria-pressed="true" title="Spawn Energy &amp; Surge Orbs in Arena">Energy Orbs</button>
-      <button type="button" id="modBumpers" class="btn-toggle" aria-pressed="false" title="Add 4 Kinetic Arena Pillars for Chain Ricochets">Kinetic Pillars</button>
+      <div id="mapGroup" class="segmented" role="group" aria-label="Arena Map">
+        <button type="button" class="seg-btn active" data-map="sanctum" title="Classic Clean Sanctum Arena">Sanctum</button>
+        <button type="button" class="seg-btn" data-map="pinball" title="Pinball Reactor: 4 Energy Pillars (+8% Tension &amp; 1.35x Ricochet)">Pinball</button>
+        <button type="button" class="seg-btn" data-map="core" title="Overcharge Core: Central Crystal (4 Hits -&gt; Shockwave + +40% Tension)">Overcharge</button>
+      </div>
+      <button type="button" id="modOrbs" class="btn-toggle active" aria-pressed="true" title="Spawn Energy &amp; Overclock Relic Orbs in Arena">Energy Orbs</button>
       <button type="button" id="modShrink" class="btn-toggle active" aria-pressed="true" title="Gradual Border Compression in Final Phases">Phase Shrink</button>
       <button type="button" id="modSecrets" class="btn-toggle active" aria-pressed="true" title="Enable 3x Crit Overdrive &amp; Last Stand Miracle Triggers">Secret Skills</button>
+      <button type="button" id="modPulse" class="btn-toggle active" aria-pressed="true" title="Adaptive Procedural Heartbeat Pulse">Pulse</button>
       <button type="button" id="btnShuffle" class="btn-toggle" title="Randomize Fighter Pair">Random Pair</button>
     </div>
 
@@ -190,6 +202,7 @@
               <div id="winBadge" class="modal-badge gold">DUEL CHAMPION</div>
               <div id="winnerAvatar" class="winner-avatar"></div>
               <h2 id="winnerTitle">AETHER WINS!</h2>
+              <div id="winnerFinishBadge" class="finish-badge hidden"></div>
               <p id="winnerSub" class="modal-desc"></p>
               <div id="winnerPredictBanner" class="predict-result hidden"></div>
               <div id="winnerStatsGrid" class="winner-stats-grid"></div>
@@ -199,6 +212,16 @@
                 <button type="button" id="btnWinnerSetup" class="btn-secondary">Edit Match</button>
                 <button type="button" id="btnCloseWin" class="btn-secondary">Inspect Arena</button>
               </div>
+            </div>
+          </div>
+
+          <!-- Gauntlet / Mini-Tournament Transition Overlay -->
+          <div id="tourneyOverlay" class="tourney-overlay hidden" aria-live="polite">
+            <div class="tourney-card">
+              <div id="tourneyBadge" class="modal-badge gold">GAUNTLET 1v5</div>
+              <h3 id="tourneyTitle">ROUND 1 CLEAR!</h3>
+              <p id="tourneySub" class="modal-desc"></p>
+              <div id="tourneyBracketGrid" class="bracket-grid"></div>
             </div>
           </div>
         </div>
@@ -305,6 +328,10 @@
                       <input id="cP1Hp" type="number" min="80" max="600" step="10" value="150" />
                     </label>
                   </div>
+                  <label class="field-row">
+                    <span>Trait / Mutator</span>
+                    <select id="cP1Trait"></select>
+                  </label>
                 </fieldset>
 
                 <fieldset class="custom-box">
@@ -333,6 +360,10 @@
                       <input id="cP2Hp" type="number" min="80" max="600" step="10" value="150" />
                     </label>
                   </div>
+                  <label class="field-row">
+                    <span>Trait / Mutator</span>
+                    <select id="cP2Trait"></select>
+                  </label>
                 </fieldset>
               </div>
 
@@ -386,7 +417,7 @@
 
     <footer class="asset-credit">
       <span>AURA CLASH • SFX: Kenney &amp; SFX Kit (CC0)</span>
-      <span class="shortcut-hint">Shortcuts: Space (Play/Pause) • R (Reset) • 1-3 (Speed) • C (9:16 Clip) • H (Clean UI) • M (Audio) • K/L (Secret Overdrive)</span>
+      <span class="shortcut-hint">Shortcuts: Space (Play/Pause) • R (Reset) • 1-3 (Speed) • C (9:16 Clip) • H (Clean UI) • V (Record) • M (Audio) • K/L (Overdrive)</span>
     </footer>
   </div>
 

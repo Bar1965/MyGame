@@ -134,14 +134,54 @@
     },
   ];
 
+  const RIVALRIES = [
+    { pair: ["aether", "crimson"], tag: "RIVALRY // INFINITY vs SEVERANCE", color: "#38bdf8" },
+    { pair: ["solar", "abyss"], tag: "RIVALRY // ECLIPSE DUEL", color: "#eab308" },
+    { pair: ["tempest", "aegis"], tag: "RIVALRY // GALE vs FORTRESS", color: "#22d3ee" },
+  ];
+
+  function findRivalry(idA, idB) {
+    if (!idA || !idB || idA === idB) return null;
+    return RIVALRIES.find((r) => (r.pair[0] === idA && r.pair[1] === idB) || (r.pair[1] === idA && r.pair[0] === idB)) || null;
+  }
+
+  const TRAITS = [
+    { id: "none", name: "None (Standard)", desc: "Pure archetype kit without extra mutator." },
+    { id: "berserker", name: "Berserker (+40% Spd Low HP)", desc: "Speed & weapon spin scale up to +40% as HP drops." },
+    { id: "glass_cannon", name: "Glass Cannon (+35% DMG / -25% HP)", desc: "+35% all damage dealt, -25% Max HP per phase." },
+    { id: "vampiric", name: "Vampiric (12% Melee Lifesteal)", desc: "Heals 12% of melee damage dealt (respects 45s+ cap)." },
+    { id: "juggernaut", name: "Juggernaut (+4px / Wall Slam Immune)", desc: "+4px Core radius, +30% Knockback, immune to Wall Slam bonus DMG." },
+    { id: "thorns", name: "Thorns (18% Melee Reflect)", desc: "Reflects 18% of incoming melee damage back at attacker." },
+  ];
+
   function drawCoreFighter(ctx, f, lightBg = false) {
     const strokeCol = lightBg ? "#0f172a" : "#ffffff";
     const col = f.flashTimer > 0 ? "#ffffff" : f.color;
     const isAwake = f.phaseStage >= 3 || f.overdriveTimer > 0;
+    const isCritHp = f.phasesLeft === 1 || f.hp < f.maxHp * 0.35;
     const r = f.radius;
+    const now = performance.now();
 
     ctx.save();
     ctx.translate(f.x + (f.renderOffsetX || 0), f.y + (f.renderOffsetY || 0));
+
+    // Overclock Relic: Phantom Echo Ghost Shadow directly behind movement vector
+    if (f.relic && f.relic.kind === "phantom_echo") {
+      const sp = Math.hypot(f.vx || 0, f.vy || 0) || 1;
+      const ex = -((f.vx || 0) / sp) * 20;
+      const ey = -((f.vy || 0) / sp) * 20;
+      ctx.save();
+      ctx.translate(ex, ey);
+      ctx.globalAlpha = 0.38;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.92, 0, Math.PI * 2);
+      ctx.fillStyle = f.color;
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = "#fde047";
+      ctx.stroke();
+      ctx.restore();
+    }
 
     // Dash Telegraph Aim Flash & Direction Chevron (drawn un-scaled around core toward target)
     if (f.moveState === "telegraph" && f.dashAngle !== undefined) {
@@ -222,6 +262,19 @@
       ctx.restore();
     }
 
+    if (f.relic && f.relic.kind === "berserk_magnet") {
+      ctx.save();
+      ctx.strokeStyle = "#e879f9";
+      ctx.globalAlpha = 0.55;
+      ctx.lineWidth = 2.4;
+      ctx.setLineDash([4, 5]);
+      ctx.rotate((f.auraSpin || 0) * 1.8);
+      ctx.beginPath();
+      ctx.arc(0, 0, r + 19, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     // SOLAR Thermal Corona Gauge Ring around Core
     if (f.id === "solar" && f.condCount > 0) {
       const heatPct = Math.min(1, f.condCount / 6);
@@ -235,9 +288,10 @@
       ctx.restore();
     }
 
-    // Orbiting Energy Weapons — 6 Distinct Weapon Silhouettes!
+    // Orbiting Energy Weapons — 6 Distinct Weapon Silhouettes! (Giant Blade scales +40%)
     const angles = f.weaponAngles || [f.spinAngle || 0];
-    const reach = f.weaponReach || 48;
+    const relicReachMul = f.relic && f.relic.kind === "giant_blade" ? 1.40 : 1.0;
+    const reach = (f.weaponReach || 48) * relicReachMul;
     const isAwakeBlades = f.phaseStage >= 3;
     const isDashing = f.moveState === "dash";
     const sweepDir = f.spinDir || 1;
@@ -374,14 +428,17 @@
       ctx.restore();
     }
 
-    // Core Sphere Silhouette
+    // Core Sphere Silhouette (Final Phase / Critical HP Tremor Flicker)
+    const coreJitter = isCritHp ? Math.sin(now * 0.085) * 0.9 : 0;
     ctx.beginPath();
-    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.arc(0, 0, r + coreJitter, 0, Math.PI * 2);
     ctx.fillStyle = lightBg ? "#ffffff" : "#0f172a";
     ctx.fill();
-    ctx.lineWidth = 3.2;
-    ctx.strokeStyle = col;
+    ctx.lineWidth = isCritHp ? 3.6 : 3.2;
+    ctx.globalAlpha = isCritHp ? 0.72 + 0.28 * Math.sin(now * 0.05) : 1;
+    ctx.strokeStyle = f.relic && f.relic.kind === "giant_blade" ? "#fde047" : col;
     ctx.stroke();
+    ctx.globalAlpha = 1;
 
     // Inner glowing nucleus
     ctx.beginPath();
@@ -392,10 +449,38 @@
     ctx.strokeStyle = strokeCol;
     ctx.stroke();
 
-    // Specular eye / core diamond highlight
+    // Battle-Worn Core Cracks (Phase 2+: 2-3 persistent glowing surface fracture lines)
+    if (f.phaseStage >= 2) {
+      const crackCount = f.phaseStage >= 3 ? 3 : 2;
+      const seedOff = f.slot === 0 ? 0.35 : 1.95;
+      ctx.save();
+      ctx.strokeStyle = f.phaseStage >= 3 ? "#fef08a" : "#ffffff";
+      ctx.globalAlpha = f.phaseStage >= 3 ? 0.92 : 0.72;
+      ctx.lineWidth = f.phaseStage >= 3 ? 2.0 : 1.5;
+      ctx.lineCap = "round";
+      for (let c = 0; c < crackCount; c++) {
+        const ca = seedOff + c * 2.08;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(ca) * (r * 0.25), Math.sin(ca) * (r * 0.25));
+        ctx.lineTo(Math.cos(ca + 0.16) * (r * 0.55), Math.sin(ca + 0.16) * (r * 0.55));
+        ctx.lineTo(Math.cos(ca - 0.12) * (r * 0.88), Math.sin(ca - 0.12) * (r * 0.88));
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Specular eye / core diamond highlight (flares brighter at < 35% HP / Final Phase)
+    if (isCritHp) {
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.38, 0, Math.PI * 2);
+      ctx.fillStyle = "#fde047";
+      ctx.globalAlpha = 0.32 + 0.22 * Math.sin(now * 0.045);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
     ctx.beginPath();
-    ctx.arc(0, 0, r * 0.24, 0, Math.PI * 2);
-    ctx.fillStyle = f.overdriveTimer > 0 ? "#fde047" : "#ffffff";
+    ctx.arc(0, 0, isCritHp ? r * 0.28 : r * 0.24, 0, Math.PI * 2);
+    ctx.fillStyle = f.overdriveTimer > 0 || isCritHp ? "#fde047" : "#ffffff";
     ctx.fill();
 
     // Crit x2 indicator crown above core (when chain crit momentum is primed)
@@ -432,6 +517,11 @@
       this.ctx = null;
       this.master = null;
       this.comp = null;
+      this.streamDest = null;
+      this.pulseGain = null;
+      this.pulseEnabled = true;
+      this.pulseTimer = 0;
+      this.pulseStep = 0;
       this.enabled = true;
       this.last = {};
     }
@@ -444,8 +534,8 @@
       return true;
     }
 
-    ensure() {
-      if (!this.enabled) return null;
+    ensure(forceInit = false) {
+      if (!this.enabled && !forceInit) return null;
       if (!this.ctx && typeof window !== "undefined") {
         const AC = window.AudioContext || window.webkitAudioContext;
         if (!AC) return null;
@@ -459,6 +549,15 @@
           this.master.gain.value = 0.72;
           this.master.connect(this.ctx.destination);
         }
+        this.pulseGain = this.ctx.createGain();
+        this.pulseGain.gain.value = 0.30;
+        this.pulseGain.connect(this.master);
+        if (typeof this.ctx.createMediaStreamDestination === "function") {
+          try {
+            this.streamDest = this.ctx.createMediaStreamDestination();
+            (this.comp || this.master).connect(this.streamDest);
+          } catch {}
+        }
       }
       if (this.ctx && this.ctx.state === "suspended") {
         this.ctx.resume().catch(() => {});
@@ -467,6 +566,67 @@
         window.SfxBank.preload(this.ctx);
       }
       return this.ctx;
+    }
+
+    getAudioStream() {
+      this.ensure(true);
+      return this.streamDest ? this.streamDest.stream : null;
+    }
+
+    duckPulse(dur = 0.10) {
+      if (!this.ctx || !this.pulseGain) return;
+      const now = this.ctx.currentTime;
+      this.pulseGain.gain.cancelScheduledValues(now);
+      this.pulseGain.gain.setValueAtTime(Math.max(0.001, this.pulseGain.gain.value), now);
+      this.pulseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.015);
+      this.pulseGain.gain.setValueAtTime(0.001, now + dur);
+      this.pulseGain.gain.linearRampToValueAtTime(0.30, now + dur + 0.08);
+    }
+
+    stepPulse(rawDt, intensity = 0) {
+      if (!this.enabled || !this.pulseEnabled || intensity <= 0) {
+        this.pulseTimer = 0;
+        return;
+      }
+      const ctx = this.ctx;
+      if (!ctx || !this.pulseGain || ctx.state !== "running") return;
+      const bpm = intensity >= 2 ? 138 : 112;
+      const stepDur = 60 / (bpm * 2); // eighth-note sub-pulse
+      this.pulseTimer -= rawDt;
+      if (this.pulseTimer > 0) return;
+      this.pulseTimer = stepDur;
+      this.pulseStep = (this.pulseStep + 1) % 2;
+
+      const t0 = ctx.currentTime;
+      if (this.pulseStep === 0) {
+        // Soft procedural sub-kick heartbeat
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(intensity >= 2 ? 84 : 68, t0);
+        osc.frequency.exponentialRampToValueAtTime(34, t0 + 0.09);
+        g.gain.setValueAtTime(0.001, t0);
+        g.gain.linearRampToValueAtTime(intensity >= 2 ? 0.24 : 0.16, t0 + 0.006);
+        g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.11);
+        osc.connect(g);
+        g.connect(this.pulseGain);
+        osc.start(t0);
+        osc.stop(t0 + 0.12);
+      } else {
+        // Crisp light high-hat tick on offbeat
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(intensity >= 2 ? 3200 : 2400, t0);
+        osc.frequency.exponentialRampToValueAtTime(880, t0 + 0.03);
+        g.gain.setValueAtTime(0.001, t0);
+        g.gain.linearRampToValueAtTime(intensity >= 2 ? 0.06 : 0.035, t0 + 0.003);
+        g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.035);
+        osc.connect(g);
+        g.connect(this.pulseGain);
+        osc.start(t0);
+        osc.stop(t0 + 0.045);
+      }
     }
 
     sfx(key, opts) {
@@ -561,6 +721,7 @@
 
     playBlackFlash() {
       if (!this.allow("blackFlash", 180)) return;
+      this.duckPulse(0.10);
       const ok = this.sfx("subDrop", { rate: 0.96, vol: 0.62, maxDur: 0.65 });
       this.sfx("crunch", { rate: 1.05, vol: 0.46 });
       this.tone(120, 32, 0.26, "sawtooth", ok ? 0.12 : 0.26);
@@ -602,12 +763,31 @@
     }
 
     playClashBurst() {
+      this.duckPulse(0.10);
       const ok = this.sfx("clashMetal", { rate: 1.0, vol: 0.60, maxDur: 1.35 });
       this.sfx("lowBoom", { rate: 0.94, vol: 0.44 });
       if (!ok) {
         this.tone(190, 36, 0.36, "sawtooth", 0.24);
         this.tone(520, 110, 0.28, "triangle", 0.16);
       }
+    }
+
+    playComboBreaker() {
+      if (!this.allow("comboBreaker", 160)) return;
+      this.duckPulse(0.08);
+      const ok = this.sfx("subDrop", { rate: 1.15, vol: 0.46, maxDur: 0.45 });
+      this.sfx("draw", { rate: 1.18, vol: 0.38 });
+      if (!ok) {
+        this.tone(480, 140, 0.18, "sawtooth", 0.18);
+        this.tone(1120, 1680, 0.14, "triangle", 0.12, 0.03);
+      }
+    }
+
+    playCrystalBreak() {
+      if (!this.allow("crystal", 180)) return;
+      this.sfx("crunch", { rate: 1.12, vol: 0.50 });
+      this.sfx("shield", { rate: 1.45, vol: 0.36 });
+      this.tone(860, 190, 0.22, "triangle", 0.14);
     }
 
     playBounce() {
@@ -644,6 +824,9 @@
 
   window.AC = {
     ARCHETYPES,
+    RIVALRIES,
+    TRAITS,
+    findRivalry,
     drawCoreFighter,
     DuelSoundEngine,
   };

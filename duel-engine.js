@@ -1,5 +1,5 @@
 (function () {
-  const { ARCHETYPES, drawCoreFighter, DuelSoundEngine } = window.AC;
+  const { ARCHETYPES, TRAITS, findRivalry, drawCoreFighter, DuelSoundEngine } = window.AC;
 
   const ARENA_SIZE = 580;
   const WALL_PAD = 18;
@@ -114,6 +114,7 @@
     btnTheme: document.getElementById("btnTheme"),
     btnClip: document.getElementById("btnClip"),
     btnClean: document.getElementById("btnClean"),
+    btnRecord: document.getElementById("btnRecord"),
     btnShowUi: document.getElementById("btnShowUi"),
     btnIntro: document.getElementById("btnIntro"),
     btnStart: document.getElementById("btnStart"),
@@ -123,10 +124,11 @@
     btnForceClash: document.getElementById("btnForceClash"),
     btnSpawnOrb: document.getElementById("btnSpawnOrb"),
 
+    mapGroup: document.getElementById("mapGroup"),
     modOrbs: document.getElementById("modOrbs"),
-    modBumpers: document.getElementById("modBumpers"),
     modShrink: document.getElementById("modShrink"),
     modSecrets: document.getElementById("modSecrets"),
+    modPulse: document.getElementById("modPulse"),
     btnShuffle: document.getElementById("btnShuffle"),
 
     liveDot: document.getElementById("liveDot"),
@@ -160,11 +162,13 @@
     cP1Color: document.getElementById("cP1Color"),
     cP1Phases: document.getElementById("cP1Phases"),
     cP1Hp: document.getElementById("cP1Hp"),
+    cP1Trait: document.getElementById("cP1Trait"),
     cP2Name: document.getElementById("cP2Name"),
     cP2Kit: document.getElementById("cP2Kit"),
     cP2Color: document.getElementById("cP2Color"),
     cP2Phases: document.getElementById("cP2Phases"),
     cP2Hp: document.getElementById("cP2Hp"),
+    cP2Trait: document.getElementById("cP2Trait"),
     cSpeedMul: document.getElementById("cSpeedMul"),
     valSpeedMul: document.getElementById("valSpeedMul"),
     cUltMul: document.getElementById("cUltMul"),
@@ -188,6 +192,7 @@
     btnCloseWinX: document.getElementById("btnCloseWinX"),
     winnerAvatar: document.getElementById("winnerAvatar"),
     winnerTitle: document.getElementById("winnerTitle"),
+    winnerFinishBadge: document.getElementById("winnerFinishBadge"),
     winnerSub: document.getElementById("winnerSub"),
     winnerPredictBanner: document.getElementById("winnerPredictBanner"),
     winnerStatsGrid: document.getElementById("winnerStatsGrid"),
@@ -195,12 +200,17 @@
     btnRematch: document.getElementById("btnRematch"),
     btnWinnerSetup: document.getElementById("btnWinnerSetup"),
     btnCloseWin: document.getElementById("btnCloseWin"),
+    tourneyOverlay: document.getElementById("tourneyOverlay"),
+    tourneyBadge: document.getElementById("tourneyBadge"),
+    tourneyTitle: document.getElementById("tourneyTitle"),
+    tourneySub: document.getElementById("tourneySub"),
+    tourneyBracketGrid: document.getElementById("tourneyBracketGrid"),
   };
 
   function defaultCustomConfig() {
     return {
-      p1: { kit: 0, name: "AETHER", color: "#38bdf8", phases: 3, hpPerPhase: 150 },
-      p2: { kit: 1, name: "CRIMSON", color: "#f43f5e", phases: 3, hpPerPhase: 150 },
+      p1: { kit: 0, name: "AETHER", color: "#38bdf8", phases: 3, hpPerPhase: 150, trait: "none" },
+      p2: { kit: 1, name: "CRIMSON", color: "#f43f5e", phases: 3, hpPerPhase: 150, trait: "none" },
       speedMul: 1.0,
       ultMul: 1.0,
       critRate: 12,
@@ -209,6 +219,7 @@
 
   const state = {
     mode: "standard",
+    map: "sanctum",
     simSpeed: 1,
     darkTheme: true,
     clipMode: false,
@@ -218,9 +229,9 @@
     pickedSide: null, // 0 or 1
     mods: {
       orbs: true,
-      bumpers: false,
       shrink: true,
       secrets: true,
+      pulse: true,
     },
     custom: defaultCustomConfig(),
     running: false,
@@ -240,6 +251,8 @@
     clashes: 0,
     blackFlashes: 0,
     orbTimer: 5.5,
+    relicSpawnedCount: 0,
+    relicTriggerTime: 20,
     hitStop: 0,
     shakeTime: 0,
     shakeIntensity: 0,
@@ -250,8 +263,32 @@
     finalShowdownTriggered: false,
     secretBanner: null, // { text, color, life, maxLife }
     duelAlertTimer: 0,
+    lastHitSource: "melee",
     hudDirty: false,
     cam: { x: ARENA_SIZE * 0.5, y: ARENA_SIZE * 0.5, zoom: 1 },
+
+    intro: {
+      active: false,
+      timer: 0,
+      duration: 1.1,
+      rivalry: null,
+      drawPlayed: false,
+    },
+
+    domain: {
+      active: false,
+      timer: 0,
+      maxTime: 8.0,
+      p1Id: null,
+      p2Id: null,
+      clash: false,
+      cleaveTimer: 0,
+      pullTimer: 0,
+    },
+
+    crystal: null,
+    tourney: null,
+    tourneyTimerId: null,
 
     clash: {
       active: false,
@@ -498,16 +535,21 @@
 
   function createFighter(slot, opts) {
     const kit = ARCHETYPES[opts.kit] || ARCHETYPES[0];
+    const trait = opts.trait || "none";
     const x = slot === 0 ? ARENA_SIZE * 0.26 : ARENA_SIZE * 0.74;
     const y = ARENA_SIZE * 0.5 + (slot === 0 ? -36 : 36);
     const startAng = slot === 0 ? -0.45 : Math.PI - 0.45;
     const baseSpd = kit.speed * opts.speedMul;
     const angles = Array.from({ length: kit.weaponCount }, (_, i) => (i * TWO_PI) / kit.weaponCount);
+    const effHp = trait === "glass_cannon" ? Math.max(60, Math.round(opts.hpPerPhase * 0.75)) : opts.hpPerPhase;
+    const effRadius = trait === "juggernaut" ? kit.radius + 4 : kit.radius;
+    const effKb = trait === "juggernaut" ? Math.round(kit.knockback * 1.30) : kit.knockback;
     return {
       slot,
       uid: `P${slot + 1}`,
       id: kit.id,
       kit,
+      trait,
       name: (opts.name || kit.name).trim() || kit.name,
       color: opts.color || kit.color,
       rgb: hexToRgb(opts.color || kit.color),
@@ -518,13 +560,13 @@
       renderOffsetY: 0,
       scaleX: 1,
       scaleY: 1,
-      radius: kit.radius,
+      radius: effRadius,
       baseSpeed: baseSpd,
       speedMul: opts.speedMul,
       ultMul: opts.ultMul,
       baseCritRate: opts.critRate,
       damage: kit.damage,
-      knockback: kit.knockback,
+      knockback: effKb,
       reverseOnParry: kit.reverseOnParry,
       speedOnParry: kit.speedOnParry,
       weaponReach: kit.weaponReach,
@@ -536,13 +578,16 @@
       totalPhases: opts.phases,
       phasesLeft: opts.phases,
       phaseStage: 1, // 1, 2, 3 (Awakened)
-      maxHp: opts.hpPerPhase,
-      hp: opts.hpPerPhase,
+      maxHp: effHp,
+      hp: effHp,
       shield: kit.id === "aether" ? 20 : kit.id === "aegis" ? 24 : 0,
       tension: 0,
       overcharged: false,
       comebackMul: 1.0,
       phaseHealsUsed: 0,
+      comboCount: 0,
+      relic: null, // { kind, timer }
+      sparkLeakTimer: 0,
 
       // Conditional threshold counters
       condCount: 0,
@@ -592,17 +637,88 @@
     };
   }
 
+  function initTourneyState() {
+    if (state.mode === "gauntlet") {
+      const p1Idx = state.duelPair[0] ?? 0;
+      const p2First = state.duelPair[1] !== p1Idx ? state.duelPair[1] : (p1Idx + 1) % ARCHETYPES.length;
+      const rest = ARCHETYPES.map((_, i) => i).filter((i) => i !== p1Idx && i !== p2First);
+      const customP1 = state.custom?.p1;
+      const useCustomP1 = customP1 && customP1.trait && customP1.trait !== "none";
+      const k1 = ARCHETYPES[p1Idx] || ARCHETYPES[0];
+      state.tourney = {
+        kind: "gauntlet",
+        round: 0,
+        queue: [p2First, ...rest],
+        p1Carry: null,
+        p1Cfg: useCustomP1
+          ? { ...customP1, kit: p1Idx, phases: 3, hpPerPhase: 150 }
+          : { kit: p1Idx, name: k1.name, color: k1.color, phases: 3, hpPerPhase: 150, trait: "none" },
+      };
+    } else if (state.mode === "bracket") {
+      const a = state.duelPair[0] ?? 0;
+      const b = state.duelPair[1] !== a ? state.duelPair[1] : (a + 1) % ARCHETYPES.length;
+      const pool = ARCHETYPES.map((_, i) => i).filter((i) => i !== a && i !== b);
+      for (let i = pool.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [pool[i], pool[j]] = [pool[j], pool[i]];
+      }
+      state.tourney = {
+        kind: "bracket",
+        round: 0, // 0: SF1, 1: SF2, 2: Grand Final
+        seeds: [a, b, pool[0], pool[1]],
+        winners: [null, null, null],
+      };
+    } else {
+      state.tourney = null;
+    }
+  }
+
+  function makeFighterPairColor(k1, k2) {
+    if (k1.id !== k2.id) return k2.color;
+    return k2.id === "aether" ? "#0ea5e9" : k2.id === "crimson" ? "#be123c" : "#38bdf8";
+  }
+
   function getActiveConfig() {
     if (state.mode === "custom") return state.custom;
+    if (state.tourney && state.tourney.kind === "gauntlet") {
+      const oppIdx = state.tourney.queue[state.tourney.round] ?? 1;
+      const k1 = ARCHETYPES[state.tourney.p1Cfg.kit] || ARCHETYPES[0];
+      const k2 = ARCHETYPES[oppIdx] || ARCHETYPES[1];
+      return {
+        p1: state.tourney.p1Cfg,
+        p2: { kit: oppIdx, name: k1.id === k2.id ? `${k2.name} P2` : k2.name, color: makeFighterPairColor(k1, k2), phases: 3, hpPerPhase: 145, trait: "none" },
+        speedMul: 1.04,
+        ultMul: 1.15,
+        critRate: 13,
+      };
+    }
+    if (state.tourney && state.tourney.kind === "bracket") {
+      const t = state.tourney;
+      const pair = t.round === 0
+        ? [t.seeds[0], t.seeds[1]]
+        : t.round === 1
+          ? [t.seeds[2], t.seeds[3]]
+          : [t.winners[0] ?? t.seeds[0], t.winners[1] ?? t.seeds[2]];
+      const k1 = ARCHETYPES[pair[0]] || ARCHETYPES[0];
+      const k2 = ARCHETYPES[pair[1]] || ARCHETYPES[1];
+      return {
+        p1: { kit: pair[0], name: k1.name, color: k1.color, phases: 3, hpPerPhase: 150, trait: "none" },
+        p2: { kit: pair[1], name: k1.id === k2.id ? `${k2.name} P2` : k2.name, color: makeFighterPairColor(k1, k2), phases: 3, hpPerPhase: 150, trait: "none" },
+        speedMul: 1.04,
+        ultMul: 1.15,
+        critRate: 13,
+      };
+    }
+
     const k1 = ARCHETYPES[state.duelPair[0]] || ARCHETYPES[0];
     const k2 = ARCHETYPES[state.duelPair[1]] || ARCHETYPES[1];
     const isMirror = k1.id === k2.id;
-    const mirrorAltColor = k2.id === "aether" ? "#0ea5e9" : k2.id === "crimson" ? "#be123c" : "#38bdf8";
+    const mirrorAltColor = makeFighterPairColor(k1, k2);
 
     if (state.mode === "boss") {
       return {
-        p1: { kit: k1.id ? ARCHETYPES.indexOf(k1) : 0, name: `${k1.name} BOSS`, color: k1.color, phases: 5, hpPerPhase: 160 },
-        p2: { kit: ARCHETYPES.indexOf(k2), name: isMirror ? `${k2.name} P2` : k2.name, color: isMirror ? mirrorAltColor : k2.color, phases: 3, hpPerPhase: 160 },
+        p1: { kit: ARCHETYPES.indexOf(k1), name: `${k1.name} BOSS`, color: k1.color, phases: 5, hpPerPhase: 160, trait: "none" },
+        p2: { kit: ARCHETYPES.indexOf(k2), name: isMirror ? `${k2.name} P2` : k2.name, color: mirrorAltColor, phases: 3, hpPerPhase: 160, trait: "none" },
         speedMul: 1.08,
         ultMul: 1.15,
         critRate: 13,
@@ -610,28 +726,55 @@
     }
     if (state.mode === "hyper") {
       return {
-        p1: { kit: ARCHETYPES.indexOf(k1), name: k1.name, color: k1.color, phases: 3, hpPerPhase: 170 },
-        p2: { kit: ARCHETYPES.indexOf(k2), name: isMirror ? `${k2.name} P2` : k2.name, color: isMirror ? mirrorAltColor : k2.color, phases: 3, hpPerPhase: 170 },
+        p1: { kit: ARCHETYPES.indexOf(k1), name: k1.name, color: k1.color, phases: 3, hpPerPhase: 170, trait: "none" },
+        p2: { kit: ARCHETYPES.indexOf(k2), name: isMirror ? `${k2.name} P2` : k2.name, color: mirrorAltColor, phases: 3, hpPerPhase: 170, trait: "none" },
         speedMul: 1.22,
         ultMul: 1.6,
         critRate: 16,
       };
     }
     return {
-      p1: { kit: ARCHETYPES.indexOf(k1), name: k1.name, color: k1.color, phases: 3, hpPerPhase: 150 },
-      p2: { kit: ARCHETYPES.indexOf(k2), name: isMirror ? `${k2.name} P2` : k2.name, color: isMirror ? mirrorAltColor : k2.color, phases: 3, hpPerPhase: 150 },
+      p1: { kit: ARCHETYPES.indexOf(k1), name: k1.name, color: k1.color, phases: 3, hpPerPhase: 150, trait: "none" },
+      p2: { kit: ARCHETYPES.indexOf(k2), name: isMirror ? `${k2.name} P2` : k2.name, color: mirrorAltColor, phases: 3, hpPerPhase: 150, trait: "none" },
       speedMul: 1.0,
       ultMul: 1.0,
       critRate: 12,
     };
   }
 
-  function resetMatch(autoStart = false) {
+  function resetMatch(autoStart = false, keepTourney = false) {
+    if (state.tourneyTimerId) {
+      clearTimeout(state.tourneyTimerId);
+      state.tourneyTimerId = null;
+    }
+    if (ui.tourneyOverlay) ui.tourneyOverlay.classList.add("hidden");
+    if (!keepTourney) initTourneyState();
+
     const cfg = getActiveConfig();
     state.fighters = [
       createFighter(0, { ...cfg.p1, speedMul: cfg.speedMul, ultMul: cfg.ultMul, critRate: cfg.critRate }),
       createFighter(1, { ...cfg.p2, speedMul: cfg.speedMul, ultMul: cfg.ultMul, critRate: cfg.critRate }),
     ];
+
+    if (keepTourney && state.tourney?.kind === "gauntlet" && state.tourney.p1Carry) {
+      const c = state.tourney.p1Carry;
+      const p1 = state.fighters[0];
+      p1.phasesLeft = clamp(c.phasesLeft, 1, p1.totalPhases);
+      p1.phaseStage = clamp(p1.totalPhases - p1.phasesLeft + 1, 1, 3);
+      p1.hp = clamp(c.hp, 1, p1.maxHp);
+      if (p1.phaseStage >= 2) p1.weaponReach = Math.round(p1.weaponReach * 1.08);
+      if (p1.id === "tempest" && p1.phaseStage >= 3 && p1.weaponAngles.length < 4) {
+        p1.weaponAngles = [0, Math.PI * 0.5, Math.PI, Math.PI * 1.5];
+      }
+    }
+
+    const rivalry = state.fighters[0] && state.fighters[1]
+      ? findRivalry(state.fighters[0].id, state.fighters[1].id)
+      : null;
+    if (rivalry) {
+      state.fighters[0].tension = 25;
+      state.fighters[1].tension = 25;
+    }
 
     state.running = autoStart;
     state.paused = false;
@@ -647,6 +790,8 @@
     state.clashes = 0;
     state.blackFlashes = 0;
     state.orbTimer = 4.2;
+    state.relicSpawnedCount = 0;
+    state.relicTriggerTime = 18 + Math.random() * 8;
     state.hitStop = 0;
     state.shakeTime = 0;
     state.shakeIntensity = 0;
@@ -656,15 +801,33 @@
     state.finalShowdownTriggered = false;
     state.secretBanner = null;
     state.duelAlertTimer = 0;
+    state.lastHitSource = "melee";
     state.hudDirty = false;
     state.cam = { x: ARENA_SIZE * 0.5, y: ARENA_SIZE * 0.5, zoom: 1 };
+    state.intro = {
+      active: Boolean(autoStart),
+      timer: 0,
+      duration: 1.1,
+      rivalry,
+      drawPlayed: false,
+    };
+    state.domain = {
+      active: false,
+      timer: 0,
+      maxTime: 8.0,
+      p1Id: null,
+      p2Id: null,
+      clash: false,
+      cleaveTimer: 0,
+      pullTimer: 0,
+    };
     state.clash = {
       active: false, timer: 0, duration: 2.2, balance: 0, resolvedWinner: null, tickAudioTimer: 0,
       midX: ARENA_SIZE * 0.5, midY: ARENA_SIZE * 0.5, axisAng: 0,
     };
     clearScars();
 
-    state.bumpers = state.mods.bumpers
+    state.bumpers = state.map === "pinball"
       ? [
           { x: ARENA_SIZE * 0.5, y: ARENA_SIZE * 0.24, r: 16, flash: 0 },
           { x: ARENA_SIZE * 0.5, y: ARENA_SIZE * 0.76, r: 16, flash: 0 },
@@ -672,6 +835,9 @@
           { x: ARENA_SIZE * 0.76, y: ARENA_SIZE * 0.5, r: 16, flash: 0 },
         ]
       : [];
+    state.crystal = state.map === "core"
+      ? { active: true, x: ARENA_SIZE * 0.5, y: ARENA_SIZE * 0.5, r: 24, hp: 4, maxHp: 4, respawnTimer: 0, hitCooldown: 0, flash: 0 }
+      : null;
 
     state.orbs = [];
     state.projectiles = [];
@@ -717,7 +883,8 @@
   function getWeaponPoints(f) {
     const pts = [];
     const r = f.radius;
-    const reach = f.weaponReach;
+    const relicReachMul = f.relic && f.relic.kind === "giant_blade" ? 1.40 : 1.0;
+    const reach = f.weaponReach * relicReachMul;
     for (let i = 0; i < f.weaponAngles.length; i++) {
       const a = f.weaponAngles[i];
       const ca = Math.cos(a);
@@ -806,7 +973,42 @@
     state.hudDirty = true;
   }
 
-  function applyHeal(f, amount, bypassCap = false) {
+  function formatFinishTag(src) {
+    const MAP = {
+      wall: "DRAMATIC FINISH // WALL SLAM",
+      blackflash: "DRAMATIC FINISH // BLACK FLASH",
+      clash: "DRAMATIC FINISH // GUARD BREAK",
+      overdrive: "DRAMATIC FINISH // CRIT OVERDRIVE",
+      singularity: "DRAMATIC FINISH // SINGULARITY",
+      warp: "DRAMATIC FINISH // WARP SIPHON",
+      beam: "DRAMATIC FINISH // PLASMA NOVA",
+      cleave: "DRAMATIC FINISH // CROSS CLEAVE",
+    };
+    return MAP[src] || "DRAMATIC FINISH // FINAL BLOW";
+  }
+
+  function triggerComboBreaker(breaker, victim, bx, by) {
+    if (!breaker || !victim || victim.comboCount < 4) return false;
+    const lost = victim.comboCount;
+    victim.comboCount = 0;
+    breaker.tension = Math.min(100, breaker.tension + 12);
+    sound.playComboBreaker();
+    state.hitStop = Math.max(state.hitStop, 0.04);
+    spawnImpact(bx, by, "#38bdf8", 54, 10);
+    spawnParticles(bx, by, "#38bdf8", 12, 340, true);
+    spawnText(bx, by - 24, "COMBO BREAKER!", "#38bdf8", 1.18);
+    pushKillFeed(`⚡ ${breaker.name} broke ${victim.name}'s ${lost}x COMBO!`);
+    state.hudDirty = true;
+    return true;
+  }
+
+  function domainOwnerAt(x, id) {
+    if (!state.domain.active) return false;
+    if (!state.domain.clash) return state.domain.p1Id === id || state.domain.p2Id === id;
+    return x < ARENA_SIZE * 0.5 ? state.domain.p1Id === id : state.domain.p2Id === id;
+  }
+
+  function applyHeal(f, amount, bypassCap = false, quiet = false) {
     if (!f || !f.alive || amount <= 0) return 0;
     if (!bypassCap && f.phaseHealsUsed >= 2) return 0;
     if (state.elapsed >= 55) return 0; // Endgame anti-stall heal lock
@@ -818,9 +1020,11 @@
     if (gained > 0) {
       f.healedTotal += gained;
       if (!bypassCap) f.phaseHealsUsed += 1;
-      sound.playHeal();
-      spawnText(f.x, f.y - f.radius - 16, `+${Math.round(gained)} HP`, "#4ade80", 0.98);
-      spawnParticles(f.x, f.y, "#4ade80", 8, 170, true, -Math.PI / 2, 0.7);
+      if (!quiet || gained >= 2) {
+        sound.playHeal();
+        spawnText(f.x, f.y - f.radius - 16, `+${Math.round(gained)} HP`, "#4ade80", 0.98);
+      }
+      spawnParticles(f.x, f.y, "#4ade80", 6, 170, true, -Math.PI / 2, 0.7);
       state.hudDirty = true;
     }
     return gained;
@@ -866,7 +1070,7 @@
         stampScar("line", dx1, dy1, dx2, dy2, "#fda4af", 18);
         sound.playBeam();
         const cleaveDmg = isAwake ? 20 : 15;
-        applyDamage(f, opp, cleaveDmg, opp.x, opp.y, opp.x - f.x, opp.y - f.y, false, isAwake ? 1.0 : f.pierceBonus, "skill");
+        applyDamage(f, opp, cleaveDmg, opp.x, opp.y, opp.x - f.x, opp.y - f.y, false, isAwake ? 1.0 : f.pierceBonus, "cleave");
         if (isAwake && opp.alive) opp.bleedTimer = 3.0;
         spawnText(opp.x, opp.y - opp.radius - 16, "CROSS CLEAVE!", "#f43f5e", 1.05);
       }
@@ -914,7 +1118,7 @@
         stampScar("line", f.x, f.y, bx2, by2, "#facc15", 32);
         sound.playBeam();
         if (distPointToSeg(opp.x, opp.y, f.x, f.y, bx2, by2) <= opp.radius + 16) {
-          applyDamage(f, opp, isAwake ? 22 : 16, opp.x, opp.y, Math.cos(ang), Math.sin(ang), false, 0.4, "skill");
+          applyDamage(f, opp, isAwake ? 22 : 16, opp.x, opp.y, Math.cos(ang), Math.sin(ang), false, 0.4, "beam");
           if (isAwake && opp.alive) opp.burnTimer = 2.8;
         }
         [-0.38, 0.38].forEach((off) => {
@@ -960,6 +1164,39 @@
       }
       if (target.id === "tempest" && target.phaseStage >= 3 && target.weaponAngles.length < 4) {
         target.weaponAngles = [0, Math.PI * 0.5, Math.PI, Math.PI * 1.5];
+      }
+
+      // Phase 3 Awakened Domain / Field Shift & DOMAIN CLASH!
+      if (target.phaseStage >= 3) {
+        const pA = state.fighters[0];
+        const pB = state.fighters[1];
+        if (pA && pB && pA.phaseStage >= 3 && pB.phaseStage >= 3) {
+          state.domain = {
+            active: true,
+            timer: 8.0,
+            maxTime: 8.0,
+            p1Id: pA.id,
+            p2Id: pB.id,
+            clash: true,
+            cleaveTimer: 1.2,
+            pullTimer: 1.4,
+          };
+          triggerSecretBanner("DOMAIN CLASH // DUAL AWAKENING!", "#fde047");
+          pushKillFeed("🌀 DOMAIN CLASH ACTIVATED!");
+        } else {
+          state.domain = {
+            active: true,
+            timer: 8.0,
+            maxTime: 8.0,
+            p1Id: target.slot === 0 ? target.id : null,
+            p2Id: target.slot === 1 ? target.id : null,
+            clash: false,
+            cleaveTimer: 1.2,
+            pullTimer: 1.4,
+          };
+          triggerSecretBanner(`DOMAIN SHIFT // ${target.name}`, target.color);
+          pushKillFeed(`🌀 ${target.name} expanded AWAKENED DOMAIN!`);
+        }
       }
 
       const oppFinal = state.fighters.find((f) => f !== target && f.alive);
@@ -1044,10 +1281,13 @@
     let isCrit = false;
     let consumedWarp = false;
 
-    if (attacker && attacker !== target && (isMelee || sourceKind === "proj" || sourceKind === "skill")) {
+    const isOffensiveSkill = isMelee || sourceKind === "proj" || sourceKind === "skill" || sourceKind === "cleave" || sourceKind === "beam" || sourceKind === "singularity";
+    if (attacker && attacker !== target && isOffensiveSkill) {
       const overdriveMul = attacker.overdriveTimer > 0 ? 1.35 : 1.0;
       const stageMul = attacker.phaseStage === 3 ? 1.16 : attacker.phaseStage === 2 ? 1.08 : 1.0;
-      dmg *= overdriveMul * stageMul;
+      const traitMul = attacker.trait === "glass_cannon" ? 1.35 : 1.0;
+      const echoMul = isMelee && attacker.relic && attacker.relic.kind === "phantom_echo" ? 1.35 : 1.0;
+      dmg *= overdriveMul * stageMul * traitMul * echoMul;
 
       if (attacker.id === "abyss" && attacker.warpReady && isMelee) {
         attacker.warpReady = false;
@@ -1142,6 +1382,17 @@
     target.scaleY = 1.22;
     target.tension = Math.min(100, target.tension + 4.5 * target.ultMul * target.comebackMul);
 
+    if (sourceKind !== "dot" && sourceKind !== "domain" && sourceKind !== "thorns") {
+      if ((consumedWarp || sourceKind === "wall") && attacker && attacker !== target && target.comboCount >= 4) {
+        triggerComboBreaker(attacker, target, hitX, hitY);
+      } else {
+        target.comboCount = 0;
+      }
+      if (attacker && attacker !== target) {
+        attacker.comboCount += 1;
+      }
+    }
+
     if (attacker && attacker !== target) {
       attacker.damageDealt += hpDmg;
       attacker.scaleX = 1.24;
@@ -1149,46 +1400,67 @@
       attacker.tension = Math.min(100, attacker.tension + (isMelee ? 6.5 : 4) * attacker.ultMul * attacker.comebackMul);
       if (isMelee) {
         spawnAfterimage(attacker, 0.26);
+        if (attacker.trait === "vampiric" && hpDmg > 0) {
+          applyHeal(attacker, Math.max(1, Math.round(hpDmg * 0.12)), true, true);
+        }
         triggerConditionalSkill(attacker, target, "attack");
         if (attacker.id === "solar") triggerConditionalSkill(attacker, target, "clash");
         if (attacker.id === "aegis" && state.elapsed < 50) attacker.shield = Math.min(26, attacker.shield + 2.5);
       }
     }
 
-    if (target.id === "abyss" && sourceKind !== "dot") {
+    if (isMelee && target.trait === "thorns" && attacker && attacker !== target && hpDmg > 0 && attacker.alive && sourceKind !== "thorns") {
+      applyDamage(target, attacker, Math.max(1, Math.round(hpDmg * 0.18)), attacker.x, attacker.y, attacker.x - target.x, attacker.y - target.y, false, 0.5, "thorns");
+    }
+
+    if (target.id === "abyss" && sourceKind !== "dot" && sourceKind !== "domain") {
       triggerConditionalSkill(target, opp, "taken");
     }
 
     // Knockback
     const len = Math.hypot(kbDirX, kbDirY) || 1;
     const kbAng = Math.atan2(kbDirY, kbDirX);
-    const heavyHit = isCrit || hpDmg >= 14 || sourceKind === "clash" || sourceKind === "skill";
+    const heavyHit = isCrit || hpDmg >= 14 || sourceKind === "clash" || sourceKind === "skill" || sourceKind === "cleave" || sourceKind === "beam" || sourceKind === "singularity";
     const baseKb = attacker ? attacker.knockback : 140;
     let kbAmt = baseKb * (heavyHit ? 1.45 : 1.0) * (target.id === "aegis" && target.phaseStage >= 3 ? 0.45 : 1.0);
     if (target.knockbackResistTimer > 0 && !heavyHit) kbAmt *= 0.45;
-    if (sourceKind !== "dot") {
+    if (sourceKind !== "dot" && sourceKind !== "domain" && sourceKind !== "thorns") {
       target.vx += (kbDirX / len) * kbAmt;
       target.vy += (kbDirY / len) * kbAmt;
       if (heavyHit) target.knockedTimer = Math.max(target.knockedTimer, 0.40);
     }
 
-    // VFX + Sakurai Hitstop
+    // VFX + Sakurai Hitstop (Domain cleave & Thorns avoid heavy hitstop spam)
+    const hitFinishTag = consumedWarp
+      ? "warp"
+      : sourceKind === "clash" || sourceKind === "wall" || sourceKind === "singularity" || sourceKind === "beam" || sourceKind === "cleave"
+        ? sourceKind
+        : attacker && attacker.overdriveTimer > 0
+          ? "overdrive"
+          : "melee";
+
     if (sourceKind !== "dot") {
       const cCol = isCrit ? "#fde047" : (attacker ? attacker.color : "#f43f5e");
-      sound.playSlash(hpDmg >= 14 || isCrit);
+      if (sourceKind !== "domain" && sourceKind !== "thorns") sound.playSlash(hpDmg >= 14 || isCrit);
       spawnRipple(hitX, hitY, cCol, isCrit ? 48 : 32);
       spawnImpact(hitX, hitY, cCol, isCrit ? 42 : 28, isCrit ? 9 : 6, kbAng);
       spawnParticles(hitX, hitY, cCol, isCrit ? 12 : 7, isCrit ? 340 : 250, true, kbAng, 0.9);
       const dmgLabel = `${isCrit ? "CRIT " : ""}-${Math.max(1, Math.round(hpDmg))}`;
       spawnText(hitX, hitY - 10, dmgLabel, isCrit ? "#fde047" : "#ffffff", isCrit ? 1.18 : 0.96);
 
-      if (isCrit && state.parryStreak >= 2 && attacker) {
-        triggerBlackFlash(hitX, hitY, attacker);
-      } else if (isMelee && hpDmg >= 14) {
-        state.hitStop = Math.max(state.hitStop, 0.03);
-        triggerShake(6.5, 0.13);
-      } else if (sourceKind === "proj") {
-        state.hitStop = Math.max(state.hitStop, 0.015);
+      if (isCrit && state.parryStreak >= 2 && attacker && sourceKind !== "domain") {
+        const bfOk = triggerBlackFlash(hitX, hitY, attacker);
+        state.lastHitSource = bfOk ? "blackflash" : hitFinishTag;
+      } else {
+        if (sourceKind !== "domain" && sourceKind !== "thorns") state.lastHitSource = hitFinishTag;
+        if (sourceKind !== "domain" && sourceKind !== "thorns") {
+          if (isMelee && hpDmg >= 14) {
+            state.hitStop = Math.max(state.hitStop, 0.03);
+            triggerShake(6.5, 0.13);
+          } else if (sourceKind === "proj") {
+            state.hitStop = Math.max(state.hitStop, 0.015);
+          }
+        }
       }
     }
 
@@ -1202,6 +1474,7 @@
     if (state.clash.active || state.koPending || state.finished) return;
     const [p1, p2] = state.fighters;
     if (!p1 || !p2 || !p1.alive || !p2.alive) return;
+    state.intro.active = false;
 
     // Clear stale arena projectiles & wells during In-Place Blade Storm Clash
     state.projectiles = [];
@@ -1233,7 +1506,8 @@
     triggerShake(10, 0.22);
     sound.playClashBurst();
     spawnRipple(cl.midX, cl.midY, "#fde047", 72);
-    triggerAlertBanner(forced ? "⚡ DIRECTOR CLASH ENGAGED!" : "⚡ BLADE STORM CLASH!");
+    const clashTag = state.intro.rivalry ? state.intro.rivalry.tag : (forced ? "⚡ DIRECTOR CLASH ENGAGED!" : "⚡ BLADE STORM CLASH!");
+    triggerAlertBanner(clashTag);
     pushKillFeed(`⚡ ${p1.name} vs ${p2.name} BLADE STORM CLASH!`);
     if (ui.parryPill) ui.parryPill.textContent = `${state.parries} Parries • ${state.clashes} Clashes`;
     syncTransport();
@@ -1331,16 +1605,31 @@
     }
   }
 
-  function spawnArenaOrb() {
+  function spawnArenaOrb(fromDirector = false) {
     if (state.orbs.length >= 2) return;
+    const wantRelic = state.relicSpawnedCount === 0 && (fromDirector ? Math.random() < 0.35 : state.elapsed >= state.relicTriggerTime);
+    const minB = state.wallInset + 48;
+    const maxB = ARENA_SIZE - state.wallInset - 48;
+    if (wantRelic) {
+      state.relicSpawnedCount += 1;
+      state.orbs.push({
+        kind: "relic",
+        label: "OVERCLOCK RELIC",
+        color: "#e879f9",
+        x: minB + Math.random() * (maxB - minB),
+        y: minB + Math.random() * (maxB - minB),
+        r: 16,
+        pulse: 0,
+      });
+      pushKillFeed("✦ OVERCLOCK RELIC spawned in arena!");
+      return;
+    }
     const types = [
       { kind: "heal", label: "+22 HP", color: "#4ade80" },
       { kind: "tension", label: "+35% TENSION", color: "#facc15" },
       { kind: "fury", label: "CRIT SURGE", color: "#f43f5e" },
     ];
     const t = types[Math.floor(Math.random() * types.length)];
-    const minB = state.wallInset + 46;
-    const maxB = ARENA_SIZE - state.wallInset - 46;
     state.orbs.push({
       ...t,
       x: minB + Math.random() * (maxB - minB),
@@ -1356,9 +1645,72 @@
     const cx = W / 2;
     const cy = H / 2;
 
+    if (state.intro.active) {
+      if (!state.intro.drawPlayed) {
+        state.intro.drawPlayed = true;
+        sound.sfx("draw", { vol: 0.42 });
+      }
+      state.intro.timer += dt;
+      if (state.intro.timer >= state.intro.duration) {
+        state.intro.active = false;
+        const [ip1, ip2] = state.fighters;
+        if (ip1 && ip2) {
+          const ang12 = Math.atan2(ip2.y - ip1.y, ip2.x - ip1.x);
+          ip1.moveState = "dash"; ip1.moveTimer = 0.28; ip1.dashAngle = ang12;
+          ip1.vx = Math.cos(ang12) * ip1.baseSpeed * 2.15;
+          ip1.vy = Math.sin(ang12) * ip1.baseSpeed * 2.15;
+          ip2.moveState = "dash"; ip2.moveTimer = 0.28; ip2.dashAngle = ang12 + Math.PI;
+          ip2.vx = Math.cos(ang12 + Math.PI) * ip2.baseSpeed * 2.15;
+          ip2.vy = Math.sin(ang12 + Math.PI) * ip2.baseSpeed * 2.15;
+          sound.playDash();
+        }
+      }
+      return;
+    }
+
     if (state.clash.active) {
       stepClash(dt);
       return;
+    }
+
+    // Active Phase 3 Awakened Domain / DOMAIN CLASH mechanics
+    if (state.domain.active) {
+      state.domain.timer -= dt;
+      if (state.domain.timer <= 0) {
+        state.domain.active = false;
+        state.domain.clash = false;
+      } else {
+        const hasCrimson = state.domain.p1Id === "crimson" || state.domain.p2Id === "crimson";
+        if (hasCrimson) {
+          state.domain.cleaveTimer -= dt;
+          if (state.domain.cleaveTimer <= 0) {
+            state.domain.cleaveTimer = 1.8;
+            const cOwner = state.fighters.find((f) => f.id === "crimson" && domainOwnerAt(f.x, "crimson"));
+            const cVic = state.fighters.find((f) => f.alive && f.id !== "crimson" && domainOwnerAt(f.x, "crimson")) || state.fighters.find((f) => f.alive && f !== cOwner);
+            const sx = cx + (Math.random() - 0.5) * 200;
+            const sy = cy + (Math.random() - 0.5) * 200;
+            const sa = Math.random() * Math.PI;
+            state.beams.push({ x1: sx - Math.cos(sa) * 58, y1: sy - Math.sin(sa) * 58, x2: sx + Math.cos(sa) * 58, y2: sy + Math.sin(sa) * 58, color: "#f43f5e", width: 3.2, life: 0.22, maxLife: 0.22 });
+            if (cOwner && cVic && domainOwnerAt(cVic.x, "crimson")) {
+              applyDamage(cOwner, cVic, 6, cVic.x, cVic.y, cVic.x - cOwner.x, cVic.y - cOwner.y, false, 0.5, "domain");
+            }
+          }
+        }
+        const hasAbyss = state.domain.p1Id === "abyss" || state.domain.p2Id === "abyss";
+        if (hasAbyss) {
+          state.domain.pullTimer -= dt;
+          if (state.domain.pullTimer <= 0) state.domain.pullTimer = 2.0;
+          if (state.domain.pullTimer > 1.4) {
+            for (const f of state.fighters) {
+              if (!f.alive || f.id === "abyss" || !domainOwnerAt(f.x, "abyss")) continue;
+              const gx = cx - f.x; const gy = cy - f.y;
+              const gd = Math.hypot(gx, gy) || 1;
+              f.vx += (gx / gd) * 230 * dt;
+              f.vy += (gy / gd) * 230 * dt;
+            }
+          }
+        }
+      }
     }
 
     // 45s+ Sudden Overdrive Escalation (Prevents infinite stalls!)
@@ -1381,11 +1733,11 @@
       state.orbTimer -= dt;
       if (state.orbTimer <= 0) {
         state.orbTimer = 5.5;
-        spawnArenaOrb();
+        spawnArenaOrb(false);
       }
     }
 
-    // Update Orbs
+    // Update Orbs & Overclock Relic
     for (let i = state.orbs.length - 1; i >= 0; i--) {
       const o = state.orbs[i];
       o.pulse += 5 * dt;
@@ -1397,6 +1749,14 @@
           else if (o.kind === "tension") {
             f.tension = Math.min(100, f.tension + 35);
             spawnText(f.x, f.y - f.radius - 16, o.label, o.color, 0.96);
+          } else if (o.kind === "relic") {
+            const kinds = ["giant_blade", "phantom_echo", "berserk_magnet"];
+            const picked = kinds[Math.floor(Math.random() * kinds.length)];
+            f.relic = { kind: picked, timer: 5.0 };
+            sound.playSecret();
+            const rLabel = picked === "giant_blade" ? "RELIC: GIANT BLADE!" : picked === "phantom_echo" ? "RELIC: PHANTOM ECHO!" : "RELIC: BERSERK MAGNET!";
+            spawnText(f.x, f.y - f.radius - 20, rLabel, "#e879f9", 1.12);
+            pushKillFeed(`✦ ${f.name} claimed ${rLabel}`);
           } else {
             f.critBuffTimer = 4.0;
             spawnText(f.x, f.y - f.radius - 16, o.label, o.color, 0.96);
@@ -1474,6 +1834,17 @@
       if (f.spinBoostTimer > 0) f.spinBoostTimer -= dt;
       if (f.knockedTimer > 0) f.knockedTimer -= dt;
       if (f.knockbackResistTimer > 0) f.knockbackResistTimer -= dt;
+      if (f.relic) {
+        f.relic.timer -= dt;
+        if (f.relic.timer <= 0) f.relic = null;
+      }
+      if (f.phasesLeft === 1 || f.hp < f.maxHp * 0.35) {
+        f.sparkLeakTimer -= dt;
+        if (f.sparkLeakTimer <= 0) {
+          f.sparkLeakTimer = 0.18;
+          spawnParticles(f.x + (Math.random() - 0.5) * f.radius, f.y - f.radius * 0.4, "#fde047", 2, 110, true, -Math.PI * 0.5, 0.55);
+        }
+      }
 
       if (f.bleedTimer > 0) {
         f.bleedTimer -= dt;
@@ -1595,10 +1966,21 @@
         }
       }
 
+      if (f.relic && f.relic.kind === "berserk_magnet" && opp) {
+        const mdx = f.x - opp.x; const mdy = f.y - opp.y;
+        const md = Math.hypot(mdx, mdy) || 1;
+        if (md < 250 && md > f.radius + opp.radius + 8) {
+          opp.vx += (mdx / md) * 165 * dt;
+          opp.vy += (mdy / md) * 165 * dt;
+        }
+      }
+
       const tempestMul = f.id === "tempest" ? Math.min(1.60, 1 + f.tempestSpeedStacks * 0.14) : 1.0;
       const warpMul = f.warpReady ? 1.22 : 1.0;
+      const berserkTraitMul = f.trait === "berserker" ? 1 + 0.40 * clamp(1 - f.hp / f.maxHp, 0, 1) : 1.0;
+      const domainTempestMul = state.domain.active && domainOwnerAt(f.x, "tempest") ? 1.15 : 1.0;
       const moveMul = f.moveState === "dash" ? 2.15 : f.moveState === "telegraph" ? 0.35 : f.moveState === "recover" ? 0.76 : 1.0;
-      const targetSpd = f.baseSpeed * moveMul * f.comebackMul * tempestMul * warpMul * (f.overcharged ? 1.10 : 1.0) * (f.overdriveTimer > 0 ? 1.18 : 1.0);
+      const targetSpd = f.baseSpeed * moveMul * f.comebackMul * tempestMul * warpMul * berserkTraitMul * domainTempestMul * (f.overcharged ? 1.10 : 1.0) * (f.overdriveTimer > 0 ? 1.18 : 1.0);
       const curSpd = Math.hypot(f.vx, f.vy) || 1;
       const blendRate = f.moveState === "dash" ? 9.0 : f.moveState === "telegraph" ? 12.0 : 5.0;
       const blended = f.knockedTimer > 0 ? Math.min(720, curSpd) : curSpd + (targetSpd - curSpd) * Math.min(1, dt * blendRate);
@@ -1622,7 +2004,9 @@
       else if (f.y + f.radius > maxB) { f.y = maxB - f.radius; f.vy = -Math.abs(f.vy); hitWall = true; inY = -1; wy = maxB; }
 
       if (hitWall) {
-        const wasWallSlam = f.knockedTimer > 0 && curSpd > f.baseSpeed * 1.32;
+        const isAegisDomain = f.id === "aegis" && domainOwnerAt(f.x, "aegis");
+        const slamImmune = f.trait === "juggernaut" || isAegisDomain;
+        const wasWallSlam = f.knockedTimer > 0 && curSpd > f.baseSpeed * 1.32 && !slamImmune;
         const phasesBeforeSlam = f.phasesLeft;
         if (wasWallSlam) {
           f.knockedTimer = 0;
@@ -1633,6 +2017,12 @@
           spawnText(clamp(wx + inX * 28, 70, ARENA_SIZE - 70), clamp(wy + inY * 22, 48, ARENA_SIZE - 48), "WALL SLAM!", "#fb923c", 1.06);
           if (opp) applyDamage(opp, f, 8, wx, wy, inX, inY, false, 0.5, "wall");
           if (!f.alive || state.koPending) continue;
+        }
+        if (isAegisDomain && state.elapsed < 50) {
+          f.shield = Math.min(26, f.shield + 6);
+        }
+        if (domainOwnerAt(wx, "solar") && f.id !== "solar" && f.alive) {
+          f.burnTimer = Math.max(f.burnTimer, 1.5);
         }
         const phaseBrokeOnWall = f.phasesLeft < phasesBeforeSlam;
         const jAng = (Math.random() - 0.5) * 0.14;
@@ -1656,9 +2046,10 @@
         }
       }
 
-      // Spin Energy Weapons & Aura (+70% during Dash, +25% on Parry Exchange Boost)
+      // Spin Energy Weapons & Aura (+70% Dash, +25% Parry Boost, 1.6x Berserk Magnet, Berserker scaling)
       const dashSpinMul = f.moveState === "dash" ? 1.7 : f.spinBoostTimer > 0 ? 1.25 : 1.0;
-      const spinRate = f.weaponSpin * f.spinDir * dashSpinMul * (f.overdriveTimer > 0 ? 1.25 : 1.0) * f.comebackMul;
+      const magSpinMul = f.relic && f.relic.kind === "berserk_magnet" ? 1.6 : 1.0;
+      const spinRate = f.weaponSpin * f.spinDir * dashSpinMul * magSpinMul * berserkTraitMul * (f.overdriveTimer > 0 ? 1.25 : 1.0) * f.comebackMul;
       for (let w = 0; w < f.weaponAngles.length; w++) {
         f.weaponAngles[w] += spinRate * dt;
       }
@@ -1672,7 +2063,7 @@
       f.trail.push({ x: f.x, y: f.y });
       if (f.trail.length > 10) f.trail.shift();
 
-      // Kinetic Pillars Obstacles
+      // Map 2: Pinball Reactor Pillars (+8% Tension & 1.35x Ricochet Surge)
       for (const bmp of state.bumpers) {
         const dx = f.x - bmp.x;
         const dy = f.y - bmp.y;
@@ -1682,9 +2073,79 @@
           const nx = dx / d; const ny = dy / d;
           f.x = bmp.x + nx * minD; f.y = bmp.y + ny * minD;
           const dot = f.vx * nx + f.vy * ny;
-          if (dot < 0) { f.vx -= 2 * dot * nx; f.vy -= 2 * dot * ny; }
+          if (dot < 0) {
+            f.vx = (f.vx - 2 * dot * nx) * 1.35;
+            f.vy = (f.vy - 2 * dot * ny) * 1.35;
+            const bSpd = Math.hypot(f.vx, f.vy);
+            if (bSpd > 620) { f.vx = (f.vx / bSpd) * 620; f.vy = (f.vy / bSpd) * 620; }
+            f.tension = Math.min(100, f.tension + 8 * f.ultMul);
+            f.knockedTimer = Math.max(f.knockedTimer, 0.25);
+          }
           bmp.flash = 1.0;
           sound.playBounce();
+        }
+      }
+    }
+
+    // Map 3: Overcharge Core Crystal (4 hits -> Radial Shockwave Blast & +40% Tension)
+    if (state.crystal) {
+      const cr = state.crystal;
+      if (cr.flash > 0) cr.flash = Math.max(0, cr.flash - dt * 4);
+      if (cr.hitCooldown > 0) cr.hitCooldown -= dt;
+      if (!cr.active) {
+        cr.respawnTimer -= dt;
+        if (cr.respawnTimer <= 0) {
+          cr.active = true;
+          cr.hp = cr.maxHp;
+          cr.flash = 1.0;
+          spawnRipple(cr.x, cr.y, "#38bdf8", 48);
+        }
+      } else {
+        for (const f of state.fighters) {
+          if (!f.alive) continue;
+          const cdx = f.x - cr.x; const cdy = f.y - cr.y;
+          const cd = Math.hypot(cdx, cdy);
+          let hitCrystal = cd < f.radius + cr.r && cd > 0.001;
+          if (hitCrystal) {
+            const nx = cdx / cd; const ny = cdy / cd;
+            f.x = cr.x + nx * (f.radius + cr.r); f.y = cr.y + ny * (f.radius + cr.r);
+            const dot = f.vx * nx + f.vy * ny;
+            if (dot < 0) { f.vx -= 2 * dot * nx; f.vy -= 2 * dot * ny; }
+          } else if (cr.hitCooldown <= 0) {
+            const wpts = getWeaponPoints(f);
+            for (const wp of wpts) {
+              if (distPointToSeg(cr.x, cr.y, wp.x1, wp.y1, wp.x2, wp.y2) <= cr.r + 4) {
+                hitCrystal = true;
+                break;
+              }
+            }
+          }
+          if (hitCrystal && cr.hitCooldown <= 0) {
+            cr.hitCooldown = 0.22;
+            cr.hp -= 1;
+            cr.flash = 1.0;
+            sound.playParry(2);
+            spawnParticles(cr.x, cr.y, "#38bdf8", 6, 220, true);
+            if (cr.hp <= 0) {
+              cr.active = false;
+              cr.respawnTimer = 16.0;
+              sound.playCrystalBreak();
+              stampScar("scorch", cr.x, cr.y, 0, 0, "#38bdf8", 52);
+              spawnImpact(cr.x, cr.y, "#38bdf8", 74, 12);
+              state.shockwaves.push({ x: cr.x, y: cr.y, r: cr.r, maxR: 230, color: "#38bdf8", life: 0.40, maxLife: 0.40 });
+              spawnText(cr.x, cr.y - 26, "CORE OVERCHARGE!", "#38bdf8", 1.16);
+              f.tension = Math.min(100, f.tension + 40);
+              const rival = state.fighters.find((x) => x !== f && x.alive);
+              if (rival) {
+                const kx = rival.x - cr.x; const ky = rival.y - cr.y;
+                const kd = Math.hypot(kx, ky) || 1;
+                rival.vx = (kx / kd) * 580;
+                rival.vy = (ky / kd) * 580;
+                rival.knockedTimer = Math.max(rival.knockedTimer, 0.45);
+              }
+              break;
+            }
+          }
         }
       }
     }
@@ -1725,6 +2186,8 @@
           state.hitStop = Math.max(state.hitStop, 0.045);
           triggerShake(6.5, 0.14);
           if (ui.parryPill) ui.parryPill.textContent = `${state.parries} Parries • ${state.clashes} Clashes`;
+          if (p1.comboCount >= 4) triggerComboBreaker(p2, p1, hx, hy);
+          else if (p2.comboCount >= 4) triggerComboBreaker(p1, p2, hx, hy);
           state.hudDirty = true;
         } else if (p1.bodyCooldown <= 0 && p2.bodyCooldown <= 0) {
           p1.bodyCooldown = 0.25; p2.bodyCooldown = 0.25;
@@ -1797,6 +2260,9 @@
               if (p1.id === "aegis" && p1.phaseStage >= 3 && state.elapsed < 50) p1.shield = Math.min(36, p1.shield + 5);
               if (p2.id === "aegis" && p2.phaseStage >= 3 && state.elapsed < 50) p2.shield = Math.min(36, p2.shield + 5);
 
+              if (p1.comboCount >= 4) triggerComboBreaker(p2, p1, px, py);
+              else if (p2.comboCount >= 4) triggerComboBreaker(p1, p2, px, py);
+
               if (state.parryStreak >= 3) {
                 const score1 = Math.hypot(p1.vx, p1.vy) + (p1.phasesLeft < p2.phasesLeft ? 85 : 0) + (p1.hp < p2.hp ? 45 : 0);
                 const score2 = Math.hypot(p2.vx, p2.vy) + (p2.phasesLeft < p1.phasesLeft ? 85 : 0) + (p2.hp < p1.hp ? 45 : 0);
@@ -1844,8 +2310,9 @@
         if (pr) state.projectiles.splice(i, 1);
         continue;
       }
-      pr.x += pr.vx * dt;
-      pr.y += pr.vy * dt;
+      const prSpdMul = state.domain.active && pr.owner.id !== "aether" && domainOwnerAt(pr.x, "aether") ? 0.65 : 1.0;
+      pr.x += pr.vx * prSpdMul * dt;
+      pr.y += pr.vy * prSpdMul * dt;
       pr.life -= dt;
       let remove = pr.life <= 0;
 
@@ -1885,7 +2352,7 @@
             spawnText(sx, sy - 16, "SINGULARITY!", "#e879f9", 1.2);
             const opp = state.fighters.find((f) => f !== pr.owner && f.alive);
             if (opp && Math.hypot(opp.x - sx, opp.y - sy) <= 155 + opp.radius) {
-              applyDamage(pr.owner, opp, 24, sx, sy, opp.x - sx, opp.y - sy, false, 0.55, "skill");
+              applyDamage(pr.owner, opp, 24, sx, sy, opp.x - sx, opp.y - sy, false, 0.55, "singularity");
             }
             i = Math.min(i, state.projectiles.length);
             continue;
@@ -2024,6 +2491,71 @@
     state.cam.zoom += (targetZoom - state.cam.zoom) * camBlend;
   }
 
+  function renderDomainHalf(id, x0, w0, H, isLight) {
+    if (!id) return;
+    const now = performance.now();
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x0, 0, w0, H);
+    ctx.clip();
+    if (id === "aether") {
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.16)";
+      ctx.lineWidth = 1.2;
+      for (let g = 0; g <= ARENA_SIZE; g += 44) {
+        ctx.beginPath(); ctx.moveTo(g, 0); ctx.lineTo(g, H); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(0, g); ctx.lineTo(ARENA_SIZE, g); ctx.stroke();
+      }
+    } else if (id === "crimson") {
+      const rg = ctx.createRadialGradient(ARENA_SIZE * 0.5, H * 0.5, 60, ARENA_SIZE * 0.5, H * 0.5, 340);
+      rg.addColorStop(0, "rgba(244, 63, 94, 0.03)");
+      rg.addColorStop(1, "rgba(225, 29, 72, 0.18)");
+      ctx.fillStyle = rg;
+      ctx.fillRect(x0, 0, w0, H);
+    } else if (id === "tempest") {
+      ctx.strokeStyle = "rgba(34, 211, 238, 0.16)";
+      ctx.lineWidth = 3;
+      const rot = now * 0.0022;
+      for (let k = 0; k < 4; k++) {
+        ctx.beginPath();
+        ctx.arc(ARENA_SIZE * 0.5, H * 0.5, 215 + (k % 2) * 24, rot + k * 1.57, rot + k * 1.57 + 0.85);
+        ctx.stroke();
+      }
+    } else if (id === "abyss") {
+      ctx.fillStyle = isLight ? "rgba(126, 34, 206, 0.10)" : "rgba(88, 28, 135, 0.17)";
+      ctx.fillRect(x0, 0, w0, H);
+      ctx.strokeStyle = "rgba(168, 85, 247, 0.17)";
+      ctx.lineWidth = 2;
+      const rPulse = ((now * 0.08) % 90);
+      ctx.beginPath();
+      ctx.arc(ARENA_SIZE * 0.5, H * 0.5, 160 - rPulse, 0, TWO_PI);
+      ctx.stroke();
+    } else if (id === "solar") {
+      const sg = ctx.createRadialGradient(ARENA_SIZE * 0.5, H * 0.5, 95, ARENA_SIZE * 0.5, H * 0.5, 330);
+      sg.addColorStop(0, "rgba(234, 179, 8, 0.02)");
+      sg.addColorStop(1, "rgba(245, 158, 11, 0.17)");
+      ctx.fillStyle = sg;
+      ctx.fillRect(x0, 0, w0, H);
+    } else if (id === "aegis") {
+      ctx.strokeStyle = "rgba(251, 146, 60, 0.15)";
+      ctx.lineWidth = 1.3;
+      const step = 54;
+      for (let gx = 27; gx < ARENA_SIZE; gx += step) {
+        for (let gy = 27; gy < H; gy += step) {
+          ctx.beginPath();
+          for (let s = 0; s < 6; s++) {
+            const a = (s * TWO_PI) / 6;
+            const px = gx + Math.cos(a) * 18;
+            const py = gy + Math.sin(a) * 18;
+            if (s === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+          }
+          ctx.closePath();
+          ctx.stroke();
+        }
+      }
+    }
+    ctx.restore();
+  }
+
   function render() {
     const W = ARENA_SIZE;
     const H = ARENA_SIZE;
@@ -2063,11 +2595,28 @@
     }
 
     if (!isImpactFrame) {
-      // Subtle Arena Blueprint Dot Grid + Persistent Battle Scars Layer
+      // Subtle Arena Blueprint Dot Grid + Awakened Domain Overlay (<= 0.18 alpha) + Persistent Battle Scars
       ctx.fillStyle = isLight ? "rgba(15, 23, 42, 0.12)" : "rgba(148, 163, 184, 0.12)";
       for (let x = 32; x <= W - 32; x += 32) {
         for (let y = 32; y <= H - 32; y += 32) {
           ctx.fillRect(x - 1, y - 1, 2, 2);
+        }
+      }
+      if (state.domain.active) {
+        if (state.domain.clash) {
+          renderDomainHalf(state.domain.p1Id, 0, W * 0.5, H, isLight);
+          renderDomainHalf(state.domain.p2Id, W * 0.5, W * 0.5, H, isLight);
+          ctx.save();
+          ctx.strokeStyle = "rgba(253, 224, 71, 0.55)";
+          ctx.lineWidth = 2.2;
+          ctx.setLineDash([8, 6]);
+          ctx.beginPath();
+          ctx.moveTo(W * 0.5, WALL_PAD);
+          ctx.lineTo(W * 0.5, H - WALL_PAD);
+          ctx.stroke();
+          ctx.restore();
+        } else {
+          renderDomainHalf(state.domain.p1Id || state.domain.p2Id, 0, W, H, isLight);
         }
       }
       ctx.save();
@@ -2111,7 +2660,7 @@
       ctx.restore();
     }
 
-    // Kinetic Pillars
+    // Map 2: Pinball Reactor Pillars
     for (const bmp of state.bumpers) {
       ctx.save();
       ctx.beginPath();
@@ -2119,15 +2668,65 @@
       ctx.fillStyle = bmp.flash > 0 ? "#fde047" : isLight ? "#f1f5f9" : "#1e293b";
       ctx.fill();
       ctx.lineWidth = 2.6;
-      ctx.strokeStyle = isLight ? "#0f172a" : "#64748b";
+      ctx.strokeStyle = bmp.flash > 0 ? "#ffffff" : "#38bdf8";
       ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(bmp.x, bmp.y, bmp.r * 0.45, 0, TWO_PI);
+      ctx.fillStyle = "#38bdf8";
+      ctx.fill();
       ctx.restore();
     }
 
-    // Orbs
+    // Map 3: Overcharge Core Crystal
+    if (state.crystal) {
+      const cr = state.crystal;
+      ctx.save();
+      ctx.translate(cr.x, cr.y);
+      if (cr.active) {
+        ctx.rotate(performance.now() * 0.0014);
+        ctx.beginPath();
+        for (let s = 0; s < 4; s++) {
+          const ang = (s * Math.PI) / 2;
+          const rx = Math.cos(ang) * cr.r;
+          const ry = Math.sin(ang) * cr.r;
+          if (s === 0) ctx.moveTo(rx, ry); else ctx.lineTo(rx, ry);
+        }
+        ctx.closePath();
+        ctx.fillStyle = cr.flash > 0 ? "#ffffff" : "#0ea5e9";
+        ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = cr.hp <= 1 ? "#fde047" : "#bae6fd";
+        ctx.stroke();
+        ctx.rotate(-performance.now() * 0.0014);
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "900 10px 'Segoe UI', sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(`${cr.hp}/${cr.maxHp}`, 0, 0);
+      } else {
+        ctx.strokeStyle = "rgba(56, 189, 248, 0.35)";
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.arc(0, 0, cr.r * 0.8, 0, TWO_PI);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Orbs & Overclock Relic
     for (const o of state.orbs) {
       const rr = o.r + Math.sin(o.pulse) * 2;
       ctx.save();
+      if (o.kind === "relic") {
+        ctx.beginPath();
+        ctx.arc(o.x, o.y, rr + 5, 0, TWO_PI);
+        ctx.strokeStyle = "#fde047";
+        ctx.lineWidth = 2;
+        ctx.setLineDash([5, 4]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
       ctx.beginPath();
       ctx.arc(o.x, o.y, rr, 0, TWO_PI);
       ctx.fillStyle = isLight ? "#ffffff" : "#0f172a";
@@ -2135,6 +2734,16 @@
       ctx.lineWidth = 2.6;
       ctx.strokeStyle = o.color;
       ctx.stroke();
+      if (o.kind === "relic") {
+        ctx.fillStyle = "#fde047";
+        ctx.beginPath();
+        ctx.moveTo(o.x, o.y - 7);
+        ctx.lineTo(o.x + 7, o.y);
+        ctx.lineTo(o.x, o.y + 7);
+        ctx.lineTo(o.x - 7, o.y);
+        ctx.closePath();
+        ctx.fill();
+      }
       ctx.fillStyle = o.color;
       ctx.font = "900 9.5px 'Segoe UI', sans-serif";
       ctx.textAlign = "center";
@@ -2470,7 +3079,28 @@
     ctx.lineWidth = 3.5;
     ctx.strokeRect(WALL_PAD, WALL_PAD, W - WALL_PAD * 2, H - WALL_PAD * 2);
 
-    // Secret / Final Showdown Trigger Banner Drawn Inside Screen Space (visible in Clean HUD & 9:16 Clip!)
+    // Tilted Corner Combo Streak Badges (comboCount >= 4)
+    for (const f of state.fighters) {
+      if (!f.alive || f.comboCount < 4) continue;
+      ctx.save();
+      const bx = f.slot === 0 ? 86 : W - 86;
+      const by = 68;
+      ctx.translate(bx, by);
+      ctx.rotate(f.slot === 0 ? -0.07 : 0.07);
+      ctx.fillStyle = "rgba(15, 23, 42, 0.92)";
+      ctx.fillRect(-58, -11, 116, 22);
+      ctx.strokeStyle = f.color;
+      ctx.lineWidth = 1.8;
+      ctx.strokeRect(-58, -11, 116, 22);
+      ctx.fillStyle = "#fde047";
+      ctx.font = "900 10.5px 'Segoe UI', sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(`${f.comboCount} HIT COMBO!`, 0, 0);
+      ctx.restore();
+    }
+
+    // Secret / Domain / Final Showdown Banner Drawn Inside Screen Space (visible in Clean HUD & 9:16 Clip!)
     if (state.secretBanner) {
       const sb = state.secretBanner;
       const fade = clamp(sb.life / 0.35, 0, 1) * clamp((sb.maxLife - sb.life) / 0.12, 0, 1);
@@ -2485,10 +3115,62 @@
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText(sb.text, cx, 38);
+      ctx.globalAlpha = 1;
+    }
+
+    // Opening Face-Off (0.0-1.1s): Diagonal VS Split & Rivalry Subtitle
+    if (state.intro.active) {
+      const [ip1, ip2] = state.fighters;
+      const prog = clamp(state.intro.timer / state.intro.duration, 0, 1);
+      const fade = prog > 0.85 ? clamp((1 - prog) / 0.15, 0, 1) : clamp(prog / 0.15, 0, 1);
+      if (ip1 && ip2) {
+        ctx.save();
+        ctx.globalAlpha = fade;
+        // Diagonal tint split
+        ctx.fillStyle = isLight ? "rgba(15, 23, 42, 0.10)" : "rgba(15, 23, 42, 0.42)";
+        ctx.fillRect(WALL_PAD, WALL_PAD, W - WALL_PAD * 2, H - WALL_PAD * 2);
+
+        // Diagonal Glowing Razor Divider
+        ctx.strokeStyle = state.intro.rivalry ? state.intro.rivalry.color : "#fde047";
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(WALL_PAD, H * 0.72);
+        ctx.lineTo(W - WALL_PAD, H * 0.28);
+        ctx.stroke();
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+
+        // P1 vs P2 Face-Off Title Plates
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = "rgba(15, 23, 42, 0.94)";
+        ctx.fillRect(cx - 195, cy - 36, 390, state.intro.rivalry ? 76 : 56);
+        ctx.strokeStyle = state.intro.rivalry ? "#fde047" : "#38bdf8";
+        ctx.lineWidth = 2.2;
+        ctx.strokeRect(cx - 195, cy - 36, 390, state.intro.rivalry ? 76 : 56);
+
+        ctx.font = "900 20px 'Segoe UI', sans-serif";
+        ctx.fillStyle = ip1.color;
+        ctx.fillText(ip1.name, cx - 105, cy - 10);
+        ctx.fillStyle = "#fde047";
+        ctx.font = "900 15px 'Segoe UI', sans-serif";
+        ctx.fillText("VS", cx, cy - 10);
+        ctx.font = "900 20px 'Segoe UI', sans-serif";
+        ctx.fillStyle = ip2.color;
+        ctx.fillText(ip2.name, cx + 105, cy - 10);
+
+        if (state.intro.rivalry) {
+          ctx.fillStyle = "#fde047";
+          ctx.font = "900 11px 'Segoe UI', sans-serif";
+          ctx.fillText(state.intro.rivalry.tag, cx, cy + 20);
+        }
+        ctx.restore();
+      }
     }
     ctx.restore();
 
-    // Slow-Mo Victory Splash Banner
+    // Slow-Mo Victory Splash Banner (with Dramatic Finish Tag)
     if (state.koPending && state.wonSplash && state.wonSplash.elapsed >= state.wonSplash.delay) {
       const sp = state.wonSplash;
       const t = clamp((sp.elapsed - sp.delay) / 0.42, 0, 1);
@@ -2511,8 +3193,8 @@
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillStyle = "#fde047";
-      ctx.font = "900 12px 'Segoe UI', sans-serif";
-      ctx.fillText("FINAL PHASE SHATTER", 0, -19);
+      ctx.font = "900 11.5px 'Segoe UI', sans-serif";
+      ctx.fillText(formatFinishTag(state.lastHitSource), 0, -19);
       ctx.fillStyle = "#ffffff";
       ctx.font = "900 26px 'Segoe UI', sans-serif";
       ctx.fillText(`${sp.winnerName} WINS!`, 0, 12);
@@ -2740,6 +3422,18 @@
     }
   }
 
+  function normalizeCustomConfig(raw) {
+    const def = defaultCustomConfig();
+    if (!raw || typeof raw !== "object") return def;
+    return {
+      p1: { ...def.p1, ...(raw.p1 || {}), trait: (raw.p1 && raw.p1.trait) || "none" },
+      p2: { ...def.p2, ...(raw.p2 || {}), trait: (raw.p2 && raw.p2.trait) || "none" },
+      speedMul: clamp(parseFloat(raw.speedMul ?? def.speedMul) || 1, 0.75, 1.45),
+      ultMul: clamp(parseFloat(raw.ultMul ?? def.ultMul) || 1, 0.5, 2.5),
+      critRate: clamp(parseInt(raw.critRate ?? def.critRate, 10) || 12, 5, 35),
+    };
+  }
+
   function syncCustomEditorFields() {
     const fillSelect = (sel, val) => {
       if (!sel) return;
@@ -2753,18 +3447,33 @@
       }
       sel.value = String(val);
     };
+    const fillTraitSelect = (sel, val) => {
+      if (!sel) return;
+      if (sel.options.length === 0) {
+        TRAITS.forEach((t) => {
+          const opt = document.createElement("option");
+          opt.value = t.id;
+          opt.textContent = t.name;
+          sel.appendChild(opt);
+        });
+      }
+      sel.value = TRAITS.some((t) => t.id === val) ? val : "none";
+    };
+    state.custom = normalizeCustomConfig(state.custom);
     const c = state.custom;
     if (ui.cP1Name) ui.cP1Name.value = c.p1.name;
     fillSelect(ui.cP1Kit, c.p1.kit);
     if (ui.cP1Color) ui.cP1Color.value = c.p1.color;
     if (ui.cP1Phases) ui.cP1Phases.value = String(c.p1.phases);
     if (ui.cP1Hp) ui.cP1Hp.value = String(c.p1.hpPerPhase);
+    fillTraitSelect(ui.cP1Trait, c.p1.trait);
 
     if (ui.cP2Name) ui.cP2Name.value = c.p2.name;
     fillSelect(ui.cP2Kit, c.p2.kit);
     if (ui.cP2Color) ui.cP2Color.value = c.p2.color;
     if (ui.cP2Phases) ui.cP2Phases.value = String(c.p2.phases);
     if (ui.cP2Hp) ui.cP2Hp.value = String(c.p2.hpPerPhase);
+    fillTraitSelect(ui.cP2Trait, c.p2.trait);
 
     if (ui.cSpeedMul) ui.cSpeedMul.value = String(c.speedMul);
     if (ui.valSpeedMul) ui.valSpeedMul.textContent = `${Number(c.speedMul).toFixed(2)}×`;
@@ -2782,6 +3491,7 @@
         color: ui.cP1Color?.value || "#38bdf8",
         phases: clamp(parseInt(ui.cP1Phases?.value || "3", 10) || 3, 1, 5),
         hpPerPhase: clamp(parseInt(ui.cP1Hp?.value || "150", 10) || 150, 80, 600),
+        trait: ui.cP1Trait?.value || "none",
       },
       p2: {
         name: (ui.cP2Name?.value || "CRIMSON").trim().slice(0, 14),
@@ -2789,6 +3499,7 @@
         color: ui.cP2Color?.value || "#f43f5e",
         phases: clamp(parseInt(ui.cP2Phases?.value || "3", 10) || 3, 1, 5),
         hpPerPhase: clamp(parseInt(ui.cP2Hp?.value || "150", 10) || 150, 80, 600),
+        trait: ui.cP2Trait?.value || "none",
       },
       speedMul: clamp(parseFloat(ui.cSpeedMul?.value || "1") || 1, 0.75, 1.45),
       ultMul: clamp(parseFloat(ui.cUltMul?.value || "1") || 1, 0.5, 2.5),
@@ -2827,6 +3538,28 @@
     `).join("");
   }
 
+  function renderBracketCardsHtml(t) {
+    const nameAt = (idx) => (idx !== null && ARCHETYPES[idx] ? ARCHETYPES[idx].name : "TBD");
+    const row = (label, a, b, winIdx, active) => `
+      <div class="bracket-match ${winIdx !== null ? "is-done" : active ? "is-active" : ""}">
+        <span>${label}</span>
+        <span>${nameAt(a)} vs ${nameAt(b)}</span>
+        <strong style="color:#fde047">${winIdx !== null ? `★ ${nameAt(winIdx)}` : active ? "NEXT" : "WAIT"}</strong>
+      </div>
+    `;
+    return [
+      row("SF 1", t.seeds[0], t.seeds[1], t.winners[0], t.round === 0),
+      row("SF 2", t.seeds[2], t.seeds[3], t.winners[1], t.round === 1),
+      row("FINAL", t.winners[0], t.winners[1], t.winners[2], t.round === 2),
+    ].join("");
+  }
+
+  function advanceTourneyRound() {
+    if (!state.tourney) return false;
+    resetMatch(true, true);
+    return true;
+  }
+
   function finalizeVictory() {
     state.koPending = false;
     state.running = false;
@@ -2858,14 +3591,62 @@
     if (persistentStats.history.length > 12) persistentStats.history.length = 12;
     saveStats(persistentStats);
 
+    // Gauntlet 1v5 & 4-Core Bracket Multi-Round Transitions
+    let tourneySummary = null;
+    if (state.tourney && state.tourney.kind === "gauntlet") {
+      const t = state.tourney;
+      const p1Won = champ === state.fighters[0];
+      if (p1Won && t.round < t.queue.length - 1) {
+        const cleared = t.round + 1;
+        t.p1Carry = {
+          phasesLeft: Math.min(champ.totalPhases, champ.phasesLeft + 1),
+          hp: Math.min(champ.maxHp, champ.hp + Math.round(champ.maxHp * 0.40)),
+        };
+        t.round += 1;
+        const nextOpp = ARCHETYPES[t.queue[t.round]];
+        if (ui.tourneyBadge) ui.tourneyBadge.textContent = `GAUNTLET 1v5 (${cleared}/5)`;
+        if (ui.tourneyTitle) ui.tourneyTitle.textContent = `ROUND ${cleared} CLEAR!`;
+        if (ui.tourneySub) ui.tourneySub.textContent = `+40% HP & +1 Phase Recovered • Next: ${nextOpp ? nextOpp.name : "BOSS"}`;
+        if (ui.tourneyBracketGrid) ui.tourneyBracketGrid.innerHTML = "";
+        if (ui.tourneyOverlay) ui.tourneyOverlay.classList.remove("hidden");
+        state.tourneyTimerId = setTimeout(advanceTourneyRound, 2000);
+        updateHud();
+        syncTransport();
+        return;
+      }
+      tourneySummary = p1Won ? "GAUNTLET CHAMPION (5/5)!" : `ELIMINATED AT ROUND ${t.round + 1}/5`;
+    } else if (state.tourney && state.tourney.kind === "bracket") {
+      const t = state.tourney;
+      const winKitIdx = ARCHETYPES.indexOf(champ.kit);
+      t.winners[t.round] = winKitIdx >= 0 ? winKitIdx : 0;
+      if (t.round < 2) {
+        const doneRound = t.round;
+        t.round += 1;
+        if (ui.tourneyBadge) ui.tourneyBadge.textContent = "4-CORE TOURNAMENT";
+        if (ui.tourneyTitle) ui.tourneyTitle.textContent = doneRound === 0 ? `SF1: ${champ.name} ADVANCES!` : `SF2: ${champ.name} ADVANCES!`;
+        if (ui.tourneySub) ui.tourneySub.textContent = t.round === 1 ? "Up Next: Semifinal 2..." : "Up Next: GRAND FINAL!";
+        if (ui.tourneyBracketGrid) ui.tourneyBracketGrid.innerHTML = renderBracketCardsHtml(t);
+        if (ui.tourneyOverlay) ui.tourneyOverlay.classList.remove("hidden");
+        state.tourneyTimerId = setTimeout(advanceTourneyRound, 2400);
+        updateHud();
+        syncTransport();
+        return;
+      }
+      tourneySummary = `TOURNAMENT CHAMPION! (${champ.name})`;
+    }
+
     if (ui.winnerAvatar) {
       ui.winnerAvatar.style.color = champ.color;
       ui.winnerAvatar.style.borderColor = champ.color;
       ui.winnerAvatar.innerHTML = champ.kit.iconSvg;
     }
     if (ui.winnerTitle) {
-      ui.winnerTitle.textContent = `${champ.name} WINS!`;
+      ui.winnerTitle.textContent = tourneySummary ? tourneySummary : `${champ.name} WINS!`;
       ui.winnerTitle.style.color = champ.color;
+    }
+    if (ui.winnerFinishBadge) {
+      ui.winnerFinishBadge.textContent = formatFinishTag(state.lastHitSource);
+      ui.winnerFinishBadge.classList.remove("hidden");
     }
     if (ui.winnerSub) {
       ui.winnerSub.textContent = `Won in ${timeStr} • Remaining Phase ${champ.phasesLeft}/${champ.totalPhases} (${Math.ceil(champ.hp)} HP)`;
@@ -2958,8 +3739,75 @@
     if (ui.btnShowUi) ui.btnShowUi.classList.toggle("hidden", !state.cleanMode);
   }
 
+  const recorderState = { active: false, mr: null, chunks: [] };
+
+  function syncRecordButton() {
+    if (!ui.btnRecord) return;
+    ui.btnRecord.classList.toggle("is-recording", recorderState.active);
+    ui.btnRecord.setAttribute("aria-pressed", recorderState.active ? "true" : "false");
+    const lbl = ui.btnRecord.querySelector(".btn-label");
+    if (lbl) lbl.textContent = recorderState.active ? "STOP" : "REC";
+  }
+
+  function toggleRecording() {
+    if (recorderState.active && recorderState.mr) {
+      try { if (recorderState.mr.state !== "inactive") recorderState.mr.stop(); } catch {}
+      return false;
+    }
+    if (typeof canvas.captureStream !== "function" || typeof MediaRecorder === "undefined") {
+      triggerAlertBanner("REC UNSUPPORTED IN THIS BROWSER");
+      return false;
+    }
+    try {
+      sound.ensure(true);
+      const vStream = canvas.captureStream(60);
+      const tracks = [...vStream.getVideoTracks()];
+      const aStream = sound.getAudioStream ? sound.getAudioStream() : null;
+      if (aStream) tracks.push(...aStream.getAudioTracks());
+      const combined = new MediaStream(tracks);
+      const mimes = ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"];
+      const mimeType = mimes.find((m) => typeof MediaRecorder.isTypeSupported === "function" && MediaRecorder.isTypeSupported(m));
+      const mr = mimeType ? new MediaRecorder(combined, { mimeType, videoBitsPerSecond: 6000000 }) : new MediaRecorder(combined);
+
+      recorderState.chunks = [];
+      recorderState.mr = mr;
+      recorderState.active = true;
+      mr.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) recorderState.chunks.push(ev.data);
+      };
+      mr.onstop = () => {
+        recorderState.active = false;
+        syncRecordButton();
+        try {
+          if (recorderState.chunks.length > 0) {
+            const blob = new Blob(recorderState.chunks, { type: mr.mimeType || "video/webm" });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = `aura-clash-clip-${Date.now()}.webm`;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 4000);
+          }
+        } catch {}
+        vStream.getTracks().forEach((t) => t.stop());
+      };
+      mr.start(250);
+      syncRecordButton();
+      pushKillFeed("🔴 60FPS RECORDING STARTED (V to stop)");
+      return true;
+    } catch {
+      recorderState.active = false;
+      syncRecordButton();
+      triggerAlertBanner("RECORDER ERROR");
+      return false;
+    }
+  }
+
   ui.btnClip?.addEventListener("click", toggleClipMode);
   ui.btnClean?.addEventListener("click", toggleCleanMode);
+  ui.btnRecord?.addEventListener("click", toggleRecording);
   ui.btnShowUi?.addEventListener("click", toggleCleanMode);
   ui.btnIntro?.addEventListener("click", () => {
     const isHidden = ui.readyOverlay?.classList.contains("hidden");
@@ -2982,17 +3830,30 @@
     updateHud();
   });
 
+  ui.mapGroup?.querySelectorAll(".seg-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.map = btn.dataset.map || "sanctum";
+      ui.mapGroup.querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      sound.playUiClick();
+      resetMatch(false);
+    });
+  });
+
   const bindMod = (btn, key) => {
     btn?.addEventListener("click", () => {
       state.mods[key] = !state.mods[key];
       setToggleVisual(btn, state.mods[key]);
-      resetMatch(false);
+      if (key === "pulse") {
+        sound.pulseEnabled = state.mods.pulse;
+      } else {
+        resetMatch(false);
+      }
     });
   };
   bindMod(ui.modOrbs, "orbs");
-  bindMod(ui.modBumpers, "bumpers");
   bindMod(ui.modShrink, "shrink");
   bindMod(ui.modSecrets, "secrets");
+  bindMod(ui.modPulse, "pulse");
 
   ui.btnShuffle?.addEventListener("click", () => {
     const a = Math.floor(Math.random() * ARCHETYPES.length);
@@ -3008,7 +3869,7 @@
   ui.btnForceClash?.addEventListener("click", () => { sound.playUiClick(); startForceClash(true); });
   ui.btnSpawnOrb?.addEventListener("click", () => {
     sound.playUiClick();
-    if (state.running && !state.finished) spawnArenaOrb();
+    if (state.running && !state.finished) spawnArenaOrb(true);
   });
 
   const startFight = () => {
@@ -3019,6 +3880,11 @@
     else {
       state.running = true;
       state.paused = false;
+      if (state.elapsed < 0.05 && !state.intro.active && !state.clash.active) {
+        state.intro.active = true;
+        state.intro.timer = 0;
+        state.intro.drawPlayed = false;
+      }
     }
     syncTransport();
   };
@@ -3093,7 +3959,7 @@
         if (ui.cStatusMsg) ui.cStatusMsg.textContent = "No saved preset found yet.";
         return;
       }
-      state.custom = { ...defaultCustomConfig(), ...JSON.parse(raw) };
+      state.custom = normalizeCustomConfig(JSON.parse(raw));
       syncCustomEditorFields();
       if (ui.cStatusMsg) ui.cStatusMsg.textContent = "Loaded saved preset.";
     } catch {
@@ -3118,7 +3984,7 @@
     try {
       const parsed = val.startsWith("{") ? JSON.parse(val) : JSON.parse(decodeURIComponent(escape(atob(val))));
       if (!parsed.p1 || !parsed.p2) throw new Error("Invalid fields");
-      state.custom = { ...defaultCustomConfig(), ...parsed };
+      state.custom = normalizeCustomConfig(parsed);
       syncCustomEditorFields();
       if (ui.cStatusMsg) ui.cStatusMsg.textContent = "Imported share code!";
     } catch {
@@ -3165,6 +4031,8 @@
       toggleClipMode();
     } else if (k === "h") {
       toggleCleanMode();
+    } else if (k === "v") {
+      toggleRecording();
     } else if (k === "m") {
       ui.btnSound?.click();
     } else if (e.key === "Escape") {
@@ -3181,6 +4049,7 @@
   window.AC_DEBUG = {
     getState: () => ({
       mode: state.mode,
+      map: state.map,
       elapsed: state.elapsed,
       running: state.running,
       finished: state.finished,
@@ -3189,11 +4058,21 @@
       clashes: state.clashes,
       blackFlashes: state.blackFlashes,
       clashActive: state.clash.active,
+      intro: { active: state.intro.active, timer: state.intro.timer, rivalry: state.intro.rivalry ? state.intro.rivalry.tag : null },
+      domain: { active: state.domain.active, clash: state.domain.clash, timer: state.domain.timer, p1Id: state.domain.p1Id, p2Id: state.domain.p2Id },
+      crystal: state.crystal ? { active: state.crystal.active, hp: state.crystal.hp, respawnTimer: state.crystal.respawnTimer } : null,
+      tourney: state.tourney ? { kind: state.tourney.kind, round: state.tourney.round, winners: state.tourney.winners ? [...state.tourney.winners] : null } : null,
+      lastHitSource: state.lastHitSource,
+      recorderActive: recorderState.active,
       projectilesCount: state.projectiles.length,
       hitStop: state.hitStop,
       fighters: state.fighters.map((f) => ({
         name: f.name,
         id: f.id,
+        trait: f.trait,
+        relic: f.relic ? f.relic.kind : null,
+        comboCount: f.comboCount,
+        tension: f.tension,
         x: f.x,
         y: f.y,
         hp: f.hp,
@@ -3221,12 +4100,23 @@
       if (state.koPending) finalizeVictory();
       updateHud();
     },
+    advanceTourneyRound,
+    toggleRecording,
   };
 
   let hudTimer = 0;
   function loop(now) {
     const rawDt = Math.min(0.05, (now - state.lastFrame) / 1000);
     state.lastFrame = now;
+
+    const [lf0, lf1] = state.fighters;
+    const anyPhase2Plus = Boolean((lf0 && lf0.phaseStage >= 2) || (lf1 && lf1.phaseStage >= 2));
+    const anyHighTension = Boolean((lf0 && lf0.tension >= 75) || (lf1 && lf1.tension >= 75));
+    const anyCritPhase = Boolean((lf0 && lf0.phasesLeft === 1) || (lf1 && lf1.phasesLeft === 1));
+    const pulseIntensity = (state.running && !state.paused && !state.finished && !state.koPending && !state.intro.active)
+      ? (state.finalShowdownTriggered || state.elapsed >= 45 || state.domain.active || anyCritPhase ? 2 : (anyPhase2Plus || anyHighTension ? 1 : 0))
+      : 0;
+    sound.stepPulse(rawDt, pulseIntensity);
 
     if (state.running && !state.paused && !state.finished) {
       if (state.koPending) {
