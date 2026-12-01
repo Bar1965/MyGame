@@ -384,6 +384,14 @@
       if (this.ctx && this.ctx.state === "suspended") {
         this.ctx.resume().catch(() => {});
       }
+      if (this.ctx && typeof window !== "undefined" && window.SfxBank) {
+        window.SfxBank.preload(this.ctx);
+      }
+    }
+
+    sfx(key, opts) {
+      if (!this.enabled || !this.ctx || typeof window === "undefined" || !window.SfxBank) return false;
+      return window.SfxBank.play(this.ctx, this.ctx.destination, key, opts);
     }
 
     toggle() {
@@ -418,69 +426,84 @@
     playClick(heavy = false) {
       if (!this.allow("click", 28)) return;
       if (heavy) {
-        this.tone(1100, 190, 0.08, "sawtooth", 0.12);
-        this.tone(180, 65, 0.12, "triangle", 0.1);
-      } else {
+        if (!this.sfx("hitMed", { rate: 1.08, jitter: 0.08, vol: 0.34 })) {
+          this.tone(1100, 190, 0.08, "sawtooth", 0.12);
+          this.tone(180, 65, 0.12, "triangle", 0.1);
+        }
+      } else if (!this.sfx("click", { rate: 1.06, jitter: 0.12, vol: 0.28 })) {
         this.tone(1450 + Math.random() * 260, 420, 0.045, "triangle", 0.08);
       }
     }
 
     playDoubleClick() {
       if (!this.allow("dclick", 65)) return;
-      this.tone(1600, 700, 0.04, "triangle", 0.08);
-      setTimeout(() => {
-        if (this.enabled && this.ctx && this.ctx.state === "running") {
-          this.tone(1950, 900, 0.045, "sine", 0.07);
-        }
-      }, 48);
+      if (!this.sfx("click", { rate: 1.15, vol: 0.25 }) || !this.sfx("click", { rate: 1.28, vol: 0.24, delay: 0.06 })) {
+        this.tone(1600, 700, 0.04, "triangle", 0.08);
+        setTimeout(() => {
+          if (this.enabled && this.ctx && this.ctx.state === "running") {
+            this.tone(1950, 900, 0.045, "sine", 0.07);
+          }
+        }, 48);
+      }
     }
 
     playBounce() {
       if (!this.allow("bounce", 45)) return;
-      this.tone(440, 220, 0.04, "sine", 0.045);
+      if (!this.sfx("hitLight", { rate: 1.12, jitter: 0.1, vol: 0.18 })) {
+        this.tone(440, 220, 0.04, "sine", 0.045);
+      }
     }
 
     playParry() {
       if (!this.allow("parry", 50)) return;
-      this.tone(1320, 880, 0.07, "triangle", 0.095);
-      this.tone(1980, 1180, 0.05, "sine", 0.05);
+      if (!this.sfx("parry", { rate: 1.08, jitter: 0.08, vol: 0.32, maxDur: 0.35 })) {
+        this.tone(1320, 880, 0.07, "triangle", 0.095);
+        this.tone(1980, 1180, 0.05, "sine", 0.05);
+      }
+      this.sfx("slice", { rate: 1.15, vol: 0.18 });
     }
 
     playDragSlam() {
       if (!this.allow("slam", 75)) return;
-      this.tone(240, 60, 0.16, "sawtooth", 0.13);
+      if (!this.sfx("slam", { rate: 1.05, vol: 0.38, maxDur: 0.36 })) {
+        this.tone(240, 60, 0.16, "sawtooth", 0.13);
+      }
     }
 
     playDuelAlert() {
       if (!this.allow("duel", 1000)) return;
-      this.tone(587.33, 880, 0.14, "triangle", 0.09);
-      setTimeout(() => {
-        if (this.enabled && this.ctx && this.ctx.state === "running") {
-          this.tone(880, 1174.66, 0.22, "triangle", 0.1);
-        }
-      }, 115);
+      if (!this.sfx("draw", { vol: 0.34 })) {
+        this.tone(587.33, 880, 0.14, "triangle", 0.09);
+      }
+      this.sfx("powerUp", { rate: 1.15, vol: 0.25, maxDur: 0.6 });
     }
 
     playShatter() {
       if (!this.allow("shatter", 200)) return;
-      this.tone(460, 65, 0.26, "sawtooth", 0.15);
-      this.tone(1650, 520, 0.18, "triangle", 0.1);
+      if (!this.sfx("crunch", { vol: 0.42 })) {
+        this.tone(460, 65, 0.26, "sawtooth", 0.15);
+        this.tone(1650, 520, 0.18, "triangle", 0.1);
+      }
     }
 
     playKO() {
       if (!this.allow("ko", 65)) return;
-      this.tone(310, 48, 0.28, "sawtooth", 0.13);
+      if (!this.sfx("hitHeavy", { rate: 0.92, vol: 0.42 })) {
+        this.tone(310, 48, 0.28, "sawtooth", 0.13);
+      }
     }
 
     playVictory() {
       if (!this.enabled || !this.ctx || this.ctx.state !== "running") return;
-      [523.25, 659.25, 783.99, 1046.5].forEach((n, i) => {
-        setTimeout(() => {
-          if (this.enabled && this.ctx && this.ctx.state === "running") {
-            this.tone(n, n * 1.01, 0.22, "triangle", 0.1);
-          }
-        }, i * 85);
-      });
+      if (!this.sfx("victory", { vol: 0.36 })) {
+        [523.25, 659.25, 783.99, 1046.5].forEach((n, i) => {
+          setTimeout(() => {
+            if (this.enabled && this.ctx && this.ctx.state === "running") {
+              this.tone(n, n * 1.01, 0.22, "triangle", 0.1);
+            }
+          }, i * 85);
+        });
+      }
     }
   }
 

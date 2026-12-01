@@ -14,6 +14,14 @@
       if (this.ctx && this.ctx.state === "suspended") {
         this.ctx.resume().catch(() => {});
       }
+      if (this.ctx && typeof window !== "undefined" && window.SfxBank) {
+        window.SfxBank.preload(this.ctx);
+      }
+    }
+
+    sfx(key, opts) {
+      if (!this.enabled || !this.ctx || typeof window === "undefined" || !window.SfxBank) return false;
+      return window.SfxBank.play(this.ctx, this.ctx.destination, key, opts);
     }
 
     toggle() {
@@ -47,33 +55,43 @@
 
     playBounce() {
       if (!this.allow("bounce", 40)) return;
-      this.tone(230 + Math.random() * 55, 105, 0.05, "triangle", 0.06);
+      if (!this.sfx("hitLight", { rate: 1.05, jitter: 0.12, vol: 0.18 })) {
+        this.tone(230 + Math.random() * 55, 105, 0.05, "triangle", 0.06);
+      }
     }
 
     playParry() {
       if (!this.allow("parry", 40)) return;
-      this.tone(1220 + Math.random() * 220, 760, 0.085, "triangle", 0.11);
-      this.tone(1820, 990, 0.065, "sine", 0.06);
+      if (!this.sfx("parry", { rate: 1.05, jitter: 0.1, vol: 0.34, maxDur: 0.36 })) {
+        this.tone(1220 + Math.random() * 220, 760, 0.085, "triangle", 0.11);
+        this.tone(1820, 990, 0.065, "sine", 0.06);
+      }
     }
 
     playHit(heavy = false) {
       if (!this.allow("hit", 35)) return;
       if (heavy) {
-        this.tone(155, 36, 0.2, "sawtooth", 0.14);
-        this.tone(95, 30, 0.21, "triangle", 0.13);
-      } else {
+        if (!this.sfx("hitHeavy", { jitter: 0.08, vol: 0.40 })) {
+          this.tone(155, 36, 0.2, "sawtooth", 0.14);
+          this.tone(95, 30, 0.21, "triangle", 0.13);
+        }
+      } else if (!this.sfx("hitMed", { jitter: 0.1, vol: 0.28 })) {
         this.tone(330 + Math.random() * 80, 98, 0.09, "sawtooth", 0.1);
       }
     }
 
     playShard() {
       if (!this.allow("shard", 55)) return;
-      this.tone(980, 440, 0.075, "sine", 0.055);
+      if (!this.sfx("slice", { rate: 1.25, jitter: 0.1, vol: 0.18 })) {
+        this.tone(980, 440, 0.075, "sine", 0.055);
+      }
     }
 
     playZap() {
       if (!this.allow("zap", 60)) return;
-      this.tone(880, 260, 0.1, "sawtooth", 0.065);
+      if (!this.sfx("laser", { rate: 1.22, vol: 0.22, maxDur: 0.25 })) {
+        this.tone(880, 260, 0.1, "sawtooth", 0.065);
+      }
     }
 
     playFlame() {
@@ -100,51 +118,55 @@
 
     playSlowMoKO() {
       if (!this.allow("slowko", 300)) return;
-      this.tone(190, 34, 0.55, "sawtooth", 0.16);
-      this.tone(110, 28, 0.6, "sine", 0.15);
+      if (!this.sfx("koSlam", { vol: 0.55, maxDur: 1.2 })) {
+        this.tone(190, 34, 0.55, "sawtooth", 0.16);
+        this.tone(110, 28, 0.6, "sine", 0.15);
+      }
     }
 
     playShatter() {
       if (!this.allow("shatter", 220)) return;
-      this.tone(420, 62, 0.28, "sawtooth", 0.15);
-      this.tone(1480, 520, 0.18, "triangle", 0.11);
-      setTimeout(() => {
-        if (this.enabled && this.ctx && this.ctx.state === "running") {
-          this.tone(960, 290, 0.15, "triangle", 0.08);
-        }
-      }, 45);
+      if (!this.sfx("crunch", { vol: 0.42 })) {
+        this.tone(420, 62, 0.28, "sawtooth", 0.15);
+        this.tone(1480, 520, 0.18, "triangle", 0.11);
+      }
+      this.sfx("shield", { rate: 1.2, vol: 0.26 });
     }
 
     playDuelAlert() {
       if (!this.allow("duel", 1000)) return;
-      this.tone(520, 740, 0.14, "sawtooth", 0.09);
-      setTimeout(() => {
-        if (this.enabled && this.ctx && this.ctx.state === "running") {
-          this.tone(784, 1046.5, 0.22, "triangle", 0.11);
-        }
-      }, 115);
+      if (!this.sfx("draw", { vol: 0.36 })) {
+        this.tone(520, 740, 0.14, "sawtooth", 0.09);
+      }
+      this.sfx("powerUp", { rate: 1.15, vol: 0.28, maxDur: 0.65 });
     }
 
     playLance() {
       if (!this.allow("lance", 65)) return;
-      this.tone(620, 1280, 0.08, "triangle", 0.065);
+      if (!this.sfx("swish", { rate: 1.2, vol: 0.22 })) {
+        this.tone(620, 1280, 0.08, "triangle", 0.065);
+      }
     }
 
     playShieldReflect() {
       if (!this.allow("reflect", 70)) return;
-      this.tone(420, 720, 0.09, "sine", 0.075);
-      this.tone(840, 620, 0.07, "triangle", 0.045);
+      if (!this.sfx("shield", { rate: 1.35, vol: 0.24, maxDur: 0.22 })) {
+        this.tone(420, 720, 0.09, "sine", 0.075);
+        this.tone(840, 620, 0.07, "triangle", 0.045);
+      }
     }
 
     playPowerup() {
       if (!this.enabled || !this.ctx || this.ctx.state !== "running") return;
-      [440, 554.37, 659.25].forEach((n, i) => {
-        setTimeout(() => {
-          if (this.enabled && this.ctx && this.ctx.state === "running") {
-            this.tone(n, n * 1.04, 0.12, "triangle", 0.085);
-          }
-        }, i * 45);
-      });
+      if (!this.sfx("heal", { rate: 1.1, vol: 0.28, maxDur: 0.42 })) {
+        [440, 554.37, 659.25].forEach((n, i) => {
+          setTimeout(() => {
+            if (this.enabled && this.ctx && this.ctx.state === "running") {
+              this.tone(n, n * 1.04, 0.12, "triangle", 0.085);
+            }
+          }, i * 45);
+        });
+      }
     }
 
     playAdrenaline() {
@@ -165,18 +187,23 @@
 
     playKO() {
       if (!this.allow("ko", 75)) return;
-      this.tone(240, 38, 0.36, "sawtooth", 0.16);
+      if (!this.sfx("hitHeavy", { rate: 0.88, vol: 0.44 })) {
+        this.tone(240, 38, 0.36, "sawtooth", 0.16);
+      }
+      this.sfx("lowBoom", { vol: 0.30 });
     }
 
     playVictory() {
       if (!this.enabled || !this.ctx || this.ctx.state !== "running") return;
-      [523.25, 659.25, 783.99, 1046.5].forEach((n, i) => {
-        setTimeout(() => {
-          if (this.enabled && this.ctx && this.ctx.state === "running") {
-            this.tone(n, n * 1.01, 0.24, "triangle", 0.11);
-          }
-        }, i * 95);
-      });
+      if (!this.sfx("victory", { vol: 0.36 })) {
+        [523.25, 659.25, 783.99, 1046.5].forEach((n, i) => {
+          setTimeout(() => {
+            if (this.enabled && this.ctx && this.ctx.state === "running") {
+              this.tone(n, n * 1.01, 0.24, "triangle", 0.11);
+            }
+          }, i * 95);
+        });
+      }
     }
   }
 

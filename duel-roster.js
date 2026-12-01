@@ -426,7 +426,7 @@
     ctx.restore();
   }
 
-  /** Web Audio API Synth routed through DynamicsCompressorNode (Master Anti-Clipping Chain) */
+  /** Hybrid CC0 Sample + Web Audio API Synth routed through DynamicsCompressorNode */
   class DuelSoundEngine {
     constructor() {
       this.ctx = null;
@@ -451,11 +451,11 @@
         if (!AC) return null;
         this.ctx = new AC();
         this.master = this.ctx.createGain();
-        this.master.gain.value = 0.65;
+        this.master.gain.value = 0.72;
         this.comp = this.ctx.createDynamicsCompressor();
-        this.comp.threshold.value = -18;
-        this.comp.knee.value = 24;
-        this.comp.ratio.value = 12;
+        this.comp.threshold.value = -16;
+        this.comp.knee.value = 22;
+        this.comp.ratio.value = 10;
         this.comp.attack.value = 0.003;
         this.comp.release.value = 0.2;
         this.master.connect(this.comp);
@@ -464,7 +464,16 @@
       if (this.ctx && this.ctx.state === "suspended") {
         this.ctx.resume().catch(() => {});
       }
+      if (this.ctx && typeof window !== "undefined" && window.SfxBank) {
+        window.SfxBank.preload(this.ctx);
+      }
       return this.ctx;
+    }
+
+    sfx(key, opts) {
+      const ctx = this.ensure();
+      if (!ctx || !this.master || typeof window === "undefined" || !window.SfxBank) return false;
+      return window.SfxBank.play(ctx, this.master, key, opts);
     }
 
     tone(freq0, freq1, dur, type = "sine", vol = 0.14, delay = 0) {
@@ -486,64 +495,151 @@
     }
 
     playParry(streak = 1) {
-      if (!this.allow("parry", 45)) return;
-      const mul = 1 + Math.min(8, streak) * 0.09;
-      this.tone(720 * mul, 1340 * mul, 0.09, "triangle", 0.16);
-      this.tone(1180 * mul, 1950 * mul, 0.07, "sine", 0.1, 0.02);
+      if (!this.allow("parry", 42)) return;
+      const pitch = 0.96 + Math.min(8, streak) * 0.055;
+      const ok = this.sfx("parry", { rate: pitch, jitter: 0.06, vol: 0.44, maxDur: 0.42 });
+      this.sfx("slice", { rate: pitch * 1.08, jitter: 0.08, vol: 0.24 });
+      if (!ok) {
+        const mul = 1 + Math.min(8, streak) * 0.09;
+        this.tone(720 * mul, 1340 * mul, 0.09, "triangle", 0.16);
+        this.tone(1180 * mul, 1950 * mul, 0.07, "sine", 0.1, 0.02);
+      }
     }
 
     playSlash(heavy = false) {
       if (!this.allow("slash", 40)) return;
-      this.tone(heavy ? 185 : 260, 58, heavy ? 0.14 : 0.08, heavy ? "sawtooth" : "triangle", heavy ? 0.17 : 0.12);
+      if (heavy) {
+        const ok = this.sfx("hitHeavy", { rate: 1.0, jitter: 0.08, vol: 0.48 });
+        this.sfx("slice", { rate: 0.94, jitter: 0.08, vol: 0.30 });
+        if (!ok) this.tone(185, 58, 0.14, "sawtooth", 0.17);
+      } else {
+        const ok = this.sfx("hitMed", { rate: 1.04, jitter: 0.10, vol: 0.36 });
+        this.sfx("swish", { rate: 1.08, jitter: 0.10, vol: 0.22 });
+        if (!ok) this.tone(260, 58, 0.08, "triangle", 0.12);
+      }
+    }
+
+    playDash() {
+      if (!this.allow("dash", 160)) return;
+      if (!this.sfx("dash", { rate: 1.05, jitter: 0.12, vol: 0.28, maxDur: 0.26 })) {
+        const ctx = this.ensure();
+        if (ctx && this.master && window.SfxBank) window.SfxBank.playNoiseWhoosh(ctx, this.master, 0.16, 1100, 260, 0.08);
+      }
+    }
+
+    playTelegraph() {
+      if (!this.allow("telegraph", 260)) return;
+      this.sfx("telegraph", { rate: 1.35, vol: 0.16, maxDur: 0.22 });
+    }
+
+    playWallSlam() {
+      if (!this.allow("wallSlam", 140)) return;
+      const ok = this.sfx("slam", { rate: 0.96, vol: 0.56, maxDur: 0.48 });
+      this.sfx("lowBoom", { rate: 0.92, vol: 0.42 });
+      this.tone(110, 34, 0.22, "triangle", ok ? 0.10 : 0.22);
+    }
+
+    playWarp() {
+      if (!this.allow("warp", 180)) return;
+      if (!this.sfx("warp", { rate: 1.12, vol: 0.38 })) {
+        this.tone(360, 1240, 0.14, "sine", 0.14);
+      }
+      this.sfx("swish", { rate: 1.25, vol: 0.22 });
+    }
+
+    playBeam() {
+      if (!this.allow("beam", 120)) return;
+      if (!this.sfx("laser", { rate: 1.04, jitter: 0.06, vol: 0.36 })) {
+        this.tone(920, 180, 0.18, "sawtooth", 0.15);
+      }
+      this.sfx("slice", { rate: 1.15, vol: 0.22 });
+    }
+
+    playShieldBlock() {
+      if (!this.allow("block", 75)) return;
+      this.sfx("shield", { rate: 1.32, jitter: 0.08, vol: 0.24, maxDur: 0.22 });
     }
 
     playBlackFlash() {
-      this.tone(120, 32, 0.26, "sawtooth", 0.26);
-      this.tone(880, 190, 0.18, "square", 0.14, 0.01);
+      if (!this.allow("blackFlash", 180)) return;
+      const ok = this.sfx("subDrop", { rate: 0.96, vol: 0.62, maxDur: 0.65 });
+      this.sfx("crunch", { rate: 1.05, vol: 0.46 });
+      this.tone(120, 32, 0.26, "sawtooth", ok ? 0.12 : 0.26);
+      this.tone(880, 190, 0.16, "square", ok ? 0.07 : 0.14, 0.01);
     }
 
     playPhaseBreak() {
-      this.tone(420, 880, 0.18, "triangle", 0.18);
-      this.tone(150, 42, 0.34, "sawtooth", 0.22);
-      this.tone(1120, 620, 0.24, "sine", 0.12, 0.05);
+      const ok = this.sfx("crunch", { rate: 0.95, vol: 0.52 });
+      this.sfx("shield", { rate: 1.25, vol: 0.36 });
+      this.tone(420, 880, 0.18, "triangle", ok ? 0.09 : 0.18);
+      this.tone(150, 42, 0.34, "sawtooth", ok ? 0.11 : 0.22);
     }
 
     playHeal() {
-      this.tone(523, 659, 0.11, "sine", 0.11, 0);
-      this.tone(659, 784, 0.12, "sine", 0.11, 0.06);
-      this.tone(784, 1046, 0.16, "sine", 0.12, 0.12);
+      if (!this.allow("heal", 160)) return;
+      if (!this.sfx("heal", { rate: 1.08, vol: 0.34, maxDur: 0.48 })) {
+        this.tone(523, 659, 0.11, "sine", 0.11, 0);
+        this.tone(659, 784, 0.12, "sine", 0.11, 0.06);
+        this.tone(784, 1046, 0.16, "sine", 0.12, 0.12);
+      }
     }
 
     playSecret() {
-      this.tone(82, 110, 0.42, "sawtooth", 0.22);
-      this.tone(660, 1480, 0.32, "sine", 0.13, 0.04);
-      this.tone(990, 1980, 0.28, "triangle", 0.1, 0.08);
+      const ok = this.sfx("powerUp", { rate: 1.05, vol: 0.46 });
+      this.sfx("subDrop", { rate: 1.02, vol: 0.42, maxDur: 0.6 });
+      if (!ok) {
+        this.tone(82, 110, 0.42, "sawtooth", 0.22);
+        this.tone(660, 1480, 0.32, "sine", 0.13, 0.04);
+      }
     }
 
     playClashTick() {
       if (!this.allow("clashTick", 65)) return;
-      this.tone(240 + Math.random() * 140, 120, 0.05, "sawtooth", 0.07);
+      const rate = 1.18 + Math.random() * 0.26;
+      if (!this.sfx("parry", { rate, vol: 0.26, maxDur: 0.18 })) {
+        this.tone(240 + Math.random() * 140, 120, 0.05, "sawtooth", 0.07);
+      }
+      this.sfx("slice", { rate: rate * 1.1, vol: 0.16, maxDur: 0.15 });
     }
 
     playClashBurst() {
-      this.tone(190, 36, 0.36, "sawtooth", 0.24);
-      this.tone(520, 110, 0.28, "triangle", 0.16);
+      const ok = this.sfx("clashMetal", { rate: 1.0, vol: 0.60, maxDur: 1.35 });
+      this.sfx("lowBoom", { rate: 0.94, vol: 0.44 });
+      if (!ok) {
+        this.tone(190, 36, 0.36, "sawtooth", 0.24);
+        this.tone(520, 110, 0.28, "triangle", 0.16);
+      }
     }
 
     playBounce() {
       if (!this.allow("bounce", 45)) return;
-      this.tone(190, 110, 0.04, "sine", 0.05);
+      if (!this.sfx("hitLight", { rate: 1.05, jitter: 0.14, vol: 0.22 })) {
+        this.tone(190, 110, 0.04, "sine", 0.05);
+      }
     }
 
     playKO() {
-      this.tone(240, 38, 0.45, "sawtooth", 0.24);
-      this.tone(760, 190, 0.28, "triangle", 0.15);
+      const ok = this.sfx("koSlam", { rate: 0.96, vol: 0.66, maxDur: 1.45 });
+      this.sfx("lowBoom", { rate: 0.88, vol: 0.46 });
+      if (!ok) {
+        this.tone(240, 38, 0.45, "sawtooth", 0.24);
+        this.tone(760, 190, 0.28, "triangle", 0.15);
+      }
     }
 
     playVictory() {
-      [523.25, 659.25, 783.99, 1046.5].forEach((f, idx) => {
-        this.tone(f, f * 1.03, 0.24, "triangle", 0.13, idx * 0.08);
-      });
+      if (!this.sfx("victory", { rate: 1.0, vol: 0.42 })) {
+        [523.25, 659.25, 783.99, 1046.5].forEach((f, idx) => {
+          this.tone(f, f * 1.03, 0.24, "triangle", 0.13, idx * 0.08);
+        });
+      }
+    }
+
+    playUiClick() {
+      if (!this.allow("ui", 35)) return;
+      if (!this.sfx("click", { rate: 1.0, jitter: 0.06, vol: 0.22 })) {
+        this.tone(980, 420, 0.03, "triangle", 0.05);
+      }
     }
   }
 

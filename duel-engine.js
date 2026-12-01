@@ -860,6 +860,7 @@
         state.beams.push({ x1: dx1, y1: dy1, x2: dx2, y2: dy2, color: "#fda4af", width: 5, life: 0.24, maxLife: 0.24 });
         stampScar("line", cx1, cy1, cx2, cy2, "#f43f5e", 22);
         stampScar("line", dx1, dy1, dx2, dy2, "#fda4af", 18);
+        sound.playBeam();
         const cleaveDmg = isAwake ? 20 : 15;
         applyDamage(f, opp, cleaveDmg, opp.x, opp.y, opp.x - f.x, opp.y - f.y, false, isAwake ? 1.0 : f.pierceBonus, "skill");
         if (isAwake && opp.alive) opp.bleedTimer = 3.0;
@@ -906,6 +907,7 @@
         const by2 = f.y + Math.sin(ang) * 460;
         state.beams.push({ x1: f.x, y1: f.y, x2: bx2, y2: by2, color: "#facc15", width: 9, life: 0.28, maxLife: 0.28 });
         stampScar("line", f.x, f.y, bx2, by2, "#facc15", 32);
+        sound.playBeam();
         if (distPointToSeg(opp.x, opp.y, f.x, f.y, bx2, by2) <= opp.radius + 16) {
           applyDamage(f, opp, isAwake ? 22 : 16, opp.x, opp.y, Math.cos(ang), Math.sin(ang), false, 0.4, "skill");
           if (isAwake && opp.alive) opp.burnTimer = 2.8;
@@ -1078,6 +1080,7 @@
       target.shield -= absorbed;
       hpDmg = dmg - absorbed;
       if (absorbed > 0) {
+        sound.playShieldBlock();
         spawnText(hitX, hitY - 18, `BLOCK ${Math.round(absorbed)}`, "#38bdf8", 0.85);
         spawnParticles(hitX, hitY, "#38bdf8", 6, 200, true);
         if (target.id === "aether") triggerConditionalSkill(target, opp, "block");
@@ -1536,6 +1539,7 @@
             f.dashAngle = angToOpp;
             f.scaleX = 0.86;
             f.scaleY = 1.14;
+            sound.playTelegraph();
           }
         } else if (f.moveState === "telegraph") {
           f.dashAngle = angToOpp;
@@ -1550,6 +1554,7 @@
               f.x = clamp(opp.x + Math.cos(blinkAng) * blinkDist, minB + f.radius, maxB - f.radius);
               f.y = clamp(opp.y + Math.sin(blinkAng) * blinkDist, minB + f.radius, maxB - f.radius);
               f.warpBlinked = true;
+              sound.playWarp();
               spawnAfterimage(f, 0.42);
               spawnParticles(f.x, f.y, "#c084fc", 12, 280, true);
               launchAng = Math.atan2(opp.y - f.y, opp.x - f.x);
@@ -1557,6 +1562,7 @@
             }
             f.moveState = "dash";
             f.moveTimer = 0.24 + Math.random() * 0.06;
+            sound.playDash();
             if (f.knockedTimer <= 0) {
               const burstSpd = f.baseSpeed * 2.15 * f.comebackMul * (f.overdriveTimer > 0 ? 1.12 : 1.0);
               f.vx = Math.cos(launchAng) * burstSpd;
@@ -1633,7 +1639,8 @@
         }
         f.scaleX = 0.84; f.scaleY = 1.18;
         state.wallFlash = 0.45;
-        sound.playBounce();
+        if (wasWallSlam) sound.playWallSlam();
+        else sound.playBounce();
         spawnParticles(wx, wy, f.color, wasWallSlam ? 11 : 5, wasWallSlam ? 290 : 190, true, Math.atan2(inY, inX), 0.85);
         if (f.id === "solar") triggerConditionalSkill(f, opp, "clash");
         if (f.id === "aether" && state.elapsed < 50) f.shield = Math.min(20, f.shield + 2.5);
@@ -1858,6 +1865,7 @@
             state.projectiles = state.projectiles.filter((o) => o !== pr && o !== red);
             spawnImpact(sx, sy, "#a855f7", 68, 12);
             stampScar("scorch", sx, sy, 0, 0, "#a855f7", 62);
+            sound.playBeam();
             state.shockwaves.push({ x: sx, y: sy, r: 16, maxR: 155, color: "#a855f7", life: 0.36, maxLife: 0.36 });
             spawnText(sx, sy - 16, "SINGULARITY!", "#e879f9", 1.2);
             const opp = state.fighters.find((f) => f !== pr.owner && f.alive);
@@ -2980,14 +2988,18 @@
     resetMatch(false);
   });
 
-  ui.btnForceClash?.addEventListener("click", () => startForceClash(true));
+  document.addEventListener("pointerdown", () => sound.ensure(), { once: true, passive: true });
+
+  ui.btnForceClash?.addEventListener("click", () => { sound.playUiClick(); startForceClash(true); });
   ui.btnSpawnOrb?.addEventListener("click", () => {
+    sound.playUiClick();
     if (state.running && !state.finished) spawnArenaOrb();
   });
 
   const startFight = () => {
     setSetupOpen(false);
     sound.ensure();
+    sound.playUiClick();
     if (state.finished) resetMatch(true);
     else {
       state.running = true;
@@ -3000,17 +3012,22 @@
 
   ui.btnPause?.addEventListener("click", () => {
     if (!state.running || state.finished) return;
+    sound.playUiClick();
     state.paused = !state.paused;
     syncTransport();
   });
-  ui.btnReset?.addEventListener("click", () => resetMatch(false));
+  ui.btnReset?.addEventListener("click", () => { sound.playUiClick(); resetMatch(false); });
   ui.btnSound?.addEventListener("click", () => {
     sound.enabled = !sound.enabled;
+    if (sound.enabled) {
+      sound.ensure();
+      sound.playUiClick();
+    }
     ui.btnSound.innerHTML = sound.enabled ? SVG_SOUND_ON : SVG_SOUND_OFF;
     ui.btnSound.setAttribute("aria-pressed", sound.enabled ? "true" : "false");
   });
 
-  ui.btnRematch?.addEventListener("click", () => resetMatch(true));
+  ui.btnRematch?.addEventListener("click", () => { sound.ensure(); sound.playUiClick(); resetMatch(true); });
   ui.btnWinnerSetup?.addEventListener("click", () => {
     ui.winnerOverlay?.classList.add("hidden");
     setSetupOpen(true);

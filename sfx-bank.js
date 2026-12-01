@@ -1,0 +1,172 @@
+(function () {
+  const BASE_PATH = "assets/sfx/";
+
+  /**
+   * Curated CC0 1.0 audio manifest (Kenney & Wyzowl SFX Kit).
+   * `trim: true` strips leading digital silence at decode time for 0ms impact sync.
+   */
+  const CATALOG = {
+    parry: { files: ["parry_metal_01.ogg", "parry_metal_02.ogg", "parry_metal_03.ogg"], trim: true },
+    draw: { files: ["blade_draw.ogg"], trim: true },
+    slice: { files: ["blade_slice_01.ogg", "blade_slice_02.ogg"], trim: true },
+    swish: { files: ["swish_sharp.wav"], trim: true },
+    dash: { files: ["whoosh_dash.wav"], trim: true },
+    telegraph: { files: ["telegraph_windup.wav"], trim: false },
+    hitLight: { files: ["hit_light.wav"], trim: true },
+    hitMed: { files: ["hit_medium.wav"], trim: true },
+    hitHeavy: { files: ["hit_heavy.wav"], trim: true },
+    slam: { files: ["slam_deep.wav"], trim: true },
+    subDrop: { files: ["sub_drop.wav"], trim: true },
+    clashMetal: { files: ["clash_metal_big.wav"], trim: true },
+    koSlam: { files: ["cinematic_slam.wav"], trim: true },
+    crunch: { files: ["explosion_crunch.ogg"], trim: true },
+    lowBoom: { files: ["explosion_low.ogg"], trim: true },
+    shield: { files: ["shield_block.ogg"], trim: true },
+    laser: { files: ["laser_beam.ogg"], trim: true },
+    warp: { files: ["warp_blink.mp3"], trim: true },
+    powerUp: { files: ["power_up.wav"], trim: true },
+    heal: { files: ["heal_chime.wav"], trim: false },
+    victory: { files: ["victory_fanfare.wav"], trim: true },
+    click: { files: ["ui_click.wav"], trim: true },
+  };
+
+  const bankByCtx = new WeakMap();
+
+  function detectOnset(audioBuf, shouldTrim) {
+    if (!shouldTrim || !audioBuf || audioBuf.length === 0) return 0;
+    const ch = audioBuf.getChannelData(0);
+    const maxScan = Math.min(ch.length, Math.round(audioBuf.sampleRate * 0.25));
+    for (let i = 0; i < maxScan; i++) {
+      if (Math.abs(ch[i]) >= 0.022) {
+        return Math.max(0, i / audioBuf.sampleRate - 0.004);
+      }
+    }
+    return 0;
+  }
+
+  function getStore(ctx) {
+    let st = bankByCtx.get(ctx);
+    if (!st) {
+      st = { entries: new Map(), lastVariant: new Map(), noiseBuf: null, started: false };
+      bankByCtx.set(ctx, st);
+    }
+    return st;
+  }
+
+  /** Preload and decode all CC0 SFX assets cleanly for the given AudioContext. */
+  function preload(ctx) {
+    if (!ctx || typeof fetch !== "function") return;
+    if (typeof location !== "undefined" && location.protocol === "file:") return;
+    const st = getStore(ctx);
+    if (st.started) return;
+    st.started = true;
+
+    const tasks = [];
+    for (const spec of Object.values(CATALOG)) {
+      for (const file of spec.files) {
+        if (st.entries.has(file)) continue;
+        st.entries.set(file, null);
+        tasks.push(
+          fetch(BASE_PATH + file)
+            .then((res) => (res.ok ? res.arrayBuffer() : null))
+            .then((ab) => (ab ? ctx.decodeAudioData(ab) : null))
+            .then((decoded) => {
+              if (decoded) {
+                st.entries.set(file, { buffer: decoded, onset: detectOnset(decoded, spec.trim) });
+              }
+            })
+            .catch(() => null)
+        );
+      }
+    }
+    Promise.allSettled(tasks).catch(() => null);
+  }
+
+  /** Play a decoded SFX buffer with optional pitch rate, jitter, delay, and fade-capped duration. */
+  function play(ctx, destNode, key, opts = {}) {
+    if (!ctx || !destNode || ctx.state !== "running") return false;
+    const spec = CATALOG[key];
+    if (!spec || !spec.files.length) return false;
+
+    const st = getStore(ctx);
+    if (!st.started) preload(ctx);
+
+    const ready = [];
+    for (const f of spec.files) {
+      const e = st.entries.get(f);
+      if (e && e.buffer) ready.push({ file: f, ...e });
+    }
+    if (!ready.length) return false;
+
+    let chosen = ready[0];
+    if (ready.length > 1) {
+      const prev = st.lastVariant.get(key);
+      const pool = ready.filter((r) => r.file !== prev);
+      const list = pool.length ? pool : ready;
+      chosen = list[Math.floor(Math.random() * list.length)];
+    }
+    st.lastVariant.set(key, chosen.file);
+
+    const t0 = ctx.currentTime + (opts.delay || 0);
+    const src = ctx.createBufferSource();
+    src.buffer = chosen.buffer;
+
+    const baseRate = opts.rate || 1.0;
+    const jitter = opts.jitter ? (Math.random() - 0.5) * opts.jitter : 0;
+    src.playbackRate.setValueAtTime(Math.max(0.4, baseRate + jitter), t0);
+
+    const g = ctx.createGain();
+    const vol = opts.vol !== undefined ? opts.vol : 0.45;
+    g.gain.setValueAtTime(vol, t0);
+
+    const avail = Math.max(0.03, chosen.buffer.duration - chosen.onset);
+    const maxDur = opts.maxDur ? Math.min(avail, opts.maxDur) : avail;
+    if (opts.maxDur && avail > opts.maxDur) {
+      const fadeStart = t0 + Math.max(0.02, maxDur - 0.035);
+      g.gain.setValueAtTime(vol, fadeStart);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + maxDur);
+    }
+
+    src.connect(g);
+    g.connect(destNode);
+    src.start(t0, chosen.onset, maxDur + 0.01);
+    return true;
+  }
+
+  /** Synthesize a filtered white-noise air whoosh fallback when samples aren't decoded yet. */
+  function playNoiseWhoosh(ctx, destNode, dur = 0.16, f0 = 900, f1 = 220, vol = 0.09) {
+    if (!ctx || !destNode || ctx.state !== "running") return;
+    const st = getStore(ctx);
+    if (!st.noiseBuf) {
+      const len = Math.round(ctx.sampleRate * 0.4);
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const ch = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) ch[i] = Math.random() * 2 - 1;
+      st.noiseBuf = buf;
+    }
+    const t0 = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = st.noiseBuf;
+    const flt = ctx.createBiquadFilter();
+    flt.type = "bandpass";
+    flt.Q.value = 1.6;
+    flt.frequency.setValueAtTime(f0, t0);
+    flt.frequency.exponentialRampToValueAtTime(Math.max(60, f1), t0 + dur);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.001, t0);
+    g.gain.linearRampToValueAtTime(vol, t0 + dur * 0.18);
+    g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+    src.connect(flt);
+    flt.connect(g);
+    g.connect(destNode);
+    src.start(t0);
+    src.stop(t0 + dur + 0.02);
+  }
+
+  window.SfxBank = {
+    CATALOG,
+    preload,
+    play,
+    playNoiseWhoosh,
+  };
+})();
