@@ -2,6 +2,8 @@
   class SoundEngine {
     constructor() {
       this.ctx = null;
+      this.master = null;
+      this.comp = null;
       this.enabled = true;
       this.last = {};
     }
@@ -9,7 +11,16 @@
     unlock() {
       if (!this.ctx) {
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
-        if (AudioCtx) this.ctx = new AudioCtx();
+        if (AudioCtx) {
+          this.ctx = new AudioCtx();
+          if (window.SfxBank && window.SfxBank.createOutput) {
+            const out = window.SfxBank.createOutput(this.ctx, 0.70);
+            this.master = out.master;
+            this.comp = out.comp;
+          } else {
+            this.master = this.ctx.destination;
+          }
+        }
       }
       if (this.ctx && this.ctx.state === "suspended") {
         this.ctx.resume().catch(() => {});
@@ -21,7 +32,7 @@
 
     sfx(key, opts) {
       if (!this.enabled || !this.ctx || typeof window === "undefined" || !window.SfxBank) return false;
-      return window.SfxBank.play(this.ctx, this.ctx.destination, key, opts);
+      return window.SfxBank.play(this.ctx, this.master || this.ctx.destination, key, opts);
     }
 
     toggle() {
@@ -48,7 +59,7 @@
       gain.gain.setValueAtTime(vol, t);
       gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
       osc.connect(gain);
-      gain.connect(this.ctx.destination);
+      gain.connect(this.master || this.ctx.destination);
       osc.start(t);
       osc.stop(t + dur);
     }

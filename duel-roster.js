@@ -450,16 +450,15 @@
         const AC = window.AudioContext || window.webkitAudioContext;
         if (!AC) return null;
         this.ctx = new AC();
-        this.master = this.ctx.createGain();
-        this.master.gain.value = 0.72;
-        this.comp = this.ctx.createDynamicsCompressor();
-        this.comp.threshold.value = -16;
-        this.comp.knee.value = 22;
-        this.comp.ratio.value = 10;
-        this.comp.attack.value = 0.003;
-        this.comp.release.value = 0.2;
-        this.master.connect(this.comp);
-        this.comp.connect(this.ctx.destination);
+        if (window.SfxBank && window.SfxBank.createOutput) {
+          const out = window.SfxBank.createOutput(this.ctx, 0.72);
+          this.master = out.master;
+          this.comp = out.comp;
+        } else {
+          this.master = this.ctx.createGain();
+          this.master.gain.value = 0.72;
+          this.master.connect(this.ctx.destination);
+        }
       }
       if (this.ctx && this.ctx.state === "suspended") {
         this.ctx.resume().catch(() => {});

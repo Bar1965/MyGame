@@ -751,6 +751,15 @@
     return pts;
   }
 
+  function spawnImpactBolts(x, y, count = 10) {
+    state.impactBoltSeeds = Array.from({ length: count }, (_, k) => ({
+      ang: (k * TWO_PI) / count + (Math.random() - 0.5) * 0.35,
+      len: 125 + Math.random() * 145,
+      cx: x,
+      cy: y,
+    }));
+  }
+
   function triggerBlackFlash(x, y, attacker) {
     if (state.blackFlashCooldown > 0) return false;
     state.blackFlashCooldown = 3.5;
@@ -760,12 +769,7 @@
     triggerShake(11, 0.22);
     sound.playBlackFlash();
 
-    state.impactBoltSeeds = Array.from({ length: 10 }, (_, k) => ({
-      ang: (k * TWO_PI) / 10 + (Math.random() - 0.5) * 0.35,
-      len: 125 + Math.random() * 145,
-      cx: x,
-      cy: y,
-    }));
+    spawnImpactBolts(x, y, 10);
 
     spawnImpact(x, y, "#ef4444", 66, 12);
     stampScar("scorch", x, y, 0, 0, "#ef4444", 54);
@@ -884,6 +888,7 @@
       if (f.condCount >= f.kit.threshold) {
         f.condCount = 0;
         f.warpReady = true;
+        f.warpBlinked = false;
         if (state.wells.length >= 2) state.wells.shift();
         state.wells.push({
           owner: f,
@@ -1277,7 +1282,6 @@
       cl.tickAudioTimer -= dt;
       if (cl.tickAudioTimer <= 0) {
         cl.tickAudioTimer = 0.095;
-        sound.playParry(2);
         sound.playClashTick();
         spawnParticles(lockX, lockY, Math.random() < 0.5 ? p1.color : p2.color, 6, 360, true);
         state.slashes.push({
@@ -1302,6 +1306,7 @@
       const launchDir = cl.resolvedWinner === 0 ? 1 : -1;
 
       cl.active = false;
+      spawnImpactBolts(lockX, lockY, 10);
       state.impactFrameTimer = Math.max(state.impactFrameTimer, 0.09);
       state.hitStop = Math.max(state.hitStop, 0.055);
       sound.playClashBurst();
@@ -1618,6 +1623,7 @@
 
       if (hitWall) {
         const wasWallSlam = f.knockedTimer > 0 && curSpd > f.baseSpeed * 1.32;
+        const phasesBeforeSlam = f.phasesLeft;
         if (wasWallSlam) {
           f.knockedTimer = 0;
           stampScar("crack", wx, wy, Math.atan2(-inY, -inX), 0, f.color, 26);
@@ -1626,7 +1632,9 @@
           state.shockwaves.push({ x: wx, y: wy, r: 10, maxR: 76, color: f.color, life: 0.26, maxLife: 0.26 });
           spawnText(clamp(wx + inX * 28, 70, ARENA_SIZE - 70), clamp(wy + inY * 22, 48, ARENA_SIZE - 48), "WALL SLAM!", "#fb923c", 1.06);
           if (opp) applyDamage(opp, f, 8, wx, wy, inX, inY, false, 0.5, "wall");
+          if (!f.alive || state.koPending) continue;
         }
+        const phaseBrokeOnWall = f.phasesLeft < phasesBeforeSlam;
         const jAng = (Math.random() - 0.5) * 0.14;
         const cA = Math.cos(jAng);
         const sA = Math.sin(jAng);
@@ -1639,11 +1647,13 @@
         }
         f.scaleX = 0.84; f.scaleY = 1.18;
         state.wallFlash = 0.45;
-        if (wasWallSlam) sound.playWallSlam();
-        else sound.playBounce();
+        if (wasWallSlam && !phaseBrokeOnWall) sound.playWallSlam();
+        else if (!phaseBrokeOnWall) sound.playBounce();
         spawnParticles(wx, wy, f.color, wasWallSlam ? 11 : 5, wasWallSlam ? 290 : 190, true, Math.atan2(inY, inX), 0.85);
-        if (f.id === "solar") triggerConditionalSkill(f, opp, "clash");
-        if (f.id === "aether" && state.elapsed < 50) f.shield = Math.min(20, f.shield + 2.5);
+        if (!phaseBrokeOnWall) {
+          if (f.id === "solar") triggerConditionalSkill(f, opp, "clash");
+          if (f.id === "aether" && state.elapsed < 50) f.shield = Math.min(20, f.shield + 2.5);
+        }
       }
 
       // Spin Energy Weapons & Aura (+70% during Dash, +25% on Parry Exchange Boost)
@@ -1702,6 +1712,9 @@
           p1.parryCooldown = 0.20; p2.parryCooldown = 0.20;
           state.parries += 1;
           state.parryStreak += 1;
+          p1.parriesWon += 1; p2.parriesWon += 1;
+          p1.moveState = "recover"; p1.moveTimer = 0.20;
+          p2.moveState = "recover"; p2.moveTimer = 0.20;
           p1.vx = -nx * 240; p1.vy = -ny * 240;
           p2.vx = nx * 240; p2.vy = ny * 240;
           p1.spinBoostTimer = 0.5; p2.spinBoostTimer = 0.5;
@@ -1711,6 +1724,8 @@
           spawnText(hx, hy - 18, "HEAD-ON PARRY!", "#fde047", 1.12);
           state.hitStop = Math.max(state.hitStop, 0.045);
           triggerShake(6.5, 0.14);
+          if (ui.parryPill) ui.parryPill.textContent = `${state.parries} Parries • ${state.clashes} Clashes`;
+          state.hudDirty = true;
         } else if (p1.bodyCooldown <= 0 && p2.bodyCooldown <= 0) {
           p1.bodyCooldown = 0.25; p2.bodyCooldown = 0.25;
           spawnRipple((p1.x + p2.x) * 0.5, (p1.y + p2.y) * 0.5, "#ffffff", 28);

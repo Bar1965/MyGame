@@ -163,8 +163,24 @@
     src.stop(t0 + dur + 0.02);
   }
 
+  /** Create a standardized master gain + DynamicsCompressorNode chain to prevent sample clipping. */
+  function createOutput(ctx, gainVal = 0.72) {
+    const master = ctx.createGain();
+    master.gain.value = gainVal;
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -16;
+    comp.knee.value = 22;
+    comp.ratio.value = 10;
+    comp.attack.value = 0.003;
+    comp.release.value = 0.2;
+    master.connect(comp);
+    comp.connect(ctx.destination);
+    return { master, comp };
+  }
+
   window.SfxBank = {
     CATALOG,
+    createOutput,
     preload,
     play,
     playNoiseWhoosh,
