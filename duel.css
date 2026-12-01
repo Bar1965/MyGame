@@ -798,13 +798,14 @@ body.setup-open .fighter-cards {
   height: 6px;
   border-radius: 99px;
   background: var(--f-color);
-  transition: opacity 0.2s, transform 0.2s;
+  transition: opacity 0.26s ease, transform 0.26s ease, background-color 0.22s ease;
 }
 
 .phase-pip.broken {
   background: var(--surface-muted);
   border: 1px solid var(--border);
   opacity: 0.45;
+  transform: scale(0.75);
 }
 
 .f-phase-label {

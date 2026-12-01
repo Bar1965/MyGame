@@ -623,13 +623,31 @@
       const a = f.weaponAngles[i];
       const ca = Math.cos(a);
       const sa = Math.sin(a);
-      pts.push({
-        x1: f.x + ca * r,
-        y1: f.y + sa * r,
-        x2: f.x + ca * (r + reach),
-        y2: f.y + sa * (r + reach),
-        ang: a,
-      });
+      if (f.id === "aegis") {
+        // Bastion Shield Paddle renders as an arc at r + reach*0.52; match tangential chord hitbox
+        const arcR = r + reach * 0.52;
+        const wid = f.phaseStage >= 3 ? 0.62 : 0.44;
+        const halfSpan = arcR * Math.sin(wid);
+        const cx = f.x + ca * arcR;
+        const cy = f.y + sa * arcR;
+        const tx = -sa;
+        const ty = ca;
+        pts.push({
+          x1: cx - tx * halfSpan,
+          y1: cy - ty * halfSpan,
+          x2: cx + tx * halfSpan,
+          y2: cy + ty * halfSpan,
+          ang: a,
+        });
+      } else {
+        pts.push({
+          x1: f.x + ca * r,
+          y1: f.y + sa * r,
+          x2: f.x + ca * (r + reach),
+          y2: f.y + sa * (r + reach),
+          ang: a,
+        });
+      }
     }
     return pts;
   }
@@ -714,16 +732,16 @@
         f.condCount = 0;
         applyHeal(f, Math.round(f.maxHp * 0.10), false);
         const ang = Math.atan2(opp.y - f.y, opp.x - f.x);
-        const spd = 430;
-        // Blue Convergence Orb + Red Divergence Orb
+        const spd = 420;
+        // Blue Convergence & Red Divergence spawn wide (±0.55 rad) aimed inward to cross near enemy
         state.projectiles.push({
-          owner: f, kind: "blue_orb", x: f.x + Math.cos(ang - 0.35) * 34, y: f.y + Math.sin(ang - 0.35) * 34,
-          vx: Math.cos(ang - 0.25) * spd * 0.86, vy: Math.sin(ang - 0.25) * spd * 0.86,
+          owner: f, kind: "blue_orb", x: f.x + Math.cos(ang - 0.55) * 38, y: f.y + Math.sin(ang - 0.55) * 38,
+          vx: Math.cos(ang + 0.14) * spd, vy: Math.sin(ang + 0.14) * spd,
           r: 11, color: "#38bdf8", damage: 9, bounces: 1, life: 2.8,
         });
         state.projectiles.push({
-          owner: f, kind: "red_orb", x: f.x + Math.cos(ang + 0.35) * 34, y: f.y + Math.sin(ang + 0.35) * 34,
-          vx: Math.cos(ang + 0.25) * spd * 1.05, vy: Math.sin(ang + 0.25) * spd * 1.05,
+          owner: f, kind: "red_orb", x: f.x + Math.cos(ang + 0.55) * 38, y: f.y + Math.sin(ang + 0.55) * 38,
+          vx: Math.cos(ang - 0.14) * spd, vy: Math.sin(ang - 0.14) * spd,
           r: 11, color: "#f43f5e", damage: 13, bounces: 1, life: 2.8,
         });
         spawnText(f.x, f.y - f.radius - 16, isAwake ? "SINGULARITY!" : "REVERSE PULSE!", "#38bdf8", 1.05);
@@ -897,7 +915,7 @@
     const opp = attacker && attacker !== target ? attacker : state.fighters.find((f) => f !== target);
 
     // Phase 3 overdrive / 45s Sudden Overdrive damage escalation
-    const timeRamp = state.elapsed >= 45 ? 1 + (state.elapsed - 45) * 0.065 : 1.0;
+    const timeRamp = state.elapsed >= 45 ? 1 + (state.elapsed - 45) * 0.085 : 1.0;
     let dmg = rawAmt * timeRamp;
     let isCrit = false;
 
@@ -951,13 +969,14 @@
       applyHeal(attacker, Math.round(hpDmg * 0.40), true);
     }
 
-    // Check Last Stand Miracle before lethal phase break!
+    // Check Last Stand Miracle before lethal phase break (never cancels Center Force Clash finisher!)
     if (
       state.mods.secrets &&
       !target.miracleUsed &&
       target.phasesLeft === 1 &&
       !state.clash.active &&
       sourceKind !== "dot" &&
+      sourceKind !== "clash" &&
       target.hp - hpDmg <= 0
     ) {
       if (Math.random() < 0.20) {
@@ -999,7 +1018,7 @@
         spawnAfterimage(attacker, 0.26);
         triggerConditionalSkill(attacker, target, "attack");
         if (attacker.id === "solar") triggerConditionalSkill(attacker, target, "clash");
-        if (attacker.id === "aegis") attacker.shield = Math.min(30, attacker.shield + 3);
+        if (attacker.id === "aegis" && state.elapsed < 50) attacker.shield = Math.min(26, attacker.shield + 2.5);
       }
     }
 
@@ -1120,7 +1139,7 @@
       p2.vx = 310; p2.vy = (Math.random() - 0.5) * 280;
       spawnText(winner.x, winner.y - winner.radius - 20, "CLASH WON!", "#fde047", 1.2);
       winner.clashesWon += 1;
-      applyDamage(winner, loser, 38, loser.x, loser.y, loser.x - winner.x, loser.y - winner.y, false, 0.75, "skill");
+      applyDamage(winner, loser, 38, loser.x, loser.y, loser.x - winner.x, loser.y - winner.y, false, 0.75, "clash");
       syncTransport();
     }
   }
@@ -1240,8 +1259,8 @@
     // Anti-Deadlock Tension check
     const [p1, p2] = state.fighters;
     if (p1 && p2 && p1.alive && p2.alive) {
-      p1.tension = Math.min(100, p1.tension + 1.5 * p1.ultMul * p1.comebackMul * (p2.overcharged ? 1.5 : 1) * dt);
-      p2.tension = Math.min(100, p2.tension + 1.5 * p2.ultMul * p2.comebackMul * (p1.overcharged ? 1.5 : 1) * dt);
+      p1.tension = Math.min(100, p1.tension + 1.2 * p1.ultMul * p1.comebackMul * (p2.overcharged ? 1.5 : 1) * dt);
+      p2.tension = Math.min(100, p2.tension + 1.2 * p2.ultMul * p2.comebackMul * (p1.overcharged ? 1.5 : 1) * dt);
       p1.overcharged = p1.tension >= 100;
       p2.overcharged = p2.tension >= 100;
       if (p1.tension >= 100 && p2.tension >= 100) {
@@ -1291,19 +1310,25 @@
       f.scaleX += (1 - f.scaleX) * sqB;
       f.scaleY += (1 - f.scaleY) * sqB;
 
+      // AETHER passive Repel Barrier regen before Endgame Overdrive (50s+) so 5-Block Reverse Pulse triggers reliably
+      if (f.id === "aether" && state.elapsed < 50) {
+        f.shield = Math.min(18, f.shield + 2.0 * dt);
+      }
+
       const opp = state.fighters.find((x) => x !== f && x.alive);
       if (opp) {
         const dx = opp.x - f.x;
         const dy = opp.y - f.y;
         const d = Math.hypot(dx, dy) || 1;
-        // Aggressive homing nudge so defensive cores (AETHER/AEGIS) always engage!
-        const chaseBias = f.overdriveTimer > 0 ? 310 : 215;
+        // Aggressive homing nudge + ABYSS Warp Siphon lunge speed-up
+        const chaseBias = f.warpReady ? 390 : f.overdriveTimer > 0 ? 310 : 215;
         f.vx += (dx / d) * chaseBias * dt;
         f.vy += (dy / d) * chaseBias * dt;
       }
 
       const tempestMul = f.id === "tempest" ? Math.min(1.60, 1 + f.tempestSpeedStacks * 0.14) : 1.0;
-      const targetSpd = f.baseSpeed * f.comebackMul * tempestMul * (f.overcharged ? 1.10 : 1.0) * (f.overdriveTimer > 0 ? 1.18 : 1.0);
+      const warpMul = f.warpReady ? 1.22 : 1.0;
+      const targetSpd = f.baseSpeed * f.comebackMul * tempestMul * warpMul * (f.overcharged ? 1.10 : 1.0) * (f.overdriveTimer > 0 ? 1.18 : 1.0);
       const curSpd = Math.hypot(f.vx, f.vy) || 1;
       const blended = curSpd + (targetSpd - curSpd) * Math.min(1, dt * 4.5);
       f.vx = (f.vx / curSpd) * blended;
@@ -1337,6 +1362,7 @@
         sound.playBounce();
         spawnParticles(wx, wy, f.color, 5, 190, true, Math.atan2(inY, inX), 0.85);
         if (f.id === "solar") triggerConditionalSkill(f, opp, "clash");
+        if (f.id === "aether" && state.elapsed < 50) f.shield = Math.min(20, f.shield + 2.5);
       }
 
       // Spin Energy Weapons & Aura
@@ -1444,11 +1470,15 @@
               if (p2.id === "tempest") triggerConditionalSkill(p2, p1, "parry");
               if (p1.id === "solar") triggerConditionalSkill(p1, p2, "clash");
               if (p2.id === "solar") triggerConditionalSkill(p2, p1, "clash");
-              if (p1.id === "aegis" && p1.phaseStage >= 3) p1.shield = Math.min(48, p1.shield + 6);
-              if (p2.id === "aegis" && p2.phaseStage >= 3) p2.shield = Math.min(48, p2.shield + 6);
+              if (p1.id === "aether" && state.elapsed < 50) p1.shield = Math.min(20, p1.shield + 3);
+              if (p2.id === "aether" && state.elapsed < 50) p2.shield = Math.min(20, p2.shield + 3);
+              if (p1.id === "aegis" && p1.phaseStage >= 3 && state.elapsed < 50) p1.shield = Math.min(36, p1.shield + 5);
+              if (p2.id === "aegis" && p2.phaseStage >= 3 && state.elapsed < 50) p2.shield = Math.min(36, p2.shield + 5);
 
               if (state.parryStreak >= 3) {
-                triggerBlackFlash(px, py, p1);
+                const score1 = Math.hypot(p1.vx, p1.vy) + (p1.phasesLeft < p2.phasesLeft ? 85 : 0) + (p1.hp < p2.hp ? 45 : 0);
+                const score2 = Math.hypot(p2.vx, p2.vy) + (p2.phasesLeft < p1.phasesLeft ? 85 : 0) + (p2.hp < p1.hp ? 45 : 0);
+                triggerBlackFlash(px, py, score1 >= score2 ? p1 : p2);
               }
               if (ui.parryPill) ui.parryPill.textContent = `${state.parries} Parries • ${state.clashes} Clashes`;
               state.hudDirty = true;
@@ -1506,25 +1536,36 @@
         else remove = true;
       }
 
-      // Check AETHER Phase 3 Blue + Red Singularity Fusion!
+      // Check AETHER Phase 3 Blue + Red Singularity mutual attraction & fusion!
       if (!remove && pr.kind === "blue_orb" && pr.owner.phaseStage >= 3) {
         const curI = state.projectiles.indexOf(pr);
         const red = state.projectiles.find(
-          (o) => o !== pr && o.owner === pr.owner && o.kind === "red_orb" && Math.hypot(o.x - pr.x, o.y - pr.y) <= o.r + pr.r + 14
+          (o) => o !== pr && o.owner === pr.owner && o.kind === "red_orb"
         );
         if (red && curI !== -1) {
-          const sx = (pr.x + red.x) * 0.5;
-          const sy = (pr.y + red.y) * 0.5;
-          state.projectiles = state.projectiles.filter((o) => o !== pr && o !== red);
-          spawnImpact(sx, sy, "#a855f7", 68, 12);
-          state.shockwaves.push({ x: sx, y: sy, r: 16, maxR: 155, color: "#a855f7", life: 0.36, maxLife: 0.36 });
-          spawnText(sx, sy - 16, "SINGULARITY!", "#e879f9", 1.2);
-          const opp = state.fighters.find((f) => f !== pr.owner && f.alive);
-          if (opp && Math.hypot(opp.x - sx, opp.y - sy) <= 155 + opp.radius) {
-            applyDamage(pr.owner, opp, 24, sx, sy, opp.x - sx, opp.y - sy, false, 0.55, "skill");
+          const ddx = red.x - pr.x;
+          const ddy = red.y - pr.y;
+          const distOrbs = Math.hypot(ddx, ddy) || 1;
+          if (distOrbs > pr.r + red.r + 14) {
+            const pull = 380 * dt;
+            pr.vx += (ddx / distOrbs) * pull;
+            pr.vy += (ddy / distOrbs) * pull;
+            red.vx -= (ddx / distOrbs) * pull;
+            red.vy -= (ddy / distOrbs) * pull;
+          } else {
+            const sx = (pr.x + red.x) * 0.5;
+            const sy = (pr.y + red.y) * 0.5;
+            state.projectiles = state.projectiles.filter((o) => o !== pr && o !== red);
+            spawnImpact(sx, sy, "#a855f7", 68, 12);
+            state.shockwaves.push({ x: sx, y: sy, r: 16, maxR: 155, color: "#a855f7", life: 0.36, maxLife: 0.36 });
+            spawnText(sx, sy - 16, "SINGULARITY!", "#e879f9", 1.2);
+            const opp = state.fighters.find((f) => f !== pr.owner && f.alive);
+            if (opp && Math.hypot(opp.x - sx, opp.y - sy) <= 155 + opp.radius) {
+              applyDamage(pr.owner, opp, 24, sx, sy, opp.x - sx, opp.y - sy, false, 0.55, "skill");
+            }
+            i = Math.min(i, state.projectiles.length);
+            continue;
           }
-          i = Math.min(i, state.projectiles.length);
-          continue;
         }
       }
 
@@ -2135,11 +2176,23 @@
         </div>
       `;
       ui.duelCards.appendChild(card);
+      const pipsEl = card.querySelector(".f-phase-pips");
+      const pipEls = [];
+      if (pipsEl) {
+        for (let p = 0; p < f.totalPhases; p++) {
+          const pip = document.createElement("span");
+          pip.className = `phase-pip ${p >= f.phasesLeft ? "broken" : ""}`;
+          pipsEl.appendChild(pip);
+          pipEls.push(pip);
+        }
+      }
       state.hudNodes.push({
         card,
         stage: card.querySelector(".f-stage"),
         hpBig: card.querySelector(".f-hp-big"),
-        pips: card.querySelector(".f-phase-pips"),
+        pips: pipsEl,
+        pipEls,
+        lastPhasesLeft: f.phasesLeft,
         phaseLabel: card.querySelector(".f-phase-label"),
         trail: card.querySelector(".f-hp-trail"),
         fill: card.querySelector(".f-hp-fill"),
@@ -2155,19 +2208,28 @@
       const seg = document.createElement("div");
       seg.className = "tug-seg";
       seg.style.background = f.color;
+      const pctEl = document.createElement("span");
+      pctEl.className = "tug-pct";
+      pctEl.textContent = "50%";
+      seg.appendChild(pctEl);
       ui.hpTugBar.appendChild(seg);
-      return seg;
+      return { seg, pctEl };
     });
   }
 
   function updateHud() {
     const totals = state.fighters.map((f) => (f.alive ? (f.phasesLeft - 1) * f.maxHp + f.hp : 0));
     const sum = totals.reduce((a, b) => a + b, 0);
-    state.tugNodes.forEach((seg, i) => {
+    state.tugNodes.forEach(({ seg, pctEl }, i) => {
       const pct = sum > 0 ? (totals[i] / sum) * 100 : 50;
       seg.classList.toggle("is-empty", pct <= 0);
       seg.style.width = `${pct}%`;
-      seg.innerHTML = pct >= 14 ? `<span class="tug-pct">${Math.round(pct)}%</span>` : "";
+      if (pct >= 14) {
+        pctEl.style.display = "";
+        pctEl.textContent = `${Math.round(pct)}%`;
+      } else {
+        pctEl.style.display = "none";
+      }
     });
 
     state.fighters.forEach((f, i) => {
@@ -2186,14 +2248,12 @@
       n.scaleMini.textContent = formatCondTracker(f);
       n.phaseLabel.textContent = `${f.phasesLeft}/${f.totalPhases} Phases`;
 
-      // Render Phase Pips cleanly
-      if (n.pips) {
-        let html = "";
-        for (let p = 0; p < f.totalPhases; p++) {
-          const active = p < f.phasesLeft;
-          html += `<span class="phase-pip ${active ? "" : "broken"}"></span>`;
+      // Toggle only changed .phase-pip classes (preserves CSS transition & avoids DOM thrashing!)
+      if (n.pipEls && n.lastPhasesLeft !== f.phasesLeft) {
+        n.lastPhasesLeft = f.phasesLeft;
+        for (let p = 0; p < n.pipEls.length; p++) {
+          n.pipEls[p].classList.toggle("broken", p >= f.phasesLeft);
         }
-        n.pips.innerHTML = html;
       }
 
       n.buff.className = `f-buff-pill ${f.overdriveTimer > 0 || f.overcharged ? "rage" : ""}`;
@@ -2587,9 +2647,9 @@
     btn.addEventListener("click", () => {
       const p = btn.dataset.preset;
       if (p === "boss") {
-        state.custom = { ...defaultCustomConfig(), p1: { kit: 0, name: "AETHER BOSS", color: "#38bdf8", phases: 5, hpPerPhase: 210 }, p2: { kit: 1, name: "CRIMSON", color: "#f43f5e", phases: 3, hpPerPhase: 200 }, speedMul: 1.08, ultMul: 1.15, critRate: 13 };
+        state.custom = { ...defaultCustomConfig(), p1: { kit: 0, name: "AETHER BOSS", color: "#38bdf8", phases: 5, hpPerPhase: 160 }, p2: { kit: 1, name: "CRIMSON", color: "#f43f5e", phases: 3, hpPerPhase: 160 }, speedMul: 1.08, ultMul: 1.15, critRate: 13 };
       } else if (p === "hyper") {
-        state.custom = { ...defaultCustomConfig(), p1: { kit: 2, name: "TEMPEST", color: "#22d3ee", phases: 3, hpPerPhase: 210 }, p2: { kit: 4, name: "SOLAR", color: "#eab308", phases: 3, hpPerPhase: 210 }, speedMul: 1.25, ultMul: 1.8, critRate: 16 };
+        state.custom = { ...defaultCustomConfig(), p1: { kit: 2, name: "TEMPEST", color: "#22d3ee", phases: 3, hpPerPhase: 170 }, p2: { kit: 4, name: "SOLAR", color: "#eab308", phases: 3, hpPerPhase: 170 }, speedMul: 1.22, ultMul: 1.6, critRate: 16 };
       } else {
         state.custom = defaultCustomConfig();
       }

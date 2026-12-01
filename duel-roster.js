@@ -115,8 +115,8 @@
       name: "AEGIS",
       title: "Bastion Counter",
       skillName: "Bastion Mend",
-      skillShort: "48 Blocked DMG: Nova + 12% Heal",
-      skillDesc: "Heavy non-reversing core. After blocking 48 DMG: erupts Kinetic Nova + heals 12% HP (max 2x/phase).",
+      skillShort: "38 Blocked DMG: Nova + 12% Heal",
+      skillDesc: "Heavy non-reversing core. After blocking 38 DMG: erupts Kinetic Nova + heals 12% HP (max 2x/phase).",
       awakeDesc: "Phase 3: Shields widen per clash & resist light knockback.",
       color: "#fb923c",
       secondary: "#fed7aa",
@@ -177,7 +177,7 @@
       ctx.restore();
     }
 
-    // Active Repel / Energy Shield Arc
+    // Active Repel / Energy Shield Arc + ABYSS Warp Siphon Ready Ring
     if (f.shield > 0) {
       ctx.save();
       ctx.strokeStyle = f.id === "aegis" ? "#fb923c" : "#38bdf8";
@@ -185,6 +185,17 @@
       ctx.globalAlpha = 0.85;
       ctx.beginPath();
       ctx.arc(0, 0, r + 10, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+    if (f.warpReady) {
+      ctx.save();
+      ctx.strokeStyle = "#e879f9";
+      ctx.lineWidth = 2.6;
+      ctx.setLineDash([5, 4]);
+      ctx.rotate(-(f.auraSpin || 0) * 1.4);
+      ctx.beginPath();
+      ctx.arc(0, 0, r + 13, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }
@@ -310,6 +321,15 @@
       this.master = null;
       this.comp = null;
       this.enabled = true;
+      this.last = {};
+    }
+
+    allow(key, ms) {
+      if (!this.enabled) return false;
+      const now = performance.now();
+      if (this.last[key] && now - this.last[key] < ms) return false;
+      this.last[key] = now;
+      return true;
     }
 
     ensure() {
@@ -354,12 +374,14 @@
     }
 
     playParry(streak = 1) {
+      if (!this.allow("parry", 45)) return;
       const mul = 1 + Math.min(8, streak) * 0.09;
       this.tone(720 * mul, 1340 * mul, 0.09, "triangle", 0.16);
       this.tone(1180 * mul, 1950 * mul, 0.07, "sine", 0.1, 0.02);
     }
 
     playSlash(heavy = false) {
+      if (!this.allow("slash", 40)) return;
       this.tone(heavy ? 185 : 260, 58, heavy ? 0.14 : 0.08, heavy ? "sawtooth" : "triangle", heavy ? 0.17 : 0.12);
     }
 
@@ -387,6 +409,7 @@
     }
 
     playClashTick() {
+      if (!this.allow("clashTick", 65)) return;
       this.tone(240 + Math.random() * 140, 120, 0.05, "sawtooth", 0.07);
     }
 
@@ -396,6 +419,7 @@
     }
 
     playBounce() {
+      if (!this.allow("bounce", 45)) return;
       this.tone(190, 110, 0.04, "sine", 0.05);
     }
 
