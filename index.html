@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>COLISEUM OVERDRIVE — Weapon Ball Arena</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app-layout">
+    <!-- Top Command Bar -->
+    <header class="top-bar">
+      <div class="brand-cluster">
+        <div class="brand-logo">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M14.5 17.5 3 6V3h3l11.5 11.5" />
+            <path d="M13 19l6-6" />
+            <path d="M16 16l4 4" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="brand-title">COLISEUM OVERDRIVE</h1>
+          <span class="brand-sub">Escalating Weapon Brawl</span>
+        </div>
+        <a href="cursor.html" class="nav-page-pill" title="Switch to Page 2: Cursor War Arena">🖱 Cursor War ↗</a>
+        <a href="duel.html" class="nav-page-pill" title="Switch to Page 3: Aura Clash Multi-Phase Duel">⚡ Aura Clash ↗</a>
+      </div>
+
+      <div class="match-clock-wrap">
+        <div class="clock-pill">
+          <span id="liveDot" class="live-dot"></span>
+          <span id="matchTimer">00:00</span>
+        </div>
+        <div id="parryPill" class="parry-pill">⚔ 0 Parries</div>
+        <div id="predictPill" class="predict-pill hidden" title="Champion Prediction Score">🎯 0/0</div>
+      </div>
+
+      <div class="controls-cluster">
+        <div id="modeGroup" class="segmented">
+          <button class="seg-btn active" data-mode="4ffa">FFA</button>
+          <button class="seg-btn" data-mode="1v1">1v1</button>
+          <button class="seg-btn" data-mode="cup">Cup</button>
+          <button class="seg-btn" data-mode="boss">Boss</button>
+          <button class="seg-btn" data-mode="sandbox">Sandbox</button>
+        </div>
+
+        <div id="speedGroup" class="segmented">
+          <button class="seg-btn active" data-speed="1">1×</button>
+          <button class="seg-btn" data-speed="1.5">1.5×</button>
+          <button class="seg-btn" data-speed="2">2×</button>
+        </div>
+
+        <button id="btnArena" class="btn-toggle active" title="Switch Arena Layout (Shortcut: A)">⬡ Bumpers</button>
+        <button id="btnMods" class="btn-toggle" title="Match Modifiers">⚙ Mods</button>
+        <button id="btnClip" class="btn-toggle" title="Vertical 9:16 Showcase (Shortcut: C)">📱 Clip</button>
+        <button id="btnClean" class="btn-toggle" title="Clean Recording HUD (Shortcut: H)">👁 Clean</button>
+        <button id="btnIntro" class="btn-toggle" title="View Fighter Skills &amp; History">? Intro</button>
+        <button id="btnStart" class="btn-primary" title="Start Battle (Space)">▶ FIGHT</button>
+        <button id="btnPause" class="btn-icon" disabled title="Pause / Resume (Space)">⏸</button>
+        <button id="btnReset" class="btn-icon" title="Reset Match (R)">↻</button>
+        <button id="btnSound" class="btn-icon" title="Toggle Audio (M)">🔊</button>
+      </div>
+    </header>
+
+    <button id="btnShowUi" class="floating-show-ui hidden" title="Show Controls (Shortcut: H)">👁 Show UI (H)</button>
+
+    <!-- Optional Match Modifiers Bar -->
+    <div id="modsBar" class="mods-bar hidden">
+      <div id="ffaSizeGroup" class="segmented">
+        <button class="seg-btn active" data-size="6">6P All-In</button>
+        <button class="seg-btn" data-size="4">4P Random</button>
+      </div>
+      <button id="modStudio" class="btn-toggle" title="Clean White Studio Theme (Earclacks Style)">🎨 Studio</button>
+      <button id="modGravity" class="btn-toggle" title="Enable Downward Gravity + High Floor Bounce">⬇ Gravity</button>
+      <button id="modChaos" class="btn-toggle" title="Loot spawns 2× more often">⚡ Chaos Loot</button>
+      <button id="modTurbo" class="btn-toggle" title="Faster spin &amp; movement speed">🌀 Turbo Spin</button>
+      <button id="modSafe" class="btn-toggle" title="Disable Danger Ring &amp; Crusher">🛡 Safe Ring</button>
+      <button id="btnShuffleLineup" class="btn-toggle" title="Shuffle Fighter Lineup">🎲 Shuffle</button>
+    </div>
+
+    <!-- Main Battle Stage -->
+    <main class="battle-stage">
+      <!-- Tournament Cup Bracket Strip -->
+      <div id="cupBracketBar" class="cup-bracket hidden"></div>
+
+      <!-- Esports Fighter Scoreboard Cards -->
+      <section id="fighterCards" class="fighter-cards"></section>
+
+      <!-- Live HP Tug-of-War Dominance Bar -->
+      <div class="tug-wrap">
+        <span id="tugLabel" class="tug-label">HP DOMINANCE</span>
+        <div id="hpTugBar" class="tug-bar"></div>
+        <span id="momentumPill" class="momentum-pill hidden">⚡ LEAD!</span>
+      </div>
+
+      <!-- Danger Zone Warning Strip -->
+      <div id="zoneBanner" class="zone-banner hidden">
+        🔥 DANGER RING SHRINKING — KNOCK ENEMIES OUT!
+      </div>
+
+      <!-- Arena Stage -->
+      <div id="arenaContainer" class="arena-container">
+        <div class="arena-bezel">
+          <canvas id="boardCanvas" width="580" height="580"></canvas>
+          <div id="hitVignette" class="hit-vignette"></div>
+          <div id="duelAlertBanner" class="duel-alert-banner">⚠ FINAL 2 • 1V1 SHOWDOWN!</div>
+          <div id="killFeed" class="kill-feed"></div>
+          <div id="slowMoBadge" class="slowmo-badge hidden">⚡ FINAL KO • SLOW-MO</div>
+        </div>
+
+        <!-- Ready / Fighter Skill Intro Modal -->
+        <div id="readyOverlay" class="modal-overlay">
+          <div class="modal-card ready-card">
+            <div class="modal-top-tabs">
+              <div class="modal-badge">COLISEUM ROSTER • 6 FIGHTERS</div>
+              <div id="introTabGroup" class="segmented">
+                <button class="seg-btn active" data-tab="roster">⚔ Roster</button>
+                <button class="seg-btn" data-tab="history">📜 History</button>
+              </div>
+            </div>
+
+            <div id="introRosterView">
+              <h2 id="readyTitle">Choose Arena &amp; Your Pick</h2>
+
+              <div id="duelPickerBar" class="duel-picker hidden">
+                <div class="duel-slot">
+                  <span class="duel-label">P1</span>
+                  <div id="duelP1Pills" class="duel-pills"></div>
+                </div>
+                <span class="duel-sep">VS</span>
+                <div class="duel-slot">
+                  <span class="duel-label">P2</span>
+                  <div id="duelP2Pills" class="duel-pills"></div>
+                </div>
+              </div>
+
+              <div id="bossPickerBar" class="duel-picker hidden">
+                <div class="duel-slot">
+                  <span class="duel-label">👑 GIGA BOSS</span>
+                  <div id="bossPills" class="duel-pills"></div>
+                </div>
+              </div>
+
+              <div id="sandboxBar" class="sandbox-builder hidden">
+                <div class="sb-top-row">
+                  <div class="sb-presets">
+                    <span class="duel-label">PRESETS</span>
+                    <button id="sbPreset2v2" class="duel-pill" type="button">2v2 Teams</button>
+                    <button id="sbPreset3v3" class="duel-pill" type="button">3v3 Teams</button>
+                    <button id="sbPreset8Ffa" class="duel-pill" type="button">8-Ball Chaos</button>
+                  </div>
+                  <button id="btnPositionBalls" class="duel-pill" type="button" style="color:#38bdf8" title="Close modal to drag balls on canvas before fighting">✋ Position on Arena</button>
+                </div>
+                <div class="sb-add-row">
+                  <span class="duel-label">+ SPAWN</span>
+                  <div id="sbAddPills" class="duel-pills"></div>
+                </div>
+                <div id="sbSlots" class="sb-slots"></div>
+                <div class="sb-sliders">
+                  <label class="sb-slider-item">
+                    <span>HP <strong id="sbHpVal">100%</strong></span>
+                    <input id="sbHpRange" type="range" min="50" max="250" step="10" value="100" />
+                  </label>
+                  <label class="sb-slider-item">
+                    <span>Speed <strong id="sbSpdVal">100%</strong></span>
+                    <input id="sbSpdRange" type="range" min="60" max="180" step="10" value="100" />
+                  </label>
+                  <label class="sb-slider-item">
+                    <span>DMG <strong id="sbDmgVal">100%</strong></span>
+                    <input id="sbDmgRange" type="range" min="60" max="200" step="10" value="100" />
+                  </label>
+                </div>
+              </div>
+
+              <p id="predictHint" class="predict-hint">★ Click a card below to predict this match's winner</p>
+
+              <div class="intro-stage">
+                <div id="readyRoster" class="ready-roster"></div>
+                <div id="introVsBadge" class="intro-vs">VS</div>
+              </div>
+
+              <div class="intro-rules-strip">
+                <span>🔥 <b>≤30% HP:</b> 1.75× Adrenaline</span>
+                <span>💀 <b>KO:</b> +30 HP &amp; Steal Skill</span>
+                <span>⚠ <b>12s:</b> Ring / Crusher</span>
+              </div>
+
+              <button id="btnOverlayStart" class="btn-primary large">▶ START BATTLE</button>
+            </div>
+
+            <div id="introHistoryView" class="history-view hidden">
+              <h2>Match History &amp; Local Stats</h2>
+              <div id="historySummary" class="history-summary"></div>
+              <div id="historyList" class="history-list"></div>
+              <div class="modal-actions">
+                <button id="btnClearStats" class="btn-secondary">🗑 Reset Stats</button>
+                <button id="btnBackRoster" class="btn-primary">Back</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Victory Modal -->
+        <div id="winnerOverlay" class="modal-overlay hidden">
+          <div id="winnerCard" class="modal-card winner-card">
+            <div id="winBadge" class="modal-badge gold">CHAMPION</div>
+            <div id="winnerAvatar" class="winner-avatar"></div>
+            <h2 id="winnerTitle">FROST WINS!</h2>
+            <p id="winnerSub" class="modal-desc"></p>
+            <div id="winnerPredictBanner" class="predict-result hidden"></div>
+            <div id="winnerStatsGrid" class="winner-stats-grid"></div>
+            <div id="winnerBreakdown" class="winner-breakdown"></div>
+            <div class="modal-actions">
+              <button id="btnCupNext" class="btn-primary large hidden">▶ NEXT MATCH</button>
+              <button id="btnRematch" class="btn-primary large">↻ REMATCH</button>
+              <button id="btnCloseWin" class="btn-secondary">View Arena</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <footer class="asset-credit">
+        <span>Weapon assets: Game-Icons.net (Delapouite &amp; Lorc, CC BY 3.0)</span>
+        <span class="shortcut-hint">Shortcut: Space (Play/Pause) • R (Reset) • 1-3 (Speed) • A (Arena) • C (Clip) • H (Clean UI) • M (Audio)</span>
+      </footer>
+    </main>
+  </div>
+
+  <script src="audio.js"></script>
+  <script src="powers.js"></script>
+  <script src="engine.js"></script>
+</body>
+</html>

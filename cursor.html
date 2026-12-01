@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>CURSOR WAR — Desktop Pointer Arena</title>
+  <link rel="stylesheet" href="cursor.css" />
+</head>
+<body class="setup-open">
+  <div class="app-layout">
+    <!-- Top Command Bar -->
+    <header class="top-bar">
+      <div class="brand-cluster">
+        <div class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
+            <path d="M5 3l14 9.5-6.2 1.8 3.1 6-2.4 1.2-3.1-6L6 19.5V3z" />
+          </svg>
+        </div>
+        <div class="brand-copy">
+          <h1 class="brand-title">CURSOR WAR</h1>
+          <span class="brand-sub">Desktop Pointer Arena</span>
+        </div>
+        <a href="index.html" class="nav-page-pill" title="Switch to Page 1: Weapon Balls Arena">
+          <span>Weapon Balls</span>
+          <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M7 17 17 7M9 7h8v8" />
+          </svg>
+        </a>
+        <a href="duel.html" class="nav-page-pill" title="Switch to Page 3: Aura Clash Multi-Phase Duel">
+          <span>Aura Clash</span>
+          <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M7 17 17 7M9 7h8v8" />
+          </svg>
+        </a>
+      </div>
+
+      <div class="bar-modes" role="toolbar" aria-label="Game Modes and Arena">
+        <div id="modeGroup" class="segmented" role="group" aria-label="Match Mode">
+          <button type="button" class="seg-btn active" data-mode="ffa">FFA</button>
+          <button type="button" class="seg-btn" data-mode="1v1">1v1</button>
+          <button type="button" class="seg-btn" data-mode="voronoi">Voronoi</button>
+          <button type="button" class="seg-btn" data-mode="swarm">Swarm</button>
+          <button type="button" class="seg-btn" data-mode="play">Mouse Play</button>
+        </div>
+
+        <button type="button" id="btnArena" class="btn-toggle" title="Switch Desktop Arena Layout (Shortcut: A)">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="3" width="18" height="18" rx="2" />
+            <path d="M3 9h18M9 21V9" />
+          </svg>
+          <span class="btn-label">Arena: Desktop</span>
+        </button>
+
+        <button type="button" id="btnMods" class="btn-toggle" aria-expanded="false" aria-controls="modsBar" title="Match Modifiers">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6" />
+          </svg>
+          <span class="btn-label">Mods</span>
+        </button>
+      </div>
+
+      <div class="controls-cluster">
+        <div class="capture-group" role="group" aria-label="Surface and Recording Controls">
+          <button type="button" id="btnTheme" class="btn-toggle" aria-pressed="false" title="Toggle Desktop Light / Dark Surface">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
+            </svg>
+            <span class="btn-label">Light</span>
+          </button>
+
+          <button type="button" id="btnClip" class="btn-toggle" aria-pressed="false" title="Vertical 9:16 Capture Frame (Shortcut: C)">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="7" y="2" width="10" height="20" rx="2" />
+              <path d="M11 18h2" />
+            </svg>
+            <span class="btn-label">9:16 Clip</span>
+          </button>
+
+          <button type="button" id="btnClean" class="btn-toggle" aria-pressed="false" title="Clean Recording HUD (Shortcut: H)">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" />
+              <circle cx="12" cy="12" r="3" />
+            </svg>
+            <span class="btn-label">Clean</span>
+          </button>
+
+          <button type="button" id="btnIntro" class="btn-toggle active" aria-pressed="true" title="Toggle Setup, Roster &amp; History">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="16" rx="2" />
+              <path d="M9 9h8M9 13h8M9 17h5M6 9h.01M6 13h.01M6 17h.01" />
+            </svg>
+            <span class="btn-label">Setup</span>
+          </button>
+        </div>
+
+        <div class="transport-group" role="group" aria-label="Playback Controls">
+          <button type="button" id="btnStart" class="btn-primary is-secondary-cta" title="Start Battle (Space)">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true">
+              <path d="M6 4l14 8-14 8V4z" />
+            </svg>
+            <span class="btn-label">FIGHT</span>
+          </button>
+          <button type="button" id="btnPause" class="btn-icon" disabled aria-label="Pause battle" title="Pause / Resume (Space)">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true">
+              <rect x="6" y="4" width="4" height="16" rx="1" />
+              <rect x="14" y="4" width="4" height="16" rx="1" />
+            </svg>
+          </button>
+          <button type="button" id="btnReset" class="btn-icon" aria-label="Reset match" title="Reset Match (R)">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+              <path d="M3 3v5h5" />
+            </svg>
+          </button>
+          <button type="button" id="btnSound" class="btn-icon" aria-pressed="true" aria-label="Mute audio" title="Toggle Audio (M)">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+              <path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13" />
+            </svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <button type="button" id="btnShowUi" class="floating-show-ui hidden" title="Show Controls (Shortcut: H)">
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" />
+        <circle cx="12" cy="12" r="3" />
+      </svg>
+      <span>Show UI (H)</span>
+    </button>
+
+    <!-- Optional Modifiers Bar -->
+    <div id="modsBar" class="mods-bar hidden">
+      <div id="ffaSizeGroup" class="segmented" aria-label="FFA Roster Count">
+        <button type="button" class="seg-btn active" data-size="6">6P All-In</button>
+        <button type="button" class="seg-btn" data-size="4">4P Random</button>
+      </div>
+      <div id="swarmSizeGroup" class="segmented hidden" aria-label="Swarm Cursor Count">
+        <button type="button" class="seg-btn active" data-swarm="16">16 Cursors</button>
+        <button type="button" class="seg-btn" data-swarm="24">24 Cursors</button>
+      </div>
+      <button type="button" id="modDrops" class="btn-toggle active" aria-pressed="true" title="Spawn Overclock / Repair / Shield Click Drops">Click Drops</button>
+      <button type="button" id="modHyper" class="btn-toggle" aria-pressed="false" title="Hyper DPI — faster cursor movement and dashes">Hyper DPI</button>
+      <button type="button" id="modSafe" class="btn-toggle" aria-pressed="false" title="Disable Shrinking Selection Border">No Shrink</button>
+      <button type="button" id="btnShuffle" class="btn-toggle" title="Shuffle Cursor Lineup">Shuffle Lineup</button>
+    </div>
+
+    <!-- Main Battle Workbench (2-Col on Desktop, Vertical Stack on Mobile, Pure 9:16 Capture Stage in Clip Mode) -->
+    <main class="battle-workbench">
+      <div id="captureStage" class="capture-stage">
+        <!-- Viewer Telemetry Bar (Clock, Clicks, Alive, Voronoi Hold, Speed) -->
+        <div class="stage-telemetry">
+          <div class="telemetry-pills">
+            <div class="clock-pill" title="Elapsed Match Time">
+              <span id="liveDot" class="live-dot"></span>
+              <span id="matchTimer">00:00</span>
+            </div>
+            <div id="clashPill" class="clash-pill">0 Clicks</div>
+            <div id="alivePill" class="alive-pill hidden">16 Alive</div>
+            <div id="predictPill" class="predict-pill hidden" title="Winner Prediction Score">0/0 Picks</div>
+            <div id="voronoiHoldPill" class="voronoi-hold-pill hidden" title="Voronoi 78% Domination Timer">Hold 78%: 0.0s</div>
+          </div>
+
+          <div id="speedGroup" class="segmented speed-seg" role="group" aria-label="Simulation Speed">
+            <button type="button" class="seg-btn active" data-speed="1">1×</button>
+            <button type="button" class="seg-btn" data-speed="1.5">1.5×</button>
+            <button type="button" class="seg-btn" data-speed="2">2×</button>
+          </div>
+        </div>
+
+        <!-- Arena Stage -->
+        <div id="arenaContainer" class="arena-container">
+          <div class="arena-bezel">
+            <canvas id="cursorCanvas" width="580" height="580"></canvas>
+            <div id="hitVignette" class="hit-vignette"></div>
+            <div id="duelAlertBanner" class="duel-alert-banner">FINAL 2 • 1V1 CURSORS</div>
+            <div id="zoneBanner" class="zone-banner hidden">BORDER SHRINKING — KNOCK RIVALS IN</div>
+            <div id="killFeed" class="kill-feed"></div>
+            <div id="slowMoBadge" class="slowmo-badge hidden">FINAL SHATTER • SLOW-MO</div>
+            <div id="playHintBadge" class="play-hint-badge hidden">Move pointer to steer · Click or Space = Pulse</div>
+            <button type="button" id="btnTouchPulse" class="touch-pulse-btn hidden">SHOCKWAVE PULSE</button>
+          </div>
+
+          <!-- Victory Modal -->
+          <div id="winnerOverlay" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="winnerTitle">
+            <div id="winnerCard" class="modal-card winner-card">
+              <button type="button" id="btnCloseWinX" class="modal-close-btn" aria-label="Close victory overlay">×</button>
+              <div id="winBadge" class="modal-badge gold">CHAMPION</div>
+              <div id="winnerAvatar" class="winner-avatar"></div>
+              <h2 id="winnerTitle">ARROW WINS!</h2>
+              <p id="winnerSub" class="modal-desc"></p>
+              <div id="winnerPredictBanner" class="predict-result hidden"></div>
+              <div id="winnerStatsGrid" class="winner-stats-grid"></div>
+              <div id="winnerBreakdown" class="winner-breakdown"></div>
+              <div class="modal-actions">
+                <button type="button" id="btnRematch" class="btn-primary large">↻ REMATCH</button>
+                <button type="button" id="btnWinnerSetup" class="btn-secondary">Setup / Mode</button>
+                <button type="button" id="btnCloseWin" class="btn-secondary">View Desktop</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Live Dominance Bar -->
+        <div class="tug-wrap">
+          <span id="tugLabel" class="tug-label">HP DOMINANCE</span>
+          <div id="hpTugBar" class="tug-bar"></div>
+        </div>
+
+        <!-- Scoreboard Cards -->
+        <section id="cursorCards" class="fighter-cards" aria-label="Active Cursor Scoreboard"></section>
+      </div>
+
+      <!-- Setup / Roster & History Panel (Side Dock on Desktop >=1060px; Dismissible Sticky Sheet on Mobile / Clip Mode) -->
+      <section id="readyOverlay" class="setup-panel" role="dialog" aria-modal="false" aria-labelledby="readyTitle">
+        <div class="modal-card ready-card">
+          <div class="modal-top-tabs">
+            <div class="modal-badge">6 POINTERS</div>
+            <div class="modal-top-actions">
+              <div id="introTabGroup" class="segmented">
+                <button type="button" class="seg-btn active" data-tab="roster">Roster</button>
+                <button type="button" class="seg-btn" data-tab="history">History</button>
+              </div>
+              <button type="button" id="btnCloseReady" class="modal-close-btn" aria-label="Hide setup panel to view desktop canvas" title="Hide Setup (Esc)">×</button>
+            </div>
+          </div>
+
+          <div id="introRosterView" class="ready-view">
+            <div class="ready-body">
+              <h2 id="readyTitle">Choose Cursor &amp; Mode</h2>
+
+              <div id="duelPickerBar" class="duel-picker hidden">
+                <div class="duel-slot">
+                  <span class="duel-label">P1</span>
+                  <div id="duelP1Pills" class="duel-pills"></div>
+                </div>
+                <span class="duel-sep">VS</span>
+                <div class="duel-slot">
+                  <span class="duel-label">P2</span>
+                  <div id="duelP2Pills" class="duel-pills"></div>
+                </div>
+              </div>
+
+              <div id="playerPickerBar" class="duel-picker hidden">
+                <div class="duel-slot">
+                  <span class="duel-label">YOUR CURSOR</span>
+                  <div id="playerHeroPills" class="duel-pills"></div>
+                </div>
+              </div>
+
+              <p id="predictHint" class="predict-hint">Select a card to predict the winner. Drag cursors directly on the desktop arena to set starting spots.</p>
+
+              <div class="intro-stage">
+                <div id="readyRoster" class="ready-roster"></div>
+              </div>
+
+              <div class="intro-rules-strip">
+                <span><b>≤30% HP:</b> Overclock 1.7×</span>
+                <span><b>KO:</b> +25 HP &amp; Steal</span>
+                <span><b>Final 2:</b> 1v1 Shatter</span>
+              </div>
+            </div>
+
+            <div class="ready-footer">
+              <button type="button" id="btnOverlayStart" class="btn-primary large full-width">▶ START CURSOR WAR</button>
+            </div>
+          </div>
+
+          <div id="introHistoryView" class="history-view hidden">
+            <div class="ready-body">
+              <h2>Match History &amp; Local Stats</h2>
+              <div id="historySummary" class="history-summary"></div>
+              <div id="historyList" class="history-list"></div>
+            </div>
+            <div class="modal-actions ready-footer">
+              <button type="button" id="btnClearStats" class="btn-secondary">Reset Stats</button>
+              <button type="button" id="btnBackRoster" class="btn-primary">Back to Roster</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="asset-credit">
+      <span>CURSOR WAR — Interactive Vector Pointer Simulator</span>
+      <span class="shortcut-hint">Shortcuts: Space (Play/Pause) • R (Reset) • 1-3 (Speed) • A (Arena) • C (9:16 Clip) • H (Clean UI) • M (Audio) • Esc (Close Panel)</span>
+    </footer>
+  </div>
+
+  <script src="cursor-roster.js"></script>
+  <script src="cursor-engine.js"></script>
+</body>
+</html>

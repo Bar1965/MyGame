@@ -1,0 +1,419 @@
+(function () {
+  const ARCHETYPES = [
+    {
+      id: "aether",
+      name: "AETHER",
+      title: "Limitless Core",
+      skillName: "Reverse Pulse",
+      skillShort: "5 Blocks: 10% Heal + Repel Orbs",
+      skillDesc: "Every 5 Repel Barrier blocks: heals 10% HP (max 2x/phase) & fires Convergence + Divergence Orbs.",
+      awakeDesc: "Phase 3: Blue & Red Orbs collide into a Singularity blast.",
+      color: "#38bdf8",
+      secondary: "#f43f5e",
+      iconSvg: `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5" fill="currentColor"/><path d="M5 12h2M17 12h2"/></svg>`,
+      radius: 28,
+      speed: 375,
+      damage: 13.5,
+      knockback: 185,
+      weaponCount: 2,
+      weaponReach: 47,
+      weaponSpin: 4.8,
+      reverseOnParry: true,
+      speedOnParry: false,
+      threshold: 5,
+    },
+    {
+      id: "crimson",
+      name: "CRIMSON",
+      title: "Cleave Core",
+      skillName: "Adaptive Cleave",
+      skillShort: "5 Strikes: Cross Cleave + Pierce",
+      skillDesc: "Every 5 hits (even blocked): slashes Cross Cleave & permanently gains +8% Barrier Pierce (max 64%).",
+      awakeDesc: "Phase 3: Cleaves bypass full barriers & inflict Bleed.",
+      color: "#f43f5e",
+      secondary: "#fda4af",
+      iconSvg: `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 4l16 16M20 4L4 20"/></svg>`,
+      radius: 28,
+      speed: 390,
+      damage: 14.5,
+      knockback: 195,
+      weaponCount: 2,
+      weaponReach: 51,
+      weaponSpin: 5.4,
+      reverseOnParry: true,
+      speedOnParry: false,
+      threshold: 5,
+    },
+    {
+      id: "tempest",
+      name: "TEMPEST",
+      title: "Gale Parry Core",
+      skillName: "Gale Tempo",
+      skillShort: "2+ Parries: Wind Slash & +30% Crit",
+      skillDesc: "On 2+ Parry Streak: releases Wind Shock Slashes & +30% Crit Chance for 3.5s (accelerates on Parry).",
+      awakeDesc: "Phase 3: Evolves 4 Gale Blades to farm 3x Crit Overdrive.",
+      color: "#22d3ee",
+      secondary: "#fde047",
+      iconSvg: `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M3 8h13a3 3 0 1 0-3-3M3 16h9a3 3 0 1 1-3 3M3 12h17"/></svg>`,
+      radius: 27,
+      speed: 405,
+      damage: 11.5,
+      knockback: 175,
+      weaponCount: 3,
+      weaponReach: 47,
+      weaponSpin: 6.0,
+      reverseOnParry: true,
+      speedOnParry: true,
+      threshold: 2,
+    },
+    {
+      id: "abyss",
+      name: "ABYSS",
+      title: "Void Well Core",
+      skillName: "Soul Siphon",
+      skillShort: "4 Hits Taken: Void Well + 40% Drain",
+      skillDesc: "Every 4 hits taken: drops a pulling Void Well & empowers next Warp Strike with 40% Lifesteal.",
+      awakeDesc: "Phase 3: Void Well devours enemy projectiles before imploding.",
+      color: "#a855f7",
+      secondary: "#e879f9",
+      iconSvg: `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="8" stroke-dasharray="3 2"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg>`,
+      radius: 29,
+      speed: 368,
+      damage: 13.5,
+      knockback: 180,
+      weaponCount: 2,
+      weaponReach: 49,
+      weaponSpin: 4.6,
+      reverseOnParry: true,
+      speedOnParry: false,
+      threshold: 4,
+    },
+    {
+      id: "solar",
+      name: "SOLAR",
+      title: "Nova Beam Core",
+      skillName: "Thermal Release",
+      skillShort: "6 Clashes: Flares + Plasma Beam",
+      skillDesc: "Every 6 clashes/bounces: fires ricochet Solar Flares & sweeps a Heavy Plasma Beam.",
+      awakeDesc: "Phase 3: Thermal builds 2x faster; Beams leave burn hazards.",
+      color: "#eab308",
+      secondary: "#fb923c",
+      iconSvg: `<svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor"><path d="M13 2 4 14h7l-1 8 10-12h-7Z"/></svg>`,
+      radius: 28,
+      speed: 385,
+      damage: 13,
+      knockback: 190,
+      weaponCount: 2,
+      weaponReach: 48,
+      weaponSpin: 5.1,
+      reverseOnParry: true,
+      speedOnParry: false,
+      threshold: 6,
+    },
+    {
+      id: "aegis",
+      name: "AEGIS",
+      title: "Bastion Counter",
+      skillName: "Bastion Mend",
+      skillShort: "48 Blocked DMG: Nova + 12% Heal",
+      skillDesc: "Heavy non-reversing core. After blocking 48 DMG: erupts Kinetic Nova + heals 12% HP (max 2x/phase).",
+      awakeDesc: "Phase 3: Shields widen per clash & resist light knockback.",
+      color: "#fb923c",
+      secondary: "#fed7aa",
+      iconSvg: `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 3 5 6v6c0 4.5 3 7.8 7 9 4-1.2 7-4.5 7-9V6l-7-3Z"/></svg>`,
+      radius: 30,
+      speed: 358,
+      damage: 13.5,
+      knockback: 215,
+      weaponCount: 2,
+      weaponReach: 46,
+      weaponSpin: 4.1,
+      reverseOnParry: false,
+      speedOnParry: false,
+      threshold: 38,
+    },
+  ];
+
+  function drawCoreFighter(ctx, f, lightBg = false) {
+    const strokeCol = lightBg ? "#0f172a" : "#ffffff";
+    const col = f.flashTimer > 0 ? "#ffffff" : f.color;
+    const isAwake = f.phaseStage >= 3 || f.overdriveTimer > 0;
+    const r = f.radius;
+
+    ctx.save();
+    ctx.translate(f.x + (f.renderOffsetX || 0), f.y + (f.renderOffsetY || 0));
+    ctx.scale(f.scaleX || 1, f.scaleY || 1);
+
+    // Awakened / Overdrive Aura Halo
+    if (isAwake || f.overcharged) {
+      ctx.save();
+      const pulse = 1 + 0.08 * Math.sin(performance.now() * 0.014);
+      ctx.strokeStyle = f.overdriveTimer > 0 ? "#fde047" : f.color;
+      ctx.globalAlpha = f.overdriveTimer > 0 ? 0.65 : 0.42;
+      ctx.lineWidth = f.overdriveTimer > 0 ? 4 : 2.6;
+      ctx.setLineDash([7, 5]);
+      ctx.rotate((f.auraSpin || 0) * 0.7);
+      ctx.beginPath();
+      ctx.arc(0, 0, (r + 16) * pulse, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Concentric Remaining Phase Armor Rings (1 ring per remaining life bar)
+    const rings = Math.max(0, f.phasesLeft || 1);
+    for (let i = 0; i < rings; i++) {
+      ctx.save();
+      const rr = r + 5 + i * 4.5;
+      ctx.rotate((f.auraSpin || 0) * (i % 2 === 0 ? 0.55 : -0.45));
+      ctx.strokeStyle = i === rings - 1 ? col : strokeCol;
+      ctx.globalAlpha = i === rings - 1 ? 0.85 : 0.35;
+      ctx.lineWidth = i === rings - 1 ? 2.4 : 1.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, rr, 0.22, Math.PI - 0.22);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(0, 0, rr, Math.PI + 0.22, Math.PI * 2 - 0.22);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Active Repel / Energy Shield Arc
+    if (f.shield > 0) {
+      ctx.save();
+      ctx.strokeStyle = f.id === "aegis" ? "#fb923c" : "#38bdf8";
+      ctx.lineWidth = 3.5;
+      ctx.globalAlpha = 0.85;
+      ctx.beginPath();
+      ctx.arc(0, 0, r + 10, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Orbiting Energy Weapons (360-deg kinetic arcs)
+    const angles = f.weaponAngles || [f.spinAngle || 0];
+    const reach = f.weaponReach || 48;
+    const isAwakeBlades = f.phaseStage >= 3;
+    for (let w = 0; w < angles.length; w++) {
+      const ang = angles[w];
+      ctx.save();
+      ctx.rotate(ang);
+
+      // Tapered kinetic slash aura behind blade
+      const sweepDir = f.spinDir || 1;
+      ctx.strokeStyle = f.overdriveTimer > 0 ? "#fde047" : col;
+      ctx.globalAlpha = isAwakeBlades ? 0.42 : 0.24;
+      ctx.lineWidth = isAwakeBlades ? 7 : 5;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.arc(0, 0, r + reach * 0.72, -sweepDir * 0.46, 0, sweepDir < 0);
+      ctx.stroke();
+
+      // Core weapon shape by archetype silhouette
+      ctx.globalAlpha = 1;
+      if (f.id === "aegis") {
+        // Bastion Arc Shield Paddle
+        const wid = f.phaseStage >= 3 ? 0.62 : 0.44;
+        ctx.beginPath();
+        ctx.arc(0, 0, r + reach * 0.52, -wid, wid);
+        ctx.strokeStyle = strokeCol;
+        ctx.lineWidth = 10;
+        ctx.lineCap = "round";
+        ctx.stroke();
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 6.2;
+        ctx.stroke();
+      } else {
+        // Tapered Energy Blade / Scythe / Lance extending cleanly from core edge
+        const tipX = r + reach;
+        const baseX = r - 2;
+        const halfW = f.id === "crimson" ? 6.5 : f.id === "tempest" ? 5.2 : 5.8;
+        ctx.beginPath();
+        ctx.moveTo(tipX, 0);
+        ctx.lineTo(baseX + reach * 0.28, -halfW);
+        ctx.lineTo(baseX, -2.5);
+        ctx.lineTo(baseX, 2.5);
+        ctx.lineTo(baseX + reach * 0.28, halfW);
+        ctx.closePath();
+        ctx.fillStyle = f.flashTimer > 0 ? "#ffffff" : col;
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = strokeCol;
+        ctx.stroke();
+
+        // Inner bright plasma spine
+        ctx.beginPath();
+        ctx.moveTo(baseX + 4, 0);
+        ctx.lineTo(tipX - 5, 0);
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Core Sphere Silhouette
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.fillStyle = lightBg ? "#ffffff" : "#0f172a";
+    ctx.fill();
+    ctx.lineWidth = 3.2;
+    ctx.strokeStyle = col;
+    ctx.stroke();
+
+    // Inner glowing nucleus
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.64, 0, Math.PI * 2);
+    ctx.fillStyle = col;
+    ctx.fill();
+    ctx.lineWidth = 1.8;
+    ctx.strokeStyle = strokeCol;
+    ctx.stroke();
+
+    // Specular eye / core diamond highlight
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.24, 0, Math.PI * 2);
+    ctx.fillStyle = f.overdriveTimer > 0 ? "#fde047" : "#ffffff";
+    ctx.fill();
+
+    // Crit x2 indicator crown above core (when chain crit momentum is primed)
+    if (f.critChain === 2) {
+      ctx.fillStyle = "#0f172a";
+      ctx.fillRect(-24, -r - 22, 48, 15);
+      ctx.strokeStyle = "#fde047";
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(-24, -r - 22, 48, 15);
+      ctx.fillStyle = "#fde047";
+      ctx.font = "900 9.5px 'Segoe UI', sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("CRIT x2", 0, -r - 14.5);
+    } else if (f.overdriveTimer > 0) {
+      ctx.fillStyle = "#78350f";
+      ctx.fillRect(-33, -r - 22, 66, 15);
+      ctx.strokeStyle = "#fde047";
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(-33, -r - 22, 66, 15);
+      ctx.fillStyle = "#fef08a";
+      ctx.font = "900 9px 'Segoe UI', sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("OVERDRIVE", 0, -r - 14.5);
+    }
+
+    ctx.restore();
+  }
+
+  /** Web Audio API Synth routed through DynamicsCompressorNode (Master Anti-Clipping Chain) */
+  class DuelSoundEngine {
+    constructor() {
+      this.ctx = null;
+      this.master = null;
+      this.comp = null;
+      this.enabled = true;
+    }
+
+    ensure() {
+      if (!this.enabled) return null;
+      if (!this.ctx && typeof window !== "undefined") {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return null;
+        this.ctx = new AC();
+        this.master = this.ctx.createGain();
+        this.master.gain.value = 0.65;
+        this.comp = this.ctx.createDynamicsCompressor();
+        this.comp.threshold.value = -18;
+        this.comp.knee.value = 24;
+        this.comp.ratio.value = 12;
+        this.comp.attack.value = 0.003;
+        this.comp.release.value = 0.2;
+        this.master.connect(this.comp);
+        this.comp.connect(this.ctx.destination);
+      }
+      if (this.ctx && this.ctx.state === "suspended") {
+        this.ctx.resume().catch(() => {});
+      }
+      return this.ctx;
+    }
+
+    tone(freq0, freq1, dur, type = "sine", vol = 0.14, delay = 0) {
+      const ctx = this.ensure();
+      if (!ctx || !this.master) return;
+      const t0 = ctx.currentTime + delay;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq0, t0);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(30, freq1), t0 + dur);
+      g.gain.setValueAtTime(0.001, t0);
+      g.gain.linearRampToValueAtTime(vol, t0 + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+      osc.connect(g);
+      g.connect(this.master);
+      osc.start(t0);
+      osc.stop(t0 + dur + 0.02);
+    }
+
+    playParry(streak = 1) {
+      const mul = 1 + Math.min(8, streak) * 0.09;
+      this.tone(720 * mul, 1340 * mul, 0.09, "triangle", 0.16);
+      this.tone(1180 * mul, 1950 * mul, 0.07, "sine", 0.1, 0.02);
+    }
+
+    playSlash(heavy = false) {
+      this.tone(heavy ? 185 : 260, 58, heavy ? 0.14 : 0.08, heavy ? "sawtooth" : "triangle", heavy ? 0.17 : 0.12);
+    }
+
+    playBlackFlash() {
+      this.tone(120, 32, 0.26, "sawtooth", 0.26);
+      this.tone(880, 190, 0.18, "square", 0.14, 0.01);
+    }
+
+    playPhaseBreak() {
+      this.tone(420, 880, 0.18, "triangle", 0.18);
+      this.tone(150, 42, 0.34, "sawtooth", 0.22);
+      this.tone(1120, 620, 0.24, "sine", 0.12, 0.05);
+    }
+
+    playHeal() {
+      this.tone(523, 659, 0.11, "sine", 0.11, 0);
+      this.tone(659, 784, 0.12, "sine", 0.11, 0.06);
+      this.tone(784, 1046, 0.16, "sine", 0.12, 0.12);
+    }
+
+    playSecret() {
+      this.tone(82, 110, 0.42, "sawtooth", 0.22);
+      this.tone(660, 1480, 0.32, "sine", 0.13, 0.04);
+      this.tone(990, 1980, 0.28, "triangle", 0.1, 0.08);
+    }
+
+    playClashTick() {
+      this.tone(240 + Math.random() * 140, 120, 0.05, "sawtooth", 0.07);
+    }
+
+    playClashBurst() {
+      this.tone(190, 36, 0.36, "sawtooth", 0.24);
+      this.tone(520, 110, 0.28, "triangle", 0.16);
+    }
+
+    playBounce() {
+      this.tone(190, 110, 0.04, "sine", 0.05);
+    }
+
+    playKO() {
+      this.tone(240, 38, 0.45, "sawtooth", 0.24);
+      this.tone(760, 190, 0.28, "triangle", 0.15);
+    }
+
+    playVictory() {
+      [523.25, 659.25, 783.99, 1046.5].forEach((f, idx) => {
+        this.tone(f, f * 1.03, 0.24, "triangle", 0.13, idx * 0.08);
+      });
+    }
+  }
+
+  window.AC = {
+    ARCHETYPES,
+    drawCoreFighter,
+    DuelSoundEngine,
+  };
+})();

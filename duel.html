@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>AURA CLASH — Multi-Phase Force Duel</title>
+  <link rel="stylesheet" href="duel.css" />
+</head>
+<body class="dark-theme setup-open">
+  <div class="app-layout">
+    <!-- Top Command Bar -->
+    <header class="top-bar">
+      <div class="brand-cluster">
+        <div class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="4.5" />
+            <path d="M12 2v4M12 18v4M2 12h4M18 12h4M4.9 4.9l2.8 2.8M16.3 16.3l2.8 2.8M19.1 4.9l-2.8 2.8M7.7 16.3l-2.8 2.8" />
+          </svg>
+        </div>
+        <div class="brand-copy">
+          <h1 class="brand-title">AURA CLASH</h1>
+          <span class="brand-sub">Multi-Phase Duel</span>
+        </div>
+        <div class="nav-links" aria-label="Switch Arena">
+          <a href="index.html" class="nav-page-pill" title="Switch to Page 1: Weapon Balls">
+            <span>Balls</span>
+            <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M7 17 17 7M9 7h8v8" />
+            </svg>
+          </a>
+          <a href="cursor.html" class="nav-page-pill" title="Switch to Page 2: Cursor War">
+            <span>Cursors</span>
+            <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M7 17 17 7M9 7h8v8" />
+            </svg>
+          </a>
+        </div>
+      </div>
+
+      <div class="bar-modes" role="toolbar" aria-label="Match Modes and Rules">
+        <div id="modeGroup" class="segmented" role="group" aria-label="Preset Mode">
+          <button type="button" class="seg-btn active" data-mode="standard">Duel 3P</button>
+          <button type="button" class="seg-btn" data-mode="boss">Boss 5P</button>
+          <button type="button" class="seg-btn" data-mode="hyper">Hyper</button>
+          <button type="button" class="seg-btn" data-mode="custom">Custom</button>
+        </div>
+
+        <button type="button" id="btnMods" class="btn-toggle" aria-expanded="false" aria-controls="modsBar" title="Arena Hazards &amp; Rules">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6" />
+          </svg>
+          <span class="btn-label">Mods</span>
+        </button>
+      </div>
+
+      <div class="controls-cluster">
+        <div class="capture-group" role="group" aria-label="Surface and Capture Controls">
+          <button type="button" id="btnTheme" class="btn-toggle active" aria-pressed="true" title="Toggle Dark / Studio Light Arena">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z" />
+            </svg>
+            <span class="btn-label">Dark</span>
+          </button>
+
+          <button type="button" id="btnClip" class="btn-toggle" aria-pressed="false" title="Vertical 9:16 Capture Frame (Shortcut: C)">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="7" y="2" width="10" height="20" rx="2" />
+              <path d="M11 18h2" />
+            </svg>
+            <span class="btn-label">9:16 Clip</span>
+          </button>
+
+          <button type="button" id="btnClean" class="btn-toggle" aria-pressed="false" title="Clean Recording HUD (Shortcut: H)">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" />
+              <circle cx="12" cy="12" r="3" />
+            </svg>
+            <span class="btn-label">Clean</span>
+          </button>
+
+          <button type="button" id="btnIntro" class="btn-toggle active" aria-pressed="true" title="Toggle Setup, Customizer &amp; History (Esc)">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="16" rx="2" />
+              <path d="M9 9h8M9 13h8M9 17h5M6 9h.01M6 13h.01M6 17h.01" />
+            </svg>
+            <span class="btn-label">Setup</span>
+          </button>
+        </div>
+
+        <div class="transport-group" role="group" aria-label="Playback Controls">
+          <button type="button" id="btnStart" class="btn-primary is-secondary-cta" title="Start Duel (Space)">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true">
+              <path d="M6 4l14 8-14 8V4z" />
+            </svg>
+            <span class="btn-label">FIGHT</span>
+          </button>
+          <button type="button" id="btnPause" class="btn-icon" disabled aria-label="Pause battle" title="Pause / Resume (Space)">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true">
+              <rect x="6" y="4" width="4" height="16" rx="1" />
+              <rect x="14" y="4" width="4" height="16" rx="1" />
+            </svg>
+          </button>
+          <button type="button" id="btnReset" class="btn-icon" aria-label="Reset match" title="Reset Match (R)">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+              <path d="M3 3v5h5" />
+            </svg>
+          </button>
+          <button type="button" id="btnSound" class="btn-icon" aria-pressed="true" aria-label="Mute audio" title="Toggle Audio (M)">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+              <path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13" />
+            </svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <button type="button" id="btnShowUi" class="floating-show-ui hidden" title="Show Controls (Shortcut: H)">
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" />
+        <circle cx="12" cy="12" r="3" />
+      </svg>
+      <span>Show UI (H)</span>
+    </button>
+
+    <!-- Modifiers Drawer -->
+    <div id="modsBar" class="mods-bar hidden">
+      <button type="button" id="modOrbs" class="btn-toggle active" aria-pressed="true" title="Spawn Energy &amp; Surge Orbs in Arena">Energy Orbs</button>
+      <button type="button" id="modBumpers" class="btn-toggle" aria-pressed="false" title="Add 4 Kinetic Arena Pillars for Chain Ricochets">Kinetic Pillars</button>
+      <button type="button" id="modShrink" class="btn-toggle active" aria-pressed="true" title="Gradual Border Compression in Final Phases">Phase Shrink</button>
+      <button type="button" id="modSecrets" class="btn-toggle active" aria-pressed="true" title="Enable 3x Crit Overdrive &amp; Last Stand Miracle Triggers">Secret Skills</button>
+      <button type="button" id="btnShuffle" class="btn-toggle" title="Randomize Fighter Pair">Random Pair</button>
+    </div>
+
+    <!-- Main Workbench -->
+    <main class="battle-workbench">
+      <div id="captureStage" class="capture-stage">
+        <!-- Stage Telemetry & Director Actions -->
+        <div class="stage-telemetry">
+          <div class="telemetry-pills">
+            <div class="clock-pill" title="Elapsed Duel Time">
+              <span id="liveDot" class="live-dot"></span>
+              <span id="matchTimer">00:00</span>
+            </div>
+            <div id="parryPill" class="clash-pill">0 Parries • 0 Clashes</div>
+            <div id="predictPill" class="predict-pill hidden" title="Winner Prediction Score">0/0 Picks</div>
+          </div>
+
+          <div class="director-and-speed">
+            <div class="director-group" role="group" aria-label="Director Live Triggers">
+              <button type="button" id="btnForceClash" class="btn-director" title="Trigger Immediate Center Force Clash">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true">
+                  <path d="M13 2 4 14h6.5L9.5 22 20 10h-6.5L13 2Z" />
+                </svg>
+                <span>Clash</span>
+              </button>
+              <button type="button" id="btnSpawnOrb" class="btn-director" title="Drop Energy Surge Orb in Arena">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+                  <circle cx="12" cy="12" r="7" />
+                  <path d="M12 8v8M8 12h8" />
+                </svg>
+                <span>Orb</span>
+              </button>
+            </div>
+
+            <div id="speedGroup" class="segmented speed-seg" role="group" aria-label="Simulation Speed">
+              <button type="button" class="seg-btn active" data-speed="1">1×</button>
+              <button type="button" class="seg-btn" data-speed="1.5">1.5×</button>
+              <button type="button" class="seg-btn" data-speed="2">2×</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Arena Bezel -->
+        <div id="arenaContainer" class="arena-container">
+          <div class="arena-bezel">
+            <canvas id="duelCanvas" width="580" height="580"></canvas>
+            <div id="hitVignette" class="hit-vignette"></div>
+            <div id="duelAlertBanner" class="duel-alert-banner">FORCE CLASH ENGAGED</div>
+            <div id="zoneBanner" class="zone-banner hidden">SUDDEN OVERDRIVE — HEAL -50% • DMG RISING</div>
+            <div id="killFeed" class="kill-feed"></div>
+            <div id="slowMoBadge" class="slowmo-badge hidden">FINAL SHATTER • SLOW-MO</div>
+          </div>
+
+          <!-- Victory Overlay -->
+          <div id="winnerOverlay" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="winnerTitle">
+            <div id="winnerCard" class="modal-card winner-card">
+              <button type="button" id="btnCloseWinX" class="modal-close-btn" aria-label="Close victory dialog">×</button>
+              <div id="winBadge" class="modal-badge gold">DUEL CHAMPION</div>
+              <div id="winnerAvatar" class="winner-avatar"></div>
+              <h2 id="winnerTitle">AETHER WINS!</h2>
+              <p id="winnerSub" class="modal-desc"></p>
+              <div id="winnerPredictBanner" class="predict-result hidden"></div>
+              <div id="winnerStatsGrid" class="winner-stats-grid"></div>
+              <div id="winnerBreakdown" class="winner-breakdown"></div>
+              <div class="modal-actions">
+                <button type="button" id="btnRematch" class="btn-primary large">↻ REMATCH</button>
+                <button type="button" id="btnWinnerSetup" class="btn-secondary">Edit Match</button>
+                <button type="button" id="btnCloseWin" class="btn-secondary">Inspect Arena</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Overall Force Dominance Bar -->
+        <div class="tug-wrap">
+          <span id="tugLabel" class="tug-label">TOTAL FORCE</span>
+          <div id="hpTugBar" class="tug-bar"></div>
+        </div>
+
+        <!-- Live P1 vs P2 Duel Scoreboard Cards -->
+        <section id="duelCards" class="fighter-cards" aria-label="P1 and P2 Duel Scoreboard"></section>
+      </div>
+
+      <!-- Right Dock: Roster / Custom Match & Fighter Editor / History -->
+      <section id="readyOverlay" class="setup-panel" role="dialog" aria-modal="false" aria-labelledby="readyTitle">
+        <div class="modal-card ready-card">
+          <div class="modal-top-tabs">
+            <div class="modal-badge">6 AURA CORES</div>
+            <div class="modal-top-actions">
+              <div id="introTabGroup" class="segmented">
+                <button type="button" class="seg-btn active" data-tab="roster">Matchup</button>
+                <button type="button" class="seg-btn" data-tab="custom">Custom</button>
+                <button type="button" class="seg-btn" data-tab="history">History</button>
+              </div>
+              <button type="button" id="btnCloseReady" class="modal-close-btn" aria-label="Hide setup panel" title="Hide Setup (Esc)">×</button>
+            </div>
+          </div>
+
+          <!-- TAB 1: Matchup & Archetypes -->
+          <div id="introRosterView" class="ready-view">
+            <div class="ready-body">
+              <h2 id="readyTitle">1v1 Multi-Phase Force Duel</h2>
+
+              <div class="duel-picker">
+                <div class="duel-slot">
+                  <div class="slot-head">
+                    <span class="duel-label">FIGHTER P1</span>
+                    <button type="button" id="btnPickP1" class="pick-chip" aria-pressed="false">☆ Predict Win</button>
+                  </div>
+                  <div id="duelP1Pills" class="duel-pills"></div>
+                </div>
+                <span class="duel-sep">VS</span>
+                <div class="duel-slot">
+                  <div class="slot-head">
+                    <span class="duel-label">FIGHTER P2</span>
+                    <button type="button" id="btnPickP2" class="pick-chip" aria-pressed="false">☆ Predict Win</button>
+                  </div>
+                  <div id="duelP2Pills" class="duel-pills"></div>
+                </div>
+              </div>
+
+              <p class="predict-hint">Select P1 &amp; P2 archetypes above or inspect each core's active threshold skill &amp; Phase 3 awakening below.</p>
+
+              <div id="readyRoster" class="ready-roster"></div>
+
+              <div class="intro-rules-strip">
+                <span><b>Phase Break:</b> Burst + Evolution</span>
+                <span><b>100% Tension:</b> Force Clash</span>
+                <span><b>3x Crit / 45s+:</b> Secret Overdrive</span>
+              </div>
+            </div>
+
+            <div class="ready-footer">
+              <button type="button" id="btnOverlayStart" class="btn-primary large full-width">▶ START AURA CLASH</button>
+            </div>
+          </div>
+
+          <!-- TAB 2: Custom Match & Fighter Editor -->
+          <div id="introCustomView" class="custom-view hidden">
+            <div class="ready-body">
+              <h2>Custom Match &amp; Fighter Editor</h2>
+
+              <div class="custom-presets-row">
+                <button type="button" class="btn-secondary small-btn" data-preset="standard">Standard 3P</button>
+                <button type="button" class="btn-secondary small-btn" data-preset="boss">Boss 5P vs 3P</button>
+                <button type="button" class="btn-secondary small-btn" data-preset="hyper">Hyper Clash</button>
+              </div>
+
+              <div class="custom-fighters-grid">
+                <fieldset class="custom-box">
+                  <legend>Fighter P1</legend>
+                  <label class="field-row">
+                    <span>Name</span>
+                    <input id="cP1Name" type="text" maxlength="14" value="AETHER" />
+                  </label>
+                  <div class="field-split">
+                    <label class="field-row">
+                      <span>Kit</span>
+                      <select id="cP1Kit"></select>
+                    </label>
+                    <label class="field-row color-field">
+                      <span>Color</span>
+                      <input id="cP1Color" type="color" value="#38bdf8" />
+                    </label>
+                  </div>
+                  <div class="field-split">
+                    <label class="field-row">
+                      <span>Phases (1–5)</span>
+                      <input id="cP1Phases" type="number" min="1" max="5" value="3" />
+                    </label>
+                    <label class="field-row">
+                      <span>HP / Phase</span>
+                      <input id="cP1Hp" type="number" min="80" max="600" step="10" value="190" />
+                    </label>
+                  </div>
+                </fieldset>
+
+                <fieldset class="custom-box">
+                  <legend>Fighter P2</legend>
+                  <label class="field-row">
+                    <span>Name</span>
+                    <input id="cP2Name" type="text" maxlength="14" value="CRIMSON" />
+                  </label>
+                  <div class="field-split">
+                    <label class="field-row">
+                      <span>Kit</span>
+                      <select id="cP2Kit"></select>
+                    </label>
+                    <label class="field-row color-field">
+                      <span>Color</span>
+                      <input id="cP2Color" type="color" value="#f43f5e" />
+                    </label>
+                  </div>
+                  <div class="field-split">
+                    <label class="field-row">
+                      <span>Phases (1–5)</span>
+                      <input id="cP2Phases" type="number" min="1" max="5" value="3" />
+                    </label>
+                    <label class="field-row">
+                      <span>HP / Phase</span>
+                      <input id="cP2Hp" type="number" min="80" max="600" step="10" value="190" />
+                    </label>
+                  </div>
+                </fieldset>
+              </div>
+
+              <div class="custom-sliders">
+                <label class="slider-row">
+                  <div class="slider-head"><span>Combat Speed Multiplier</span><strong id="valSpeedMul">1.00×</strong></div>
+                  <input id="cSpeedMul" type="range" min="0.75" max="1.45" step="0.05" value="1.0" />
+                </label>
+                <label class="slider-row">
+                  <div class="slider-head"><span>Clash &amp; Tension Gain</span><strong id="valUltMul">1.00×</strong></div>
+                  <input id="cUltMul" type="range" min="0.5" max="2.5" step="0.1" value="1.0" />
+                </label>
+                <label class="slider-row">
+                  <div class="slider-head"><span>Base Crit Rate</span><strong id="valCritRate">12%</strong></div>
+                  <input id="cCritRate" type="range" min="5" max="35" step="1" value="12" />
+                </label>
+              </div>
+
+              <div class="share-box">
+                <div class="share-actions">
+                  <button type="button" id="btnSavePreset" class="btn-secondary small-btn">Save Preset</button>
+                  <button type="button" id="btnLoadPreset" class="btn-secondary small-btn">Load Saved</button>
+                  <button type="button" id="btnExportCode" class="btn-secondary small-btn">Export Code</button>
+                  <button type="button" id="btnImportCode" class="btn-secondary small-btn">Import Code</button>
+                </div>
+                <input id="cShareCode" type="text" placeholder="Paste or copy Share Code (JSON/Base64)..." aria-label="Preset Share Code" />
+                <span id="cStatusMsg" class="custom-status"></span>
+              </div>
+            </div>
+
+            <div class="ready-footer">
+              <button type="button" id="btnApplyCustom" class="btn-primary large full-width">▶ APPLY CUSTOM &amp; FIGHT</button>
+            </div>
+          </div>
+
+          <!-- TAB 3: History -->
+          <div id="introHistoryView" class="history-view hidden">
+            <div class="ready-body">
+              <h2>Duel History &amp; Stats</h2>
+              <div id="historySummary" class="history-summary"></div>
+              <div id="historyList" class="history-list"></div>
+            </div>
+            <div class="modal-actions ready-footer">
+              <button type="button" id="btnClearStats" class="btn-secondary">Reset Stats</button>
+              <button type="button" id="btnBackRoster" class="btn-primary">Back to Matchup</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="asset-credit">
+      <span>AURA CLASH — Multi-Phase Force &amp; Clash Arena</span>
+      <span class="shortcut-hint">Shortcuts: Space (Play/Pause) • R (Reset) • 1-3 (Speed) • C (9:16 Clip) • H (Clean UI) • M (Audio) • K/L (Secret Overdrive)</span>
+    </footer>
+  </div>
+
+  <script src="duel-roster.js"></script>
+  <script src="duel-engine.js"></script>
+</body>
+</html>
