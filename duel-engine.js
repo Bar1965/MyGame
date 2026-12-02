@@ -385,6 +385,7 @@
     leadSwing: [0, 0], // largest HP-share deficit each fighter faced (winner card COMEBACK tag)
     lastPhaseBreak: null, // { victim, breaker, at } for the Reels phase-break pulse
     promptAt: null, // when the Reels "call it" prompt started (visual only)
+    leagueOutro: null, // league result animation: { at, counted, before, after, cue flags }
     secretBanner: null, // { text, color, life, maxLife }
     duelAlertTimer: 0,
     lastHitSource: "melee",
@@ -983,6 +984,7 @@
     state.leadSwing = [0, 0];
     state.lastPhaseBreak = null;
     state.promptAt = null;
+    state.leagueOutro = null;
     state.secretBanner = null;
     state.duelAlertTimer = 0;
     state.lastHitSource = "melee";
@@ -3942,7 +3944,12 @@
     if (persistentStats.history.length > 12) persistentStats.history.length = 12;
     saveStats(persistentStats);
     const leagueEp = currentLeagueEpisode();
+    const tableBefore = leagueEp ? leagueTable() : null;
     const leagueCounted = recordLeagueResult(champ, loser);
+    // The Reels outro animates the table from before this result to after it.
+    state.leagueOutro = leagueEp
+      ? { at: animNow(), counted: leagueCounted, before: tableBefore, after: leagueTable(), cueTick: false, cueNext: false }
+      : null;
 
     // Gauntlet 1v5 & 4-Core Bracket Multi-Round Transitions
     let tourneySummary = null;
@@ -4171,6 +4178,37 @@
   portraitCanvas.width = 360;
   portraitCanvas.height = 360;
   const portraitCtx = portraitCanvas.getContext("2d");
+
+  // A fighter (or a kit preview) with its weapons turning, drawn offscreen first:
+  // drawCoreFighter sets absolute opacities internally, which would ignore fades.
+  function drawPortrait(g, f, px, py, scale) {
+    if (!portraitCtx) return;
+    const half = portraitCanvas.width / 2;
+    portraitCtx.setTransform(1, 0, 0, 1, 0, 0);
+    portraitCtx.clearRect(0, 0, portraitCanvas.width, portraitCanvas.height);
+    portraitCtx.translate(half, half);
+    portraitCtx.scale(scale, scale);
+    const spin = animNow() * 0.0022 * (f.spinDir || 1);
+    drawCoreFighter(portraitCtx, {
+      ...f,
+      x: 0, y: 0, renderOffsetX: 0, renderOffsetY: 0, scaleX: 1, scaleY: 1,
+      flashTimer: 0, moveState: "stalk", relic: null, critChain: 0, overdriveTimer: 0,
+      weaponAngles: f.weaponAngles.map((a) => a + spin),
+    }, false);
+    g.drawImage(portraitCanvas, px - half, py - half);
+  }
+
+  // Enough of a fighter for drawCoreFighter, built from a kit (for "up next").
+  function kitPreview(kitIdx, slot) {
+    const kit = ARCHETYPES[kitIdx];
+    return {
+      kit, id: kit.id, slot, color: kit.color, rgb: hexToRgb(kit.color), radius: kit.radius,
+      weaponAngles: Array.from({ length: kit.weaponCount }, (_, i) => (i * TWO_PI) / kit.weaponCount),
+      weaponReach: kit.weaponReach, spinDir: slot === 0 ? 1 : -1,
+      phasesLeft: 3, totalPhases: 3, phaseStage: 1, hp: 1, maxHp: 1, shield: 0,
+      auraSpin: 0, condCount: 0, parryLocalStreak: 0, warpReady: false,
+    };
+  }
   // After a skill intro the face-off morphs each description card straight into
   // its ribbon slot (instead of growing a new card out of the core).
   const INTRO_MORPH_LAND = 0.8;
@@ -4252,21 +4290,7 @@
     glow.addColorStop(1, "rgba(2, 6, 23, 0)");
     g.fillStyle = glow;
     g.fillRect(px - 150, top + 6, 300, h - 12);
-    if (portraitCtx) {
-      const half = portraitCanvas.width / 2;
-      portraitCtx.setTransform(1, 0, 0, 1, 0, 0);
-      portraitCtx.clearRect(0, 0, portraitCanvas.width, portraitCanvas.height);
-      portraitCtx.translate(half, half);
-      portraitCtx.scale(1.6, 1.6);
-      const spin = animNow() * 0.0022 * (f.spinDir || 1);
-      drawCoreFighter(portraitCtx, {
-        ...f,
-        x: 0, y: 0, renderOffsetX: 0, renderOffsetY: 0, scaleX: 1, scaleY: 1,
-        flashTimer: 0, moveState: "stalk", relic: null, critChain: 0, overdriveTimer: 0,
-        weaponAngles: f.weaponAngles.map((a) => a + spin),
-      }, false);
-      g.drawImage(portraitCanvas, px - half, cy - half);
-    }
+    drawPortrait(g, f, px, cy, 1.6);
 
     // League episodes: rank and record on the card's top edge.
     if (currentLeagueEpisode()) {
@@ -4849,7 +4873,7 @@
     const h = overlayOpen ? 340 : 460;
     g.save();
     reelRoundRect(g, x, y, w, h, 28);
-    g.fillStyle = "rgba(2, 6, 23, 0.9)";
+    g.fillStyle = "rgba(2, 6, 23, 0.97)";
     g.fill();
 
     if (overlayOpen) {
@@ -4992,52 +5016,179 @@
 
   // League episodes end on the standings: who won, the table after this result,
   // and the next episode as a reason to follow.
+  // League outro after the KO (seconds on the render clock): the card pops in, the
+  // standings appear as they were before this episode, the winner's W and the
+  // loser's L tick up, rows slide to their new places with rank arrows, then the
+  // next episode's fighters slide in.
+  const LEAGUE_OUTRO = { card: 0.35, rows: 0.6, tick: 1.6, sort: [2.0, 2.8], next: 3.3 };
+  const LEAGUE_OUTRO_MS = 6800; // a league REC keeps running this long after the winner card
+
+  function leagueOutroTime() {
+    const lo = state.leagueOutro;
+    return lo ? (animNow() - lo.at) / 1000 : 99;
+  }
+
+  function leagueOutroCues(u) {
+    const lo = state.leagueOutro;
+    if (!lo || HEADLESS || !(state.clipMode || recorderState.active)) return;
+    if (lo.counted && !lo.cueTick && u >= LEAGUE_OUTRO.tick) {
+      lo.cueTick = true;
+      sound.playIntroCue("lock", 0);
+    }
+    if (!lo.cueNext && u >= LEAGUE_OUTRO.next) {
+      lo.cueNext = true;
+      sound.playIntroCue("whoosh", 0);
+    }
+  }
+
+  function drawLeagueStandings(g, x, top, w, u) {
+    const lo = state.leagueOutro;
+    const after = lo ? lo.after : leagueTable();
+    const before = lo ? lo.before : after;
+    const counted = Boolean(lo && lo.counted);
+    const ticked = !counted || u >= LEAGUE_OUTRO.tick;
+    const sortP = counted ? easeInOut(clamp((u - LEAGUE_OUTRO.sort[0]) / (LEAGUE_OUTRO.sort[1] - LEAGUE_OUTRO.sort[0]), 0, 1)) : 1;
+    const settled = !counted || u >= LEAGUE_OUTRO.sort[1];
+    const ids = state.fighters.map((f) => ARCHETYPES.indexOf(f.kit));
+    const winIdx = ids[state.fighters.findIndex((f) => f.alive)];
+    const rowH = 46;
+    reelText(g, "STANDINGS", REEL_W / 2, top + 10, 24, "#94a3b8", "center", 800);
+
+    after.forEach((r, newPos) => {
+      const oldPos = Math.max(0, before.findIndex((b) => b.i === r.i));
+      const appear = clamp((u - LEAGUE_OUTRO.rows - oldPos * 0.07) / 0.25, 0, 1);
+      if (appear <= 0) return;
+      const ry = top + 52 + lerp(oldPos, newPos, sortP) * rowH;
+      const kit = ARCHETYPES[r.i];
+      const inMatch = ids.includes(r.i);
+      const rec = ticked ? r : before[oldPos] || r;
+      g.save();
+      g.globalAlpha *= appear;
+      g.translate((1 - easeOutCubic(appear)) * -40, 0);
+      if (inMatch) {
+        reelRoundRect(g, x + 40, ry - 21, w - 80, 42, 12);
+        g.fillStyle = `rgba(${hexToRgb(kit.color).join(",")}, 0.18)`;
+        g.fill();
+      }
+      const shownPos = sortP > 0.5 ? newPos : oldPos;
+      reelText(g, String(shownPos + 1), x + 80, ry, 28, "#94a3b8", "center", 800);
+      reelText(g, kit.name, x + 130, ry, 30, inMatch ? kit.color : "#e2e8f0", "left", 900);
+
+      // W-L: the two records of this episode pop when they change.
+      const popAge = u - LEAGUE_OUTRO.tick;
+      const popping = counted && inMatch && popAge >= 0 && popAge < 0.45;
+      const recColor = popping ? (r.i === winIdx ? "#4ade80" : "#f87171") : inMatch ? "#ffffff" : "#cbd5e1";
+      reelText(g, `${rec.w}-${rec.l}`, x + w - 70, ry, popping ? 30 + 10 * Math.sin((Math.PI * popAge) / 0.45) : 30, recColor, "right", 900);
+      if (counted && inMatch && popAge >= 0 && popAge < 0.8) {
+        g.save();
+        g.globalAlpha *= 1 - popAge / 0.8;
+        reelText(g, r.i === winIdx ? "+1 W" : "+1 L", x + w - 160, ry - 18 - popAge * 30, 22, r.i === winIdx ? "#4ade80" : "#f87171", "right", 900);
+        g.restore();
+      }
+      // Rank change arrows once the rows have settled.
+      if (settled && counted && oldPos !== newPos) {
+        const up = newPos < oldPos;
+        reelText(g, `${up ? "▲" : "▼"}${Math.abs(oldPos - newPos)}`, x + w - 140, ry, 22, up ? "#4ade80" : "#f87171", "right", 900);
+      }
+      g.restore();
+    });
+  }
+
+  // Playoff episodes: the bracket instead of the (frozen) round-robin table.
+  function drawLeagueBracket(g, x, top, w, u, ep) {
+    reelText(g, "PLAYOFFS", REEL_W / 2, top + 10, 24, "#94a3b8", "center", 800);
+    const eps = league.episodes;
+    [["SEMIFINAL 1", eps[15]], ["SEMIFINAL 2", eps[16]], ["GRAND FINAL", eps[17]]].forEach(([label, e], i) => {
+      const appear = clamp((u - LEAGUE_OUTRO.rows - i * 0.12) / 0.25, 0, 1);
+      if (appear <= 0) return;
+      const ry = top + 70 + i * 82;
+      g.save();
+      g.globalAlpha *= appear;
+      reelText(g, label, x + 60, ry - 18, 20, "#94a3b8", "left", 800);
+      const pair = e ? `${ARCHETYPES[e.a].name} vs ${ARCHETYPES[e.b].name}` : "TBD";
+      reelText(g, pair, x + 60, ry + 14, 28, "#e2e8f0", "left", 900);
+      const isThis = e === ep;
+      if (e && e.result && (!isThis || u >= LEAGUE_OUTRO.tick)) {
+        const pop = isThis ? clamp((u - LEAGUE_OUTRO.tick) / 0.3, 0, 1) : 1;
+        const kw = ARCHETYPES[e.result.w];
+        reelText(g, `★ ${kw.name}`, x + w - 60, ry + 14, 26 + 8 * (1 - pop), kw.color, "right", 900);
+      }
+      g.restore();
+    });
+  }
+
+  function drawLeagueUpNext(g, x, top, w, u, isFinal) {
+    const p = clamp((u - LEAGUE_OUTRO.next) / 0.5, 0, 1);
+    if (p <= 0) return;
+    const e = easeOutCubic(p);
+    g.save();
+    g.globalAlpha *= p;
+    g.beginPath();
+    g.moveTo(x + 40, top);
+    g.lineTo(x + w - 40, top);
+    g.lineWidth = 2;
+    g.strokeStyle = "rgba(148, 163, 184, 0.3)";
+    g.stroke();
+    const nextIdx = nextLeagueIndex();
+    const next = nextIdx >= 0 ? league.episodes[nextIdx] : null;
+    if (!next) {
+      reelText(g, isFinal ? `FOLLOW FOR SEASON ${league.season + 1}` : "WHO WINS THE SEASON?", REEL_W / 2, top + 100, 40, "#ffffff");
+      g.restore();
+      return;
+    }
+    reelText(g, `UP NEXT  •  ${leagueStageLabel(next)}`, REEL_W / 2, top + 28, 26, "#fde047", "center", 900);
+    const table = leagueTable();
+    const recOf = (k) => {
+      const r = table.find((row) => row.i === k);
+      return r ? `${r.w}-${r.l}` : "0-0";
+    };
+    // Each fighter gets its own half: portrait, name, record, stacked.
+    [[next.a, 0], [next.b, 1]].forEach(([k, side]) => {
+      const kit = ARCHETYPES[k];
+      const cx = x + w * (side === 0 ? 0.25 : 0.75) + (1 - e) * (side === 0 ? -160 : 160);
+      drawPortrait(g, kitPreview(k, side), cx, top + 92, 0.7);
+      reelText(g, kit.name, cx, top + 158, reelFitSize(g, kit.name, 300, 42), kit.color);
+      reelText(g, recOf(k), cx, top + 192, 24, "#cbd5e1", "center", 800);
+    });
+    reelText(g, "VS", REEL_W / 2, top + 112, 44, "#fde047");
+    g.restore();
+  }
+
   function drawReelLeagueCard(g) {
     const ep = currentLeagueEpisode();
     const champ = state.fighters.find((f) => f.alive) || state.fighters[0];
     if (!ep || !champ) return;
+    const u = leagueOutroTime();
+    leagueOutroCues(u);
     const x = 160;
     const w = REEL_W - 320;
     const y = 470;
     const h = 760;
+    const pop = clamp(u / LEAGUE_OUTRO.card, 0, 1);
+    const s = 0.92 + 0.08 * easeOutCubic(pop);
     g.save();
+    g.globalAlpha = pop;
+    g.translate(REEL_W / 2, y + h / 2);
+    g.scale(s, s);
+    g.translate(-REEL_W / 2, -(y + h / 2));
     reelRoundRect(g, x, y, w, h, 28);
-    g.fillStyle = "rgba(2, 6, 23, 0.92)";
+    g.fillStyle = "rgba(2, 6, 23, 0.98)"; // opaque: floating combat text behind it was bleeding through
     g.fill();
     g.lineWidth = 6;
     g.strokeStyle = champ.color;
     g.stroke();
 
     const isFinal = ep.stage === "FINAL";
-    reelText(g, isFinal ? `SEASON ${league.season} CHAMPION` : `${leagueStageLabel(ep)}  •  WINNER`, REEL_W / 2, y + 50, 28, "#94a3b8", "center", 800);
-    reelText(g, champ.name, REEL_W / 2, y + 122, reelFitSize(g, champ.name, w - 60, 88), champ.color);
+    reelText(g, isFinal ? `SEASON ${league.season} CHAMPION` : `${leagueStageLabel(ep)}  •  WINNER`, REEL_W / 2, y + 46, 28, "#94a3b8", "center", 800);
+    reelText(g, champ.name, REEL_W / 2, y + 112, reelFitSize(g, champ.name, w - 60, 84), champ.color);
     const flair = winnerFlair(champ);
     const finish = formatFinishTag(state.lastHitSource).split("//").pop().trim();
     const line = `${flair ? `${flair}  •  ` : ""}${finish}`;
-    reelText(g, line, REEL_W / 2, y + 196, reelFitSize(g, line, w - 60, 40, 900), "#fde047");
+    reelText(g, line, REEL_W / 2, y + 178, reelFitSize(g, line, w - 60, 38, 900), "#fde047");
 
-    reelText(g, "STANDINGS", REEL_W / 2, y + 258, 24, "#94a3b8", "center", 800);
-    const rows = leagueStandingsForReel();
-    const ids = [state.fighters[0]?.kit, state.fighters[1]?.kit];
-    rows.forEach((r, i) => {
-      const ry = y + 302 + i * 52;
-      const inMatch = ids.includes(r.kit);
-      if (inMatch) {
-        reelRoundRect(g, x + 40, ry - 23, w - 80, 46, 12);
-        g.fillStyle = `rgba(${hexToRgb(r.kit.color).join(",")}, 0.18)`;
-        g.fill();
-      }
-      reelText(g, String(r.pos), x + 80, ry, 30, "#94a3b8", "center", 800);
-      reelText(g, r.kit.name, x + 130, ry, 32, inMatch ? r.kit.color : "#e2e8f0", "left", 900);
-      reelText(g, `${r.w}-${r.l}`, x + w - 70, ry, 32, inMatch ? "#ffffff" : "#cbd5e1", "right", 900);
-    });
-
-    const nextIdx = nextLeagueIndex();
-    const next = nextIdx >= 0 ? league.episodes[nextIdx] : null;
-    let nextLine = "WHO WINS THE SEASON?";
-    if (next) nextLine = `NEXT: ${leagueStageLabel(next)}  •  ${ARCHETYPES[next.a].name} vs ${ARCHETYPES[next.b].name}`;
-    else if (isFinal) nextLine = "FOLLOW FOR SEASON " + (league.season + 1);
-    reelText(g, nextLine, REEL_W / 2, y + h - 44, reelFitSize(g, nextLine, w - 60, 30, 800), "#ffffff", "center", 800);
+    if (ep.stage === "RR") drawLeagueStandings(g, x, y + 222, w, u);
+    else drawLeagueBracket(g, x, y + 222, w, u, ep);
+    drawLeagueUpNext(g, x, y + 548, w, u, isFinal);
     g.restore();
   }
 
@@ -5930,10 +6081,6 @@
     }
   }
 
-  function leagueStandingsForReel() {
-    return leagueTable().map((r, pos) => ({ pos: pos + 1, kit: ARCHETYPES[r.i], w: r.w, l: r.l }));
-  }
-
   // Read-only Inspection Hook for Verification / QA
   window.AC_DEBUG = {
     getState: () => ({
@@ -6149,7 +6296,7 @@
     });
     // Auto-stop a Reels recording shortly after the winner card appears.
     if (recorderState.active && recorderState.autoStop && state.finished) {
-      if (!recorderState.stopAt) recorderState.stopAt = now + REEL_OUTRO_MS;
+      if (!recorderState.stopAt) recorderState.stopAt = now + (state.leagueOutro ? LEAGUE_OUTRO_MS : REEL_OUTRO_MS);
       else if (now >= recorderState.stopAt) stopRecording();
     }
     requestAnimationFrame(loop);
