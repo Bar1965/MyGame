@@ -611,6 +611,374 @@
     sound.setTensionBed(live ? tensionFx.level : 0);
   }
 
+  // Impact dressing for walls, body slams and knockbacks. Presentation only like
+  // reelFx: spawned from the physics step but never in HEADLESS, Math.random only,
+  // and nothing here is read back by the match. Floor layer: skid marks, dust and the
+  // hot cracks of a wall slam. Top layer: rubble, half-ring shockwaves, the glowing
+  // strip of struck wall and the comic "WALL SLAM!" burst.
+  const impactFx = { debris: [], dust: [], skids: [], glows: [], cracks: [], rings: [], bursts: [], lastPos: [null, null] };
+
+  function resetImpactFx() {
+    for (const key of ["debris", "dust", "skids", "glows", "cracks", "rings", "bursts"]) impactFx[key].length = 0;
+    impactFx.lastPos = [null, null];
+  }
+
+  const rndIn = (a, b) => a + Math.random() * (b - a);
+
+  // Oriented squash on a core's body (drawn by drawCoreFighter, wobbles back).
+  function setSquash(f, ang, amt) {
+    if (HEADLESS || !f) return;
+    const age = (performance.now() - (f.squashAt || -1e9)) / 1000;
+    if (age < 0.12 && (f.squashAmt || 0) > amt) return; // a weaker hit never cuts a stronger one
+    f.squashAt = performance.now();
+    f.squashAng = ang;
+    f.squashAmt = amt;
+  }
+
+  function rubblePoly(size) {
+    const n = 4 + Math.floor(Math.random() * 2);
+    const pts = [];
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * TWO_PI + rndIn(-0.3, 0.3);
+      const rr = size * rndIn(0.6, 1);
+      pts.push([Math.cos(a) * rr, Math.sin(a) * rr]);
+    }
+    return pts;
+  }
+
+  // Jagged crack polylines fanning out from an impact point, around a normal.
+  function crackBranches(nx, ny, count, lenMin, lenMax) {
+    const base = Math.atan2(ny, nx);
+    const out = [];
+    for (let i = 0; i < count; i++) {
+      let ang = base + rndIn(-1.25, 1.25);
+      const len = rndIn(lenMin, lenMax);
+      const segs = 3 + Math.floor(Math.random() * 2);
+      const pts = [[0, 0]];
+      let x = 0;
+      let y = 0;
+      for (let s = 0; s < segs; s++) {
+        ang += rndIn(-0.45, 0.45);
+        x += Math.cos(ang) * (len / segs);
+        y += Math.sin(ang) * (len / segs);
+        pts.push([x, y]);
+      }
+      out.push(pts);
+    }
+    return out;
+  }
+
+  // A core hits a wall at (wx, wy); (inX, inY) points back into the arena.
+  function spawnWallImpact(f, wx, wy, inX, inY, slam, speed) {
+    if (HEADLESS || !f) return;
+    const l = Math.hypot(inX, inY) || 1;
+    const nx = inX / l;
+    const ny = inY / l;
+    const tx = -ny;
+    const ty = nx;
+    const ang = Math.atan2(ny, nx);
+    const power = slam ? 1 : clamp((speed - 140) / 520, 0.12, 0.7);
+    setSquash(f, ang, slam ? 0.3 : 0.1 + 0.12 * power);
+    // The glow sits just inside the wall line so the rim stroke drawn later doesn't hide it.
+    impactFx.glows.push({ x: wx + nx * 4, y: wy + ny * 4, tx, ty, len: slam ? 200 : 60 + 100 * power, color: f.color, life: slam ? 0.65 : 0.34, maxLife: slam ? 0.65 : 0.34 });
+    if (impactFx.glows.length > 10) impactFx.glows.shift();
+    const puffs = slam ? 7 : power > 0.35 ? 2 : 1;
+    for (let i = 0; i < puffs; i++) {
+      const life = rndIn(0.45, 0.8) * (slam ? 1.15 : 0.8);
+      impactFx.dust.push({
+        x: wx + tx * rndIn(-18, 18) + nx * 5, y: wy + ty * rndIn(-18, 18) + ny * 5,
+        vx: nx * rndIn(30, 110) + tx * rndIn(-90, 90), vy: ny * rndIn(30, 110) + ty * rndIn(-90, 90),
+        r0: rndIn(4, 8), r1: rndIn(14, 26) * (slam ? 1.3 : 0.85), alpha: slam ? 0.22 : 0.16, life, maxLife: life,
+      });
+    }
+    if (impactFx.dust.length > 60) impactFx.dust.splice(0, impactFx.dust.length - 60);
+    if (!slam) return;
+    for (let i = 0; i < 14; i++) {
+      const spd = rndIn(170, 500);
+      const side = rndIn(-0.95, 0.95);
+      const life = rndIn(0.55, 0.95);
+      impactFx.debris.push({
+        x: wx + tx * rndIn(-10, 10) + nx * 3, y: wy + ty * rndIn(-10, 10) + ny * 3,
+        vx: nx * spd * rndIn(0.5, 1) + tx * spd * side, vy: ny * spd * rndIn(0.5, 1) + ty * spd * side,
+        rot: rndIn(0, TWO_PI), vr: rndIn(-15, 15), pts: rubblePoly(rndIn(4.5, 10)),
+        color: i % 3 === 0 ? f.color : i % 3 === 1 ? "#64748b" : "#cbd5e1",
+        life, maxLife: life,
+      });
+    }
+    if (impactFx.debris.length > 70) impactFx.debris.splice(0, impactFx.debris.length - 70);
+    impactFx.rings.push({ x: wx, y: wy, ang, r0: 10, r1: 130, width: 13, color: f.color, life: 0.45, maxLife: 0.45 });
+    impactFx.rings.push({ x: wx, y: wy, ang, r0: 6, r1: 80, width: 6, color: "#ffffff", life: 0.32, maxLife: 0.32 });
+    impactFx.cracks.push({ x: wx, y: wy, color: f.color, branches: crackBranches(nx, ny, 6, 22, 58), life: 3.2, maxLife: 3.2 });
+    if (impactFx.cracks.length > 8) impactFx.cracks.shift();
+    impactFx.bursts.push({
+      x: clamp(wx + nx * 54, 84, ARENA_SIZE - 84), y: clamp(wy + ny * 46, 58, ARENA_SIZE - 58),
+      text: "WALL SLAM!", color: "#f97316", rot: rndIn(-0.16, 0.16), life: 0.95, maxLife: 0.95,
+    });
+    if (impactFx.bursts.length > 3) impactFx.bursts.shift();
+    spawnParticles(wx, wy, "#fde047", 10, 420, true, ang, 1.1);
+    fxMoment("wallSlam", { x: wx, y: wy });
+  }
+
+  // Two cores bump bodies; (nx, ny) points from a to b, closing = approach speed.
+  function spawnBodyImpact(a, b, nx, ny, closing) {
+    if (HEADLESS || !a || !b) return;
+    const power = clamp((closing - 60) / 380, 0, 1);
+    if (power <= 0.05) return;
+    const ang = Math.atan2(ny, nx);
+    setSquash(a, ang, 0.08 + 0.16 * power);
+    setSquash(b, ang, 0.08 + 0.16 * power);
+    const cx = a.x + nx * a.radius;
+    const cy = a.y + ny * a.radius;
+    impactFx.rings.push({ x: cx, y: cy, ang, r0: 6, r1: 40 + 50 * power, width: 3 + 5 * power, color: "#ffffff", life: 0.24, maxLife: 0.24, full: true });
+    spawnImpact(cx, cy, power > 0.55 ? "#fde047" : "#e2e8f0", 22 + 26 * power, 6 + Math.round(4 * power));
+    const side = ang + Math.PI / 2;
+    spawnParticles(cx, cy, a.color, 3 + Math.round(5 * power), 200 + 240 * power, true, side, 0.4);
+    spawnParticles(cx, cy, b.color, 3 + Math.round(5 * power), 200 + 240 * power, true, side + Math.PI, 0.4);
+    sound.playBodyBump(power);
+    if (power > 0.55) {
+      impactFx.dust.push({ x: cx, y: cy, vx: 0, vy: 0, r0: 6, r1: 36, alpha: 0.2, life: 0.5, maxLife: 0.5 });
+      if (power > 0.8) fxMoment("bodySlam", { x: cx, y: cy });
+    }
+  }
+
+  // Per frame (render side): move the rubble and dust, age everything, and leave skid
+  // marks behind a core that has been sent flying.
+  function updateImpactFx(dt) {
+    if (HEADLESS) return;
+    state.fighters.forEach((f, slot) => {
+      if (slot > 1) return;
+      const last = impactFx.lastPos[slot];
+      const spd = Math.hypot(f.vx || 0, f.vy || 0);
+      if (last && f.alive && f.knockedTimer > 0 && spd > 330) {
+        const dx = f.x - last.x;
+        const dy = f.y - last.y;
+        const d = Math.hypot(dx, dy);
+        if (d < 7) return;
+        if (d < 80) {
+          const px = -dy / d;
+          const py = dx / d;
+          const off = f.radius * 0.42;
+          const w = clamp(spd / 240, 1.4, 3.4);
+          for (const sgn of [1, -1]) {
+            impactFx.skids.push({ x1: last.x + px * off * sgn, y1: last.y + py * off * sgn, x2: f.x + px * off * sgn, y2: f.y + py * off * sgn, w, color: f.color, life: 1.5, maxLife: 1.5 });
+          }
+          if (Math.random() < 0.35) {
+            impactFx.dust.push({ x: f.x - (dx / d) * f.radius, y: f.y - (dy / d) * f.radius, vx: -dx / d * 30, vy: -dy / d * 30, r0: 3, r1: rndIn(12, 20), alpha: 0.16, life: 0.45, maxLife: 0.45 });
+          }
+        }
+      }
+      impactFx.lastPos[slot] = { x: f.x, y: f.y };
+    });
+    if (impactFx.skids.length > 140) impactFx.skids.splice(0, impactFx.skids.length - 140);
+    const drag = Math.pow(0.05, dt);
+    const lo = WALL_PAD + 2;
+    const hi = ARENA_SIZE - WALL_PAD - 2;
+    for (const d of impactFx.debris) {
+      d.x += d.vx * dt;
+      d.y += d.vy * dt;
+      if (d.x < lo || d.x > hi) { d.vx = -d.vx * 0.5; d.x = clamp(d.x, lo, hi); }
+      if (d.y < lo || d.y > hi) { d.vy = -d.vy * 0.5; d.y = clamp(d.y, lo, hi); }
+      d.vx *= drag;
+      d.vy *= drag;
+      d.rot += d.vr * dt;
+      d.vr *= drag;
+    }
+    const dustDrag = Math.pow(0.2, dt);
+    for (const p of impactFx.dust) {
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vx *= dustDrag;
+      p.vy *= dustDrag;
+    }
+    for (const key of ["debris", "dust", "skids", "glows", "cracks", "rings", "bursts"]) {
+      const arr = impactFx[key];
+      for (let i = arr.length - 1; i >= 0; i--) {
+        arr[i].life -= dt;
+        if (arr[i].life <= 0) arr.splice(i, 1);
+      }
+    }
+  }
+
+  // Floor layer: under the cores.
+  function drawImpactFloor(g, isLight, useGlow) {
+    if (impactFx.skids.length) {
+      g.save();
+      g.lineCap = "round";
+      for (const s of impactFx.skids) {
+        const a = clamp(s.life / s.maxLife, 0, 1);
+        g.beginPath();
+        g.moveTo(s.x1, s.y1);
+        g.lineTo(s.x2, s.y2);
+        g.globalAlpha = 0.45 * a;
+        g.strokeStyle = isLight ? "#475569" : s.color;
+        g.lineWidth = s.w + 0.6;
+        g.stroke();
+        if (!isLight) {
+          g.globalAlpha = 0.28 * a;
+          g.strokeStyle = "#e2e8f0";
+          g.lineWidth = Math.max(0.8, s.w * 0.35);
+          g.stroke();
+        }
+      }
+      g.restore();
+    }
+    if (impactFx.dust.length) {
+      g.save();
+      g.fillStyle = isLight ? "#94a3b8" : "#cbd5e1";
+      for (const p of impactFx.dust) {
+        const t = 1 - p.life / p.maxLife;
+        const rr = lerp(p.r0, p.r1, easeOutCubic(t));
+        g.globalAlpha = p.alpha * (1 - t);
+        g.beginPath();
+        g.arc(p.x, p.y, rr, 0, TWO_PI);
+        g.arc(p.x + rr * 0.45, p.y - rr * 0.3, rr * 0.7, 0, TWO_PI);
+        g.fill();
+      }
+      g.restore();
+    }
+    for (const cr of impactFx.cracks) {
+      const age = cr.maxLife - cr.life;
+      const grow = clamp(age / 0.12, 0, 1);
+      const heat = clamp(1 - age / 0.9, 0, 1);
+      const fade = clamp(cr.life / 0.8, 0, 1);
+      g.save();
+      g.translate(cr.x, cr.y);
+      g.lineCap = "round";
+      g.lineJoin = "round";
+      g.beginPath();
+      for (const br of cr.branches) {
+        const n = Math.max(1, Math.ceil((br.length - 1) * grow));
+        g.moveTo(br[0][0], br[0][1]);
+        for (let k = 1; k <= n; k++) g.lineTo(br[k][0], br[k][1]);
+      }
+      g.globalAlpha = 0.6 * fade;
+      g.strokeStyle = isLight ? "#334155" : "#020617";
+      g.lineWidth = 3.4;
+      g.stroke();
+      if (heat > 0) {
+        if (useGlow) g.globalCompositeOperation = "lighter";
+        g.globalAlpha = heat * fade;
+        g.strokeStyle = cr.color;
+        g.lineWidth = 2.4;
+        g.stroke();
+        g.globalAlpha = heat * heat * fade;
+        g.strokeStyle = "#ffffff";
+        g.lineWidth = 1;
+        g.stroke();
+      }
+      g.restore();
+    }
+  }
+
+  // Top layer: over the cores, under the combat numbers.
+  function drawImpactTop(g, isLight, useGlow) {
+    for (const wg of impactFx.glows) {
+      const a = clamp(wg.life / wg.maxLife, 0, 1);
+      const half = (wg.len / 2) * (0.65 + 0.35 * (1 - a));
+      const x1 = wg.x - wg.tx * half;
+      const y1 = wg.y - wg.ty * half;
+      const x2 = wg.x + wg.tx * half;
+      const y2 = wg.y + wg.ty * half;
+      const rgb = hexToRgb(wg.color).join(",");
+      const grad = g.createLinearGradient(x1, y1, x2, y2);
+      grad.addColorStop(0, `rgba(${rgb}, 0)`);
+      grad.addColorStop(0.5, `rgba(${rgb}, 1)`);
+      grad.addColorStop(1, `rgba(${rgb}, 0)`);
+      g.save();
+      if (useGlow) g.globalCompositeOperation = "lighter";
+      g.lineCap = "round";
+      g.globalAlpha = a;
+      g.strokeStyle = grad;
+      g.lineWidth = 4 + 10 * a;
+      g.beginPath();
+      g.moveTo(x1, y1);
+      g.lineTo(x2, y2);
+      g.stroke();
+      const core = g.createLinearGradient(x1, y1, x2, y2);
+      core.addColorStop(0.2, "rgba(255, 255, 255, 0)");
+      core.addColorStop(0.5, "rgba(255, 255, 255, 1)");
+      core.addColorStop(0.8, "rgba(255, 255, 255, 0)");
+      g.strokeStyle = core;
+      g.lineWidth = 1 + 2.5 * a;
+      g.stroke();
+      g.restore();
+    }
+    for (const rg of impactFx.rings) {
+      const p = 1 - clamp(rg.life / rg.maxLife, 0, 1);
+      const rr = lerp(rg.r0, rg.r1, easeOutCubic(p));
+      g.save();
+      if (useGlow) g.globalCompositeOperation = "lighter";
+      g.globalAlpha = 1 - p * p;
+      g.strokeStyle = isLight && rg.color === "#ffffff" ? "#0f172a" : rg.color;
+      g.lineWidth = Math.max(1, rg.width * (1 - p));
+      g.beginPath();
+      if (rg.full) g.arc(rg.x, rg.y, rr, 0, TWO_PI);
+      else g.arc(rg.x, rg.y, rr, rg.ang - Math.PI / 2, rg.ang + Math.PI / 2);
+      g.stroke();
+      g.restore();
+    }
+    for (const d of impactFx.debris) {
+      const a = clamp(d.life / d.maxLife, 0, 1);
+      g.save();
+      g.translate(d.x, d.y);
+      g.rotate(d.rot);
+      g.globalAlpha = clamp(a * 1.6, 0, 1);
+      g.beginPath();
+      d.pts.forEach(([px, py], k) => (k ? g.lineTo(px, py) : g.moveTo(px, py)));
+      g.closePath();
+      g.fillStyle = d.color;
+      g.fill();
+      g.lineWidth = 1.2;
+      g.strokeStyle = "#0f172a";
+      g.stroke();
+      g.restore();
+    }
+    for (const b of impactFx.bursts) drawImpactBurst(g, b);
+  }
+
+  // Comic sticker: a jagged starburst with the label on it, popped in with overshoot.
+  function drawImpactBurst(g, b) {
+    const age = b.maxLife - b.life;
+    const sc = age < 0.09 ? 0.45 + 0.8 * (age / 0.09) : age < 0.17 ? 1.25 - 0.25 * ((age - 0.09) / 0.08) : 1;
+    g.save();
+    g.translate(b.x, b.y);
+    g.rotate(b.rot);
+    g.scale(sc, sc);
+    g.globalAlpha = clamp(b.life / 0.25, 0, 1);
+    g.font = "italic 900 17px 'Segoe UI', sans-serif";
+    const rx = g.measureText(b.text).width / 2 + 18;
+    const ry = 24;
+    g.beginPath();
+    const n = 18;
+    for (let k = 0; k < n * 2; k++) {
+      const a = (k / (n * 2)) * TWO_PI;
+      const rr = k % 2 === 0 ? 1 : k % 4 === 1 ? 0.72 : 0.8;
+      const x = Math.cos(a) * rx * rr;
+      const y = Math.sin(a) * ry * rr;
+      if (k) g.lineTo(x, y);
+      else g.moveTo(x, y);
+    }
+    g.closePath();
+    g.fillStyle = b.color;
+    g.fill();
+    g.lineWidth = 3;
+    g.lineJoin = "round";
+    g.strokeStyle = "#0f172a";
+    g.stroke();
+    g.beginPath();
+    g.ellipse(0, -ry * 0.18, rx * 0.62, ry * 0.42, 0, 0, TWO_PI);
+    g.fillStyle = "rgba(255, 237, 213, 0.35)";
+    g.fill();
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.lineWidth = 4;
+    g.strokeStyle = "#0f172a";
+    g.strokeText(b.text, 0, 1);
+    g.fillStyle = "#ffffff";
+    g.fillText(b.text, 0, 1);
+    g.restore();
+  }
+
   function reelFxOn() {
     return !HEADLESS && (state.clipMode || recorderState.active);
   }
@@ -631,6 +999,7 @@
     arenaFx.flashes.length = 0;
     arenaFx.rings.length = 0;
     resetTension();
+    resetImpactFx();
   }
 
   // Remaining strength (1 to 0) of a timed effect.
@@ -999,6 +1368,23 @@
       case "skill":
         sound.playSkillFire(d.f && d.f.slot === 0 ? -0.55 : 0.55);
         break;
+      case "wallSlam":
+        // Camera kick toward the struck wall (the rubble and cracks live in impactFx).
+        if (reel) {
+          fxShake(9, 0.2);
+          fxPunch(0.03, 0.2, ax, ay);
+        } else if (desktop) {
+          pushPunch(arenaFx, 0.035, 0.2, ax, ay);
+        }
+        break;
+      case "bodySlam":
+        if (reel) {
+          fxShake(6, 0.14);
+          fxPunch(0.02, 0.16, ax, ay);
+        } else if (desktop) {
+          pushPunch(arenaFx, 0.022, 0.16, ax, ay);
+        }
+        break;
       case "lethal": {
         // A core is one big hit from a KO: the lock-on ring snaps onto it (drawn with
         // the fighters) with a targeting beep on its side.
@@ -1247,6 +1633,8 @@
       weaponReach: f.weaponReach,
       relicKind: f.relic ? f.relic.kind : null,
       id: f.id,
+      phaseStage: f.phaseStage, // the ghost keeps the core's current silhouette
+      auraSpin: f.auraSpin,
       alpha,
       life: 0.17, maxLife: 0.17,
     });
@@ -2901,11 +3289,13 @@
         const phasesBeforeSlam = f.phasesLeft;
         if (wasWallSlam) {
           f.knockedTimer = 0;
-          stampScar("crack", wx, wy, Math.atan2(-inY, -inX), 0, f.color, 26);
+          // The floor scar cracks open into the arena (it pointed into the wall and got clipped).
+          stampScar("crack", wx, wy, Math.atan2(inY, inX), 0, f.color, 26);
           state.hitStop = Math.max(state.hitStop, 0.035);
           triggerShake(7.5, 0.16);
           state.shockwaves.push({ x: wx, y: wy, r: 10, maxR: 76, color: f.color, life: 0.26, maxLife: 0.26 });
-          spawnText(clamp(wx + inX * 28, 70, ARENA_SIZE - 70), clamp(wy + inY * 22, 48, ARENA_SIZE - 48), "WALL SLAM!", "#fb923c", 1.06);
+          // Rubble, hot cracks, half-ring shockwaves and the "WALL SLAM!" burst (visual only).
+          spawnWallImpact(f, wx, wy, inX, inY, true, curSpd);
           if (opp) applyDamage(opp, f, 8, wx, wy, inX, inY, false, 0.5, "wall");
           if (!f.alive || state.koPending) continue;
         }
@@ -2926,8 +3316,10 @@
           f.vx = (f.vx + (ARENA_SIZE * 0.5 - f.x) * 0.45) * 0.72;
           f.vy = (f.vy + (ARENA_SIZE * 0.5 - f.y) * 0.45) * 0.72;
         }
-        f.scaleX = 0.84; f.scaleY = 1.18;
-        state.wallFlash = 0.45;
+        // Squash along the wall normal (visual only); the whole rim only flashes on a
+        // slam, an ordinary bounce lights up the struck strip of wall instead.
+        if (wasWallSlam) state.wallFlash = 0.45;
+        else spawnWallImpact(f, wx, wy, inX, inY, false, curSpd);
         if (wasWallSlam && !phaseBrokeOnWall) sound.playWallSlam();
         else if (!phaseBrokeOnWall) sound.playBounce();
         spawnParticles(wx, wy, f.color, wasWallSlam ? 11 : 5, wasWallSlam ? 290 : 190, true, Math.atan2(inY, inX), 0.85);
@@ -3075,6 +3467,8 @@
           spawnImpact(hx, hy, "#fde047", 48, 10);
           spawnParticles(hx, hy, "#fde047", 14, 380, true);
           spawnText(hx, hy - 18, "HEAD-ON PARRY!", "#fde047", 1.12);
+          setSquash(p1, Math.atan2(ny, nx), 0.26);
+          setSquash(p2, Math.atan2(ny, nx), 0.26);
           state.hitStop = Math.max(state.hitStop, 0.045);
           triggerShake(6.5, 0.14);
           if (ui.parryPill) ui.parryPill.textContent = formatParryPill();
@@ -3084,6 +3478,8 @@
         } else if (p1.bodyCooldown <= 0 && p2.bodyCooldown <= 0) {
           p1.bodyCooldown = 0.25; p2.bodyCooldown = 0.25;
           spawnRipple((p1.x + p2.x) * 0.5, (p1.y + p2.y) * 0.5, "#ffffff", 28);
+          // Contact flash, sideways sparks and squash scaled by the closing speed (visual only).
+          spawnBodyImpact(p1, p2, nx, ny, -vn);
           if (p1.id === "solar") triggerConditionalSkill(p1, p2, "clash");
           if (p2.id === "solar") triggerConditionalSkill(p2, p1, "clash");
         }
@@ -3273,6 +3669,7 @@
   }
 
   function updateVisuals(dt, rawDt) {
+    updateImpactFx(dt);
     if (state.wallFlash > 0) state.wallFlash = Math.max(0, state.wallFlash - dt * 2.6);
     if (state.impactFrameTimer > 0) state.impactFrameTimer = Math.max(0, state.impactFrameTimer - rawDt);
     if (state.duelAlertTimer > 0) {
@@ -4029,6 +4426,7 @@
       ctx.globalAlpha = isLight ? 0.58 : 0.78;
       ctx.drawImage(scarCanvas, 0, 0);
       ctx.restore();
+      drawImpactFloor(ctx, isLight, useGlow);
     } else {
       // High-Contrast Anime Black Flash Frame: Crimson Distortion + Multi-Fork Lightning!
       const seed0 = state.impactBoltSeeds[0];
@@ -4374,6 +4772,9 @@
         drawAfterimageGhost(ctx, { ...f, x: f.x - 5, y: f.y - 2, color: "#38bdf8", alpha: 0.48, life: 1, maxLife: 1 }, false);
         drawAfterimageGhost(ctx, { ...f, x: f.x + 5, y: f.y + 2, color: "#f43f5e", alpha: 0.48, life: 1, maxLife: 1 }, false);
       }
+      // AETHER's iris keeps its eye on the opponent (render-only field).
+      const foe = state.fighters.find((o) => o !== f && o.alive);
+      if (foe) f.lookAng = Math.atan2(foe.y - f.y, foe.x - f.x);
       drawCoreFighter(ctx, f, isLight && !isImpactFrame);
       drawSkillPips(ctx, f);
       drawLethalLock(ctx, f, state.fighters.indexOf(f), isLight && !isImpactFrame);
@@ -4533,6 +4934,8 @@
       ctx.fill();
       ctx.restore();
     }
+
+    drawImpactTop(ctx, isLight, useGlow);
 
     // Clean Pop-In Combat Numbers
     for (const t of state.texts) {
@@ -8003,6 +8406,7 @@
         bed: sound.bed ? +sound.bed.level.toFixed(3) : null,
         dramaSlow: +state.dramaSlow.timer.toFixed(3),
       },
+      impact: Object.fromEntries(["debris", "dust", "skids", "glows", "cracks", "rings", "bursts"].map((k) => [k, impactFx[k].length])),
     }),
     advanceTourneyRound,
     toggleRecording,

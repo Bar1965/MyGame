@@ -47,6 +47,21 @@ Outside the HUD only two bands stay visible under the Reels, TikTok and Shorts U
 
 The skill name is the same everywhere: on the card, and in the text that pops when the skill fires.
 
+#### Core designs
+
+Each core has its own body, and it evolves at every phase break (Phase 1, Phase 2, awakened Phase 3). The collider is still a circle; fins, rays and the disk only decorate it.
+
+| Core | Body | Phase 2 | Phase 3 |
+| --- | --- | --- | --- |
+| AETHER | A sphere with an iris that keeps its eye on the opponent | Six points of light ring the iris ("Six Eyes") | The iris turns Hollow Purple |
+| CRIMSON | Four cleaver fins in an X around a blood-red core cut by a double slash | Longer fins | Pale fins, the slash burns white |
+| TEMPEST | A turbine: saw-tooth rim and a vortex that spin with the wind | Taller teeth | A fourth vortex arm, ten teeth |
+| ABYSS | A black hole with a photon ring and a tilted accretion disk around it | Wider disk | The disk burns pale pink |
+| SOLAR | A sun whose corona flares longer as the Thermal heat builds | Longer rays | Twelve rays, white-hot core |
+| AEGIS | A hexagonal plate with rivets and a shield crest (gold when Bastion Nova is almost charged) | The plate splits into armour segments | A second plate turned 30° joins it |
+
+On a hit the whole silhouette flashes white, from Phase 2 the body shows glowing cracks, and on its last legs its edge flickers red.
+
 #### Frame effects and sound
 
 Big moments use the whole 9:16 frame, not just the arena:
@@ -55,6 +70,10 @@ Big moments use the whole 9:16 frame, not just the arena:
 | --- | --- | --- |
 | Face-off start / end | `FIGHT!` stamp, white pop | Announcer `READY` … `FIGHT!`, boxing bell |
 | Hit | HP bars shake and flash white, a white damage trail drains after a beat | — |
+| Wall bounce | The core squashes against the wall and wobbles back, the struck strip of wall lights up in its colour, a puff of dust | — |
+| Wall slam | Hot cracks fan out from the impact and cool down, rubble flies off the wall, a half-ring shockwave, a dust cloud, the comic `WALL SLAM!` burst and a camera kick toward the wall | Rubble rattle on top of the slam |
+| Body bump | Contact flash and ring, sparks squirting out sideways in both colours, both cores squash (scaled by how hard they met) | A dull thud |
+| Knocked flying | Two skid marks scored into the floor behind the core, with dust | — |
 | Crit | Small zoom punch and shake | Heavy punch layer |
 | Skill fires | A streak of light runs from the core to its skill card, which then lights up | Rising chirp on that fighter's side (stereo) |
 | Phase break | Edge glow in the broken core's colour, shake, zoom punch, the emptied HP segment breaks off the HUD | Glass shatter layer |

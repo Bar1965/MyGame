@@ -517,6 +517,486 @@
     ctx.restore();
   }
 
+  // ---------------------------------------------------------------------------
+  // Core bodies: one silhouette per archetype that evolves with the phase stage
+  // (Phase 1, Phase 2, awakened Phase 3). Purely visual: the collider is still the
+  // circle of radius r; fins, rays, teeth and the void disk only decorate it.
+  // ---------------------------------------------------------------------------
+  const TAU = Math.PI * 2;
+  const AEGIS_CREST = typeof Path2D !== "undefined" ? new Path2D("M12 3 5 6v6c0 4.5 3 7.8 7 9 4-1.2 7-4.5 7-9V6l-7-3Z") : null;
+
+  function coreStage(f) {
+    return Math.max(1, Math.min(3, f.phaseStage || 1));
+  }
+
+  function hexPath(ctx, R, rot = 0, begin = true) {
+    if (begin) ctx.beginPath();
+    for (let k = 0; k < 6; k++) {
+      const a = rot + (k * Math.PI) / 3;
+      if (k === 0) ctx.moveTo(Math.cos(a) * R, Math.sin(a) * R);
+      else ctx.lineTo(Math.cos(a) * R, Math.sin(a) * R);
+    }
+    ctx.closePath();
+  }
+
+  // Star outline: n points alternating between rOut and rIn.
+  function starPath(ctx, n, rOut, rIn, rot = 0, begin = true) {
+    if (begin) ctx.beginPath();
+    for (let k = 0; k < n * 2; k++) {
+      const a = rot + (k * Math.PI) / n;
+      const rr = k % 2 === 0 ? rOut : rIn;
+      if (k === 0) ctx.moveTo(Math.cos(a) * rr, Math.sin(a) * rr);
+      else ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr);
+    }
+    ctx.closePath();
+  }
+
+  // Turbine rim: n saw teeth that rise slowly and drop sharply (reads as spin).
+  function sawRing(ctx, r, h, n, rot = 0) {
+    const span = TAU / n;
+    ctx.beginPath();
+    for (let k = 0; k < n; k++) {
+      const a0 = rot + k * span;
+      const aTip = a0 + span * 0.78;
+      const aDrop = a0 + span * 0.86;
+      const am = a0 + span * 0.42;
+      if (k === 0) ctx.moveTo(Math.cos(a0) * r, Math.sin(a0) * r);
+      else ctx.lineTo(Math.cos(a0) * r, Math.sin(a0) * r);
+      ctx.quadraticCurveTo(Math.cos(am) * (r + h * 0.3), Math.sin(am) * (r + h * 0.3), Math.cos(aTip) * (r + h), Math.sin(aTip) * (r + h));
+      ctx.lineTo(Math.cos(aDrop) * r, Math.sin(aDrop) * r);
+    }
+    ctx.closePath();
+  }
+
+  // One CRIMSON cleaver fin along +x, its base hidden inside the body.
+  function crimsonFin(ctx, r, tip) {
+    ctx.beginPath();
+    ctx.moveTo(r * 0.45, -r * 0.44);
+    ctx.quadraticCurveTo(r * 1.02, -r * 0.46, tip, r * 0.08);
+    ctx.quadraticCurveTo(r * 0.92, r * 0.06, r * 0.5, r * 0.32);
+    ctx.closePath();
+  }
+
+  // Outer silhouette of a core (hit flash and afterimage ghosts).
+  function traceCoreSilhouette(ctx, f, r) {
+    const stage = coreStage(f);
+    const spin = f.auraSpin || 0;
+    if (f.id === "aegis") {
+      hexPath(ctx, r * 1.12, -Math.PI / 2);
+    } else if (f.id === "solar") {
+      starPath(ctx, stage >= 3 ? 12 : 8, r + 3 + stage * 1.8, r * 0.97, spin * 0.22);
+    } else if (f.id === "tempest") {
+      sawRing(ctx, r, 3 + stage * 1.6, stage >= 3 ? 10 : 8, spin * 1.4);
+    } else if (f.id === "crimson") {
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, TAU);
+      starPath(ctx, 4, r + 7 + stage * 3, r * 0.62, spin * 0.3 + Math.PI / 4, false);
+    } else {
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, TAU);
+    }
+  }
+
+  // Squash and stretch from wall and body impacts: squashed along the impact normal,
+  // then a damped wobble back (render clock, set by the engine with setSquash).
+  function coreSquash(f) {
+    if (!f.squashAt) return null;
+    const t = (performance.now() - f.squashAt) / 1000;
+    if (t < 0 || t > 0.42) return null;
+    const amt = (f.squashAmt || 0) * Math.exp(-t * 10) * Math.cos(t * 30);
+    return Math.abs(amt) < 0.004 ? null : { ang: f.squashAng || 0, amt };
+  }
+
+  function bodyDisc(ctx, r, o) {
+    ctx.beginPath();
+    ctx.arc(0, 0, r + o.jit, 0, TAU);
+    ctx.fillStyle = o.base;
+    ctx.fill();
+    ctx.lineWidth = o.rimW;
+    ctx.strokeStyle = o.rimCol;
+    ctx.stroke();
+  }
+
+  // AETHER, Limitless: a perfect sphere with an iris that keeps its eye on the
+  // opponent; Six Eyes light up in Phase 2, the iris turns Hollow Purple in Phase 3.
+  function bodyAether(ctx, f, r, o) {
+    const awake = o.stage >= 3;
+    bodyDisc(ctx, r, o);
+    const ir = r * 0.74;
+    const g = ctx.createRadialGradient(0, 0, r * 0.06, 0, 0, ir);
+    g.addColorStop(0, "#f0f9ff");
+    g.addColorStop(0.38, awake ? "#a855f7" : o.col);
+    g.addColorStop(1, awake ? "#3b0764" : "#0c4a6e");
+    ctx.beginPath();
+    ctx.arc(0, 0, ir, 0, TAU);
+    ctx.fillStyle = g;
+    ctx.fill();
+    ctx.save();
+    ctx.rotate(o.spin * 0.35);
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.32)";
+    ctx.lineWidth = Math.max(1, r * 0.04);
+    ctx.beginPath();
+    for (let k = 0; k < 12; k++) {
+      const a = (k * TAU) / 12;
+      ctx.moveTo(Math.cos(a) * ir * 0.45, Math.sin(a) * ir * 0.45);
+      ctx.lineTo(Math.cos(a) * ir * 0.93, Math.sin(a) * ir * 0.93);
+    }
+    ctx.stroke();
+    ctx.restore();
+    if (o.stage >= 2) {
+      ctx.save();
+      ctx.rotate(-o.spin * 0.5);
+      ctx.fillStyle = awake ? "#fda4af" : "#e0f2fe";
+      for (let k = 0; k < 6; k++) {
+        const a = (k * TAU) / 6;
+        ctx.beginPath();
+        ctx.arc(Math.cos(a) * ir * 0.76, Math.sin(a) * ir * 0.76, r * 0.055, 0, TAU);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+    const la = typeof f.lookAng === "number" ? f.lookAng : 0;
+    const px = Math.cos(la) * r * 0.14;
+    const py = Math.sin(la) * r * 0.14;
+    ctx.beginPath();
+    ctx.arc(px, py, r * 0.25, 0, TAU);
+    ctx.fillStyle = "#020617";
+    ctx.fill();
+    ctx.lineWidth = Math.max(1.2, r * 0.055);
+    ctx.strokeStyle = o.od ? "#fde047" : awake ? "#f0abfc" : "#bae6fd";
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(px - r * 0.08, py - r * 0.09, r * 0.075, 0, TAU);
+    ctx.fillStyle = "#ffffff";
+    ctx.fill();
+  }
+
+  // CRIMSON, Cleave: four cleaver fins in an X (longer each phase) and a blood-red
+  // core cut by a double slash that burns white in Phase 3.
+  function bodyCrimson(ctx, f, r, o) {
+    const tip = r + 7 + o.stage * 3;
+    const rot = o.spin * 0.3 + Math.PI / 4;
+    ctx.save();
+    ctx.rotate(rot);
+    for (let k = 0; k < 4; k++) {
+      ctx.save();
+      ctx.rotate((k * Math.PI) / 2);
+      crimsonFin(ctx, r, tip);
+      ctx.fillStyle = o.stage >= 3 ? o.sec : o.col;
+      ctx.fill();
+      ctx.lineWidth = 1.8;
+      ctx.lineJoin = "round";
+      ctx.strokeStyle = "#0f172a";
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.restore();
+    bodyDisc(ctx, r, o);
+    const g = ctx.createRadialGradient(0, 0, r * 0.1, 0, 0, r * 0.7);
+    g.addColorStop(0, o.stage >= 3 ? "#fff1f2" : o.sec);
+    g.addColorStop(0.45, o.col);
+    g.addColorStop(1, "#4c0519");
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.68, 0, TAU);
+    ctx.fillStyle = g;
+    ctx.fill();
+    const hw = r * (o.stage >= 3 ? 0.15 : 0.11);
+    ctx.save();
+    ctx.rotate(rot);
+    for (let k = 0; k < 2; k++) {
+      if (k) ctx.rotate(Math.PI / 2);
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.6, 0);
+      ctx.quadraticCurveTo(0, -hw * 2, r * 0.6, 0);
+      ctx.quadraticCurveTo(0, hw * 2, -r * 0.6, 0);
+      ctx.closePath();
+      ctx.fillStyle = o.od ? "#fde047" : "#ffffff";
+      ctx.fill();
+      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = o.col;
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // TEMPEST, Gale: a turbine whose saw-tooth rim and inner vortex spin with the wind
+  // (mirrored for a reverse spin); a fourth arm and more teeth in Phase 3.
+  function bodyTempest(ctx, f, r, o) {
+    const dir = (f.spinDir || 1) < 0 ? -1 : 1;
+    ctx.save();
+    ctx.scale(1, dir);
+    sawRing(ctx, r + o.jit, 3 + o.stage * 1.6, o.stage >= 3 ? 10 : 8, o.spin * 1.4);
+    ctx.fillStyle = o.base;
+    ctx.fill();
+    ctx.lineWidth = o.rimW;
+    ctx.lineJoin = "round";
+    ctx.strokeStyle = o.rimCol;
+    ctx.stroke();
+    const arms = o.stage >= 3 ? 4 : 3;
+    ctx.rotate(o.spin * 2.4);
+    ctx.lineCap = "round";
+    for (let k = 0; k < arms; k++) {
+      const a0 = (k * TAU) / arms;
+      ctx.beginPath();
+      for (let s = 0; s <= 8; s++) {
+        const t = s / 8;
+        const rad = r * (0.14 + 0.6 * t);
+        const ang = a0 + t * 2.1;
+        if (s === 0) ctx.moveTo(Math.cos(ang) * rad, Math.sin(ang) * rad);
+        else ctx.lineTo(Math.cos(ang) * rad, Math.sin(ang) * rad);
+      }
+      ctx.lineWidth = r * 0.17;
+      ctx.strokeStyle = o.col;
+      ctx.stroke();
+      ctx.lineWidth = r * 0.06;
+      ctx.strokeStyle = o.stage >= 3 ? o.sec : "rgba(255, 255, 255, 0.8)";
+      ctx.stroke();
+    }
+    ctx.restore();
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.17, 0, TAU);
+    ctx.fillStyle = o.od ? "#fde047" : "#ffffff";
+    ctx.fill();
+  }
+
+  // ABYSS accretion disk, drawn in two halves around the body for depth.
+  function abyssDisk(ctx, r, o, front) {
+    const rx = r * (1.34 + 0.07 * o.stage);
+    const ry = r * 0.34;
+    ctx.save();
+    ctx.rotate(-0.35 + Math.sin(o.spin * 0.25) * 0.12);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, rx, ry, 0, front ? 0 : Math.PI, front ? Math.PI : TAU);
+    ctx.lineCap = "round";
+    ctx.lineWidth = r * 0.2;
+    ctx.strokeStyle = o.col;
+    ctx.globalAlpha = front ? 0.9 : 0.5;
+    ctx.stroke();
+    ctx.lineWidth = r * 0.07;
+    ctx.strokeStyle = o.stage >= 3 ? "#fdf4ff" : o.sec;
+    ctx.globalAlpha = front ? 1 : 0.65;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // ABYSS, Void: a black hole with a photon ring and a tilted accretion disk that
+  // widens each phase and burns pale pink in Phase 3.
+  function bodyAbyss(ctx, f, r, o) {
+    abyssDisk(ctx, r, o, false);
+    bodyDisc(ctx, r, { ...o, base: o.lightBg ? "#1e1b4b" : "#05020e" });
+    const g = ctx.createRadialGradient(0, 0, r * 0.3, 0, 0, r * 0.95);
+    g.addColorStop(0, "rgba(0, 0, 0, 0)");
+    g.addColorStop(0.72, `rgba(${o.rgb}, 0.45)`);
+    g.addColorStop(1, "rgba(0, 0, 0, 0)");
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.95, 0, TAU);
+    ctx.fillStyle = g;
+    ctx.fill();
+    ctx.save();
+    ctx.rotate(-o.spin * 0.8);
+    ctx.setLineDash([r * 0.26, r * 0.17]);
+    ctx.lineWidth = Math.max(1.2, r * 0.05);
+    ctx.strokeStyle = "rgba(232, 121, 249, 0.65)";
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.72, 0, TAU);
+    ctx.stroke();
+    ctx.restore();
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.5, 0, TAU);
+    ctx.lineWidth = Math.max(1.5, r * 0.07);
+    ctx.strokeStyle = o.od ? "#fde047" : o.sec;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.32, 0, TAU);
+    ctx.fillStyle = "#000000";
+    ctx.fill();
+    abyssDisk(ctx, r, o, true);
+  }
+
+  // SOLAR, Thermal: a sun whose corona flares longer as the heat builds and gains
+  // four more rays in Phase 3; the core grows white-hot with the heat.
+  function bodySolar(ctx, f, r, o) {
+    const heat = Math.min(1, (f.condCount || 0) / 6);
+    ctx.save();
+    ctx.rotate(o.spin * 0.22);
+    starPath(ctx, o.stage >= 3 ? 12 : 8, r + 3 + o.stage * 1.8 + heat * 4, r * 0.9);
+    ctx.fillStyle = o.stage >= 3 || heat > 0.66 ? "#fde047" : o.sec;
+    ctx.fill();
+    ctx.lineWidth = 1.4;
+    ctx.globalAlpha = 0.6;
+    ctx.strokeStyle = o.stroke;
+    ctx.stroke();
+    ctx.restore();
+    const g = ctx.createRadialGradient(-r * 0.22, -r * 0.24, r * 0.05, 0, 0, r);
+    g.addColorStop(0, "#fffbeb");
+    g.addColorStop(0.35, "#fde047");
+    g.addColorStop(0.72, o.col);
+    g.addColorStop(1, "#9a3412");
+    ctx.beginPath();
+    ctx.arc(0, 0, r + o.jit, 0, TAU);
+    ctx.fillStyle = g;
+    ctx.fill();
+    ctx.lineWidth = o.rimW * 0.8;
+    ctx.strokeStyle = o.rimCol;
+    ctx.stroke();
+    ctx.save();
+    ctx.rotate(-o.spin * 0.6);
+    ctx.setLineDash([r * 0.3, r * 0.2]);
+    ctx.lineWidth = Math.max(1.4, r * 0.07);
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.6)";
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.62, 0, TAU);
+    ctx.stroke();
+    ctx.restore();
+    ctx.beginPath();
+    ctx.arc(0, 0, r * (0.2 + 0.06 * heat + (o.stage >= 3 ? 0.05 : 0)), 0, TAU);
+    ctx.fillStyle = "#ffffff";
+    ctx.fill();
+  }
+
+  // AEGIS, Bastion: a heavy hexagonal plate with rivets and a shield crest; seams
+  // split the plate in Phase 2, a second plate turned 30 degrees joins in Phase 3.
+  // The crest turns gold when the Bastion Nova is almost charged.
+  function bodyAegis(ctx, f, r, o) {
+    const R = (r + o.jit) * 1.12;
+    const rot = -Math.PI / 2;
+    if (o.stage >= 3) {
+      ctx.save();
+      ctx.rotate(o.spin * 0.15);
+      hexPath(ctx, R * 1.04, rot + Math.PI / 6);
+      ctx.fillStyle = o.sec;
+      ctx.fill();
+      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = o.stroke;
+      ctx.stroke();
+      ctx.restore();
+    }
+    hexPath(ctx, R, rot);
+    ctx.fillStyle = o.base;
+    ctx.fill();
+    ctx.lineWidth = o.rimW + 0.4;
+    ctx.lineJoin = "round";
+    ctx.strokeStyle = o.rimCol;
+    ctx.stroke();
+    const g = ctx.createLinearGradient(0, -r * 0.7, 0, r * 0.7);
+    g.addColorStop(0, o.sec);
+    g.addColorStop(0.5, o.col);
+    g.addColorStop(1, "#9a3412");
+    hexPath(ctx, r * 0.7, rot);
+    ctx.fillStyle = g;
+    ctx.fill();
+    ctx.lineWidth = 1.4;
+    ctx.strokeStyle = o.stroke;
+    ctx.globalAlpha = 0.7;
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+    if (o.stage >= 2) {
+      ctx.beginPath();
+      for (let k = 0; k < 6; k++) {
+        const a = rot + (k * Math.PI) / 3;
+        ctx.moveTo(Math.cos(a) * r * 0.7, Math.sin(a) * r * 0.7);
+        ctx.lineTo(Math.cos(a) * R * 0.96, Math.sin(a) * R * 0.96);
+      }
+      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = o.col;
+      ctx.stroke();
+    }
+    ctx.fillStyle = o.lightBg ? "#0f172a" : "#e2e8f0";
+    for (let k = 0; k < 6; k++) {
+      const a = rot + Math.PI / 6 + (k * Math.PI) / 3;
+      ctx.beginPath();
+      ctx.arc(Math.cos(a) * R * 0.8, Math.sin(a) * R * 0.8, Math.max(1.2, r * 0.06), 0, TAU);
+      ctx.fill();
+    }
+    if (AEGIS_CREST) {
+      const charged = Math.min(1, (f.condCount || 0) / 38) > 0.65;
+      const s = r * 0.043;
+      ctx.save();
+      ctx.scale(s, s);
+      ctx.translate(-12, -12);
+      ctx.fillStyle = o.od || charged ? "#fde047" : o.lightBg ? "#ffffff" : "#0f172a";
+      ctx.fill(AEGIS_CREST);
+      ctx.lineWidth = 1.6 / s;
+      ctx.lineJoin = "round";
+      ctx.strokeStyle = "#ffffff";
+      ctx.stroke(AEGIS_CREST);
+      ctx.restore();
+    }
+  }
+
+  // The previous generic body, kept for any core without a design of its own.
+  function bodyGeneric(ctx, f, r, o) {
+    bodyDisc(ctx, r, o);
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.64, 0, TAU);
+    ctx.fillStyle = o.col;
+    ctx.fill();
+    ctx.lineWidth = 1.8;
+    ctx.strokeStyle = o.stroke;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.24, 0, TAU);
+    ctx.fillStyle = o.od ? "#fde047" : "#ffffff";
+    ctx.fill();
+  }
+
+  const CORE_BODIES = { aether: bodyAether, crimson: bodyCrimson, tempest: bodyTempest, abyss: bodyAbyss, solar: bodySolar, aegis: bodyAegis };
+
+  function drawCoreBody(ctx, f, r, o) {
+    if (o.flash) {
+      // Hit flash: the whole silhouette pops white for a frame or two.
+      traceCoreSilhouette(ctx, f, r + o.jit);
+      ctx.fillStyle = "#ffffff";
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.lineJoin = "round";
+      ctx.strokeStyle = o.lightBg ? "#0f172a" : f.color;
+      ctx.stroke();
+      return;
+    }
+    (CORE_BODIES[f.id] || bodyGeneric)(ctx, f, r, o);
+
+    // Battle damage: glowing cracks from Phase 2, brighter in Phase 3.
+    if (o.stage >= 2) {
+      const seedOff = f.slot === 1 ? 1.95 : 0.35;
+      ctx.save();
+      ctx.strokeStyle = f.id === "solar" ? "#7c2d12" : o.stage >= 3 ? "#fef08a" : "#ffffff";
+      ctx.globalAlpha = o.stage >= 3 ? 0.85 : 0.6;
+      ctx.lineWidth = o.stage >= 3 ? 1.9 : 1.4;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      for (let c = 0; c < (o.stage >= 3 ? 3 : 2); c++) {
+        const ca = seedOff + c * 2.08;
+        ctx.moveTo(Math.cos(ca) * r * 0.3, Math.sin(ca) * r * 0.3);
+        ctx.lineTo(Math.cos(ca + 0.16) * r * 0.58, Math.sin(ca + 0.16) * r * 0.58);
+        ctx.lineTo(Math.cos(ca - 0.12) * r * 0.9, Math.sin(ca - 0.12) * r * 0.9);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Last legs: the silhouette's edge flickers red.
+    if (o.crit) {
+      traceCoreSilhouette(ctx, f, r + o.jit);
+      ctx.lineWidth = 2.4;
+      ctx.lineJoin = "round";
+      ctx.strokeStyle = `rgba(239, 68, 68, ${(0.35 + 0.35 * Math.sin(o.now * 0.05)).toFixed(3)})`;
+      ctx.stroke();
+    }
+
+    // A small specular glint sells the volume of the round cores.
+    if (f.id === "tempest" || f.id === "aegis") return;
+    ctx.save();
+    ctx.globalAlpha = 0.5;
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = Math.max(1.4, r * 0.08);
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.8, Math.PI * 1.12, Math.PI * 1.36);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   /** Render translucent core + blade silhouette for dash / Phantom Echo afterimages. */
   function drawAfterimageGhost(ctx, ag, lightBg = false) {
     const lr = Math.max(0, Math.min(1, ag.life / (ag.maxLife || 0.15)));
@@ -531,8 +1011,7 @@
       drawFighterWeapon(ctx, ag, angles[w], { strokeCol, col: ag.color, ghost: true, weaponIdx: w });
     }
 
-    ctx.beginPath();
-    ctx.arc(0, 0, ag.radius * 0.94, 0, Math.PI * 2);
+    traceCoreSilhouette(ctx, ag, ag.radius * 0.94);
     ctx.fillStyle = ag.color;
     ctx.fill();
     ctx.lineWidth = 2;
@@ -771,60 +1250,33 @@
       drawFighterWeapon(ctx, f, angles[w], { strokeCol, col, lightBg, weaponIdx: w });
     }
 
-    // Core Sphere Silhouette (Final Phase / Critical HP Tremor Flicker)
-    const coreJitter = isCritHp ? Math.sin(now * 0.085) * 0.9 : 0;
-    ctx.beginPath();
-    ctx.arc(0, 0, r + coreJitter, 0, Math.PI * 2);
-    ctx.fillStyle = lightBg ? "#ffffff" : "#0f172a";
-    ctx.fill();
-    ctx.lineWidth = isCritHp ? 3.6 : 3.2;
-    ctx.globalAlpha = isCritHp ? 0.72 + 0.28 * Math.sin(now * 0.05) : 1;
-    ctx.strokeStyle = f.relic && f.relic.kind === "giant_blade" ? "#fde047" : col;
-    ctx.stroke();
-    ctx.globalAlpha = 1;
-
-    // Inner glowing nucleus
-    ctx.beginPath();
-    ctx.arc(0, 0, r * 0.64, 0, Math.PI * 2);
-    ctx.fillStyle = col;
-    ctx.fill();
-    ctx.lineWidth = 1.8;
-    ctx.strokeStyle = strokeCol;
-    ctx.stroke();
-
-    // Battle-Worn Core Cracks (Phase 2+: 2-3 persistent glowing surface fracture lines)
-    if (f.phaseStage >= 2) {
-      const crackCount = f.phaseStage >= 3 ? 3 : 2;
-      const seedOff = f.slot === 0 ? 0.35 : 1.95;
-      ctx.save();
-      ctx.strokeStyle = f.phaseStage >= 3 ? "#fef08a" : "#ffffff";
-      ctx.globalAlpha = f.phaseStage >= 3 ? 0.92 : 0.72;
-      ctx.lineWidth = f.phaseStage >= 3 ? 2.0 : 1.5;
-      ctx.lineCap = "round";
-      for (let c = 0; c < crackCount; c++) {
-        const ca = seedOff + c * 2.08;
-        ctx.beginPath();
-        ctx.moveTo(Math.cos(ca) * (r * 0.25), Math.sin(ca) * (r * 0.25));
-        ctx.lineTo(Math.cos(ca + 0.16) * (r * 0.55), Math.sin(ca + 0.16) * (r * 0.55));
-        ctx.lineTo(Math.cos(ca - 0.12) * (r * 0.88), Math.sin(ca - 0.12) * (r * 0.88));
-        ctx.stroke();
-      }
-      ctx.restore();
+    // Core body: one silhouette per archetype that evolves with the phase stage.
+    // Squash from wall and body impacts bends only the body; the weapons keep orbiting.
+    const sq = coreSquash(f);
+    ctx.save();
+    if (sq) {
+      ctx.rotate(sq.ang);
+      ctx.scale(1 - sq.amt, 1 + sq.amt * 0.7);
+      ctx.rotate(-sq.ang);
     }
-
-    // Specular eye / core diamond highlight (flares brighter at < 35% HP / Final Phase)
-    if (isCritHp) {
-      ctx.beginPath();
-      ctx.arc(0, 0, r * 0.38, 0, Math.PI * 2);
-      ctx.fillStyle = "#fde047";
-      ctx.globalAlpha = 0.32 + 0.22 * Math.sin(now * 0.045);
-      ctx.fill();
-      ctx.globalAlpha = 1;
-    }
-    ctx.beginPath();
-    ctx.arc(0, 0, isCritHp ? r * 0.28 : r * 0.24, 0, Math.PI * 2);
-    ctx.fillStyle = f.overdriveTimer > 0 || isCritHp ? "#fde047" : "#ffffff";
-    ctx.fill();
+    drawCoreBody(ctx, f, r, {
+      col,
+      sec: (f.kit && f.kit.secondary) || f.color,
+      rgb: Array.isArray(f.rgb) ? f.rgb.join(",") : "148,163,184",
+      base: lightBg ? "#ffffff" : "#0f172a",
+      stroke: strokeCol,
+      rimCol: f.relic && f.relic.kind === "giant_blade" ? "#fde047" : col,
+      rimW: isCritHp ? 3.6 : 3.2,
+      jit: isCritHp ? Math.sin(now * 0.085) * 0.9 : 0,
+      stage: coreStage(f),
+      spin: f.auraSpin || 0,
+      flash: f.flashTimer > 0,
+      od: f.overdriveTimer > 0,
+      crit: f.phasesLeft === 1 && f.hp < f.maxHp * 0.35,
+      now,
+      lightBg,
+    });
+    ctx.restore();
 
     // Crit x2 indicator crown above core (when chain crit momentum is primed)
     if (f.critChain === 2) {
@@ -1082,7 +1534,17 @@
       if (!this.allow("wallSlam", 140)) return;
       const ok = this.sfx("slam", { rate: 0.96, vol: 0.56, maxDur: 0.48 });
       this.sfx("lowBoom", { rate: 0.92, vol: 0.42 });
+      // Rubble rattling off the wall, just behind the hit.
+      this.sfx("crunch", { rate: 1.32, jitter: 0.08, vol: 0.26, maxDur: 0.4, delay: 0.035 });
       this.tone(110, 34, 0.22, "triangle", ok ? 0.10 : 0.22);
+    }
+
+    // Two cores bumping bodies (0..1 by closing speed): a dull thud, louder when hard.
+    playBodyBump(power = 0.5) {
+      if (power < 0.25 || !this.allow("bodyBump", 110)) return;
+      if (!this.sfx("hitMed", { rate: 0.74, jitter: 0.06, vol: 0.14 + 0.24 * power })) {
+        this.tone(150, 60, 0.09, "triangle", 0.05 + 0.06 * power);
+      }
     }
 
     playWarp() {
