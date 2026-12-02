@@ -481,6 +481,136 @@
     rings: [],
   };
 
+  // Tension, presentation only like reelFx (reads the match, never writes it). Once a
+  // core is on its last legs (final phase under 30% HP) a heartbeat takes over from the
+  // Pulse rhythm and speeds up as that HP drains, a low drone swells under it and the
+  // frame around the arena darkens. A core one big hit from a KO (15%) gets a red
+  // lock-on ring; when both cores are that close (25%), "LAST HIT WINS!" in slow motion.
+  // The KO then holds its frame for a beat before the slow motion.
+  const TENSION = { danger: 0.3, lethal: 0.15, lastHit: 0.25, koFreeze: 0.22 };
+  const tensionFx = {
+    level: 0, // smoothed 0..1: drone volume and how dark the frame gets
+    heart: 0, // heartbeat strength right now (0 = no heartbeat)
+    beatAt: -1e9, // render-clock ms of the last "lub"
+    nextBeat: 0,
+    lethalAt: [-1e9, -1e9], // when each core entered KO range (the ring snaps in)
+    lethalSeen: [false, false], // lock-on moment: once per core per match
+    lastHitShown: false,
+    koFreeze: 0, // seconds left of the KO hold
+  };
+
+  function resetTension() {
+    tensionFx.level = 0;
+    tensionFx.heart = 0;
+    tensionFx.beatAt = -1e9;
+    tensionFx.nextBeat = 0;
+    tensionFx.lethalAt = [-1e9, -1e9];
+    tensionFx.lethalSeen = [false, false];
+    tensionFx.lastHitShown = false;
+    tensionFx.koFreeze = 0;
+    sound.stopTensionBed(false);
+  }
+
+  // HP share left in a core's final phase (1 while it still has phases to lose).
+  function lastLegsShare(f) {
+    return f && f.alive && f.phasesLeft === 1 ? clamp(f.hp / Math.max(1, f.maxHp), 0, 1) : 1;
+  }
+
+  function tensionLive() {
+    return !HEADLESS && state.running && !state.paused && !state.finished && !state.koPending && !state.preroll.active && introClock() === null;
+  }
+
+  // Heartbeat envelope (0..1) on the render clock: the "lub", then a softer "dub".
+  function heartEnv(now = animNow()) {
+    const t = now - tensionFx.beatAt;
+    if (t < 0 || t > 1200) return 0;
+    const dub = t >= 190 ? 0.7 * Math.exp(-(t - 190) / 110) : 0;
+    return clamp(Math.exp(-t / 110) + dub, 0, 1);
+  }
+
+  // Heartbeat strength for one core's HUD and side of the frame (0 when it is safe).
+  function dangerBeat(f) {
+    return tensionFx.heart > 0 && lastLegsShare(f) < TENSION.danger ? heartEnv() : 0;
+  }
+
+  // Red lock-on ring around a core in KO range: snaps in from wide, turns slowly and
+  // tightens on every heartbeat. Arena coordinates (drawn right after the core).
+  function drawLethalLock(g, f, slot, isLight) {
+    if (!tensionLive() || !f.alive || lastLegsShare(f) > TENSION.lethal) return;
+    const now = animNow();
+    const since = (now - tensionFx.lethalAt[slot]) / 1000;
+    const snap = since < 0.3 ? 1 + 1.4 * (1 - easeOutCubic(clamp(since / 0.3, 0, 1))) : 1;
+    const env = heartEnv(now);
+    const R = (f.radius + 18 + 9 * (1 - env)) * snap;
+    g.save();
+    g.translate(f.x + (f.renderOffsetX || 0), f.y + (f.renderOffsetY || 0));
+    g.rotate(now * 0.0011);
+    g.globalAlpha = clamp(since / 0.12, 0, 1) * (0.72 + 0.28 * env);
+    g.strokeStyle = isLight ? "#dc2626" : "#ef4444";
+    g.lineCap = "round";
+    for (let k = 0; k < 4; k++) {
+      const a = (k * Math.PI) / 2;
+      g.lineWidth = 3.2;
+      g.beginPath();
+      g.arc(0, 0, R, a - 0.42, a + 0.42);
+      g.stroke();
+      g.lineWidth = 2.4;
+      g.beginPath();
+      g.moveTo(Math.cos(a) * (R - 8), Math.sin(a) * (R - 8));
+      g.lineTo(Math.cos(a) * (R + 8), Math.sin(a) * (R + 8));
+      g.stroke();
+    }
+    g.restore();
+  }
+
+  // Called every frame by the real-time driver, never by the off-screen simulation.
+  function stepTension(rawDt) {
+    if (HEADLESS) return;
+    const fs = state.fighters;
+    const live = tensionLive() && fs.length === 2 && fs[0].alive && fs[1].alive;
+    const s0 = live ? lastLegsShare(fs[0]) : 1;
+    const s1 = live ? lastLegsShare(fs[1]) : 1;
+    let heart = 0;
+    if (Math.min(s0, s1) < TENSION.danger) {
+      heart = clamp((TENSION.danger - Math.min(s0, s1)) / (TENSION.danger - 0.05), 0.2, 1);
+      if (s0 < TENSION.danger && s1 < TENSION.danger) heart = Math.min(1, heart + 0.2);
+    }
+    tensionFx.heart = heart;
+    const rate = heart > tensionFx.level ? 2.5 : 4;
+    tensionFx.level += (heart - tensionFx.level) * (1 - Math.exp(-rate * rawDt));
+    if (tensionFx.level < 0.003) tensionFx.level = 0;
+
+    if (live) {
+      [s0, s1].forEach((s, slot) => {
+        if (s <= TENSION.lethal && !tensionFx.lethalSeen[slot]) {
+          tensionFx.lethalSeen[slot] = true;
+          tensionFx.lethalAt[slot] = animNow();
+          fxMoment("lethal", { target: fs[slot], slot });
+        }
+      });
+      if (!tensionFx.lastHitShown && s0 <= TENSION.lastHit && s1 <= TENSION.lastHit) {
+        tensionFx.lastHitShown = true;
+        fxMoment("lastHit");
+      }
+    }
+
+    const now = animNow();
+    if (heart > 0) {
+      if (now >= tensionFx.nextBeat) {
+        tensionFx.beatAt = now;
+        tensionFx.nextBeat = now + lerp(860, 400, heart); // about 70 to 150 BPM
+        sound.playHeartbeat(heart);
+        // The whole arena throbs faintly on the "lub".
+        const amt = 0.004 + 0.008 * heart;
+        if (reelFxOn()) fxPunch(amt, 0.22, ARENA_SIZE * 0.5, ARENA_SIZE * 0.5);
+        else pushPunch(arenaFx, amt, 0.22, ARENA_SIZE * 0.5, ARENA_SIZE * 0.5);
+      }
+    } else {
+      tensionFx.nextBeat = 0; // a new heartbeat starts on the spot
+    }
+    sound.setTensionBed(live ? tensionFx.level : 0);
+  }
+
   function reelFxOn() {
     return !HEADLESS && (state.clipMode || recorderState.active);
   }
@@ -500,6 +630,7 @@
     arenaFx.speedBurst.at = -1e9;
     arenaFx.flashes.length = 0;
     arenaFx.rings.length = 0;
+    resetTension();
   }
 
   // Remaining strength (1 to 0) of a timed effect.
@@ -868,9 +999,44 @@
       case "skill":
         sound.playSkillFire(d.f && d.f.slot === 0 ? -0.55 : 0.55);
         break;
+      case "lethal": {
+        // A core is one big hit from a KO: the lock-on ring snaps onto it (drawn with
+        // the fighters) with a targeting beep on its side.
+        sound.playLockOn(d.slot === 0 ? -0.5 : 0.5);
+        if (reel) {
+          fxFlash("#ef4444", 0.25, 0.45, "edge");
+          fxShake(5, 0.14);
+        } else if (desktop) {
+          fxFlash("#ef4444", 0.3, 0.4, "edge", arenaFx);
+        }
+        break;
+      }
+      case "lastHit": {
+        // Both cores that close to a KO: a beat of slow motion, the crowd holds its breath.
+        sound.playCrowd(0.42, 3.2);
+        sound.playRiser();
+        triggerDramaSlow(0.32, 0.7);
+        const fs = state.fighters;
+        const midY = fs.length ? fs.reduce((sum, f) => sum + f.y, 0) / fs.length : ARENA_SIZE / 2;
+        if (reel) {
+          // Same rule as the K.O. stamp: the half of the arena away from the cores.
+          fxStamp("LAST HIT WINS!", "#fde047", 150, arenaY(midY < ARENA_SIZE / 2 ? 0.74 : 0.26), 1.2);
+          fxFlash("#ef4444", 0.3, 0.6, "edge");
+          fxRing(reelFx, REEL_W * 0.5, REEL_ARENA.y + REEL_ARENA.size * 0.5, "#fde047", 70, 700, 0.5, 10);
+          fxShake(10, 0.3);
+        } else if (desktop) {
+          fxFlash("#ef4444", 0.38, 0.55, "edge", arenaFx);
+          fxRing(arenaFx, ARENA_SIZE * 0.5, ARENA_SIZE * 0.5, "#fde047", 40, 380, 0.45, 7);
+        }
+        break;
+      }
       case "ko": {
         const f = d.target;
         if (!f) break;
+        // Silence before the slam: heartbeat and drone stop dead, and the frame holds.
+        sound.stopTensionBed(true);
+        tensionFx.heart = 0;
+        tensionFx.koFreeze = TENSION.koFreeze;
         triggerCamFocus(f.x, f.y, 0.18, 0.50, (f.slot === 0 ? 1 : -1) * 0.034);
         if (reel) {
           fxFlash("#ffffff", 0.75, 0.3);
@@ -4210,6 +4376,7 @@
       }
       drawCoreFighter(ctx, f, isLight && !isImpactFrame);
       drawSkillPips(ctx, f);
+      drawLethalLock(ctx, f, state.fighters.indexOf(f), isLight && !isImpactFrame);
 
       // Fighter Name + HP Label cleanly outlined beneath Core
       ctx.save();
@@ -5689,7 +5856,10 @@
     g.save();
     if (shakeMag > 0) g.translate((Math.random() - 0.5) * 2 * shakeMag, (Math.random() - 0.5) * shakeMag);
     const hpTxt = f.alive ? String(Math.ceil(Math.max(0, f.hp))) : "KO";
-    reelText(g, hpTxt, innerX, 300, 40, f.alive ? (hitFlash > 0 ? "#fecaca" : "#ffffff") : "#f43f5e", left ? "right" : "left");
+    // On the last legs the HP number and the last segment throb red with the heartbeat.
+    const heart = f.alive ? dangerBeat(f) : 0;
+    const hpCol = !f.alive ? "#f43f5e" : hitFlash > 0 ? "#fecaca" : heart > 0.35 ? "#f87171" : "#ffffff";
+    reelText(g, hpTxt, innerX, 300, 40 + Math.round(4 * heart), hpCol, left ? "right" : "left");
 
     // One segment per phase, sized by that phase's HP, anchored at the centre:
     // damage eats the outer segment first and the last phase sits next to "VS".
@@ -5741,6 +5911,13 @@
       g.stroke();
       cursor = left ? sx - gap : sx + segW + gap;
       below += cap;
+    }
+    if (heart > 0.02 && segs[0]) {
+      const s = segs[0];
+      reelRoundRect(g, s.x - 4, s.y - 4, s.w + 8, s.h + 8, 11);
+      g.lineWidth = 2 + 5 * heart;
+      g.strokeStyle = `rgba(239, 68, 68, ${(0.3 + 0.7 * heart).toFixed(3)})`;
+      g.stroke();
     }
     g.restore();
 
@@ -6253,16 +6430,25 @@
     g.restore();
   }
 
+  // The world goes quiet around the arena as the tension rises: everything behind the
+  // arena, HUD and ribbon darkens (they are drawn on top and stay bright).
+  function drawTensionDim(g) {
+    const a = 0.4 * tensionFx.level;
+    if (a < 0.01) return;
+    g.fillStyle = `rgba(2, 4, 10, ${a.toFixed(3)})`;
+    g.fillRect(0, 0, REEL_W, REEL_H);
+  }
+
   // A core on its last legs (final phase, under 30% HP): its side of the frame
-  // pulses red with the heartbeat.
+  // pulses red on every heartbeat.
   function drawDanger(g) {
     if (!state.running || state.finished || state.koPending || introClock() !== null) return;
     state.fighters.forEach((f, slot) => {
       if (!f.alive || f.phasesLeft !== 1) return;
       const share = f.hp / Math.max(1, f.maxHp);
-      if (share >= 0.3) return;
-      const beat = 0.5 + 0.5 * Math.sin((animNow() / 1000) * TWO_PI * 1.6);
-      const a = (0.18 + 0.22 * beat) * (1 - (share / 0.3) * 0.4);
+      if (share >= TENSION.danger) return;
+      const beat = dangerBeat(f);
+      const a = (0.14 + 0.36 * beat) * (1 - (share / TENSION.danger) * 0.4);
       const x0 = slot === 0 ? 0 : REEL_W;
       const x1 = slot === 0 ? 300 : REEL_W - 300;
       const grad = g.createLinearGradient(x0, 0, x1, 0);
@@ -6299,6 +6485,9 @@
     g.rotate(-0.06);
     g.scale(scale, scale);
     g.font = `italic 900 ${st.size}px ${REEL_FONT}`;
+    // Longer stamps ("LAST HIT WINS!") shrink to fit the frame once landed.
+    const fitW = g.measureText(st.text).width;
+    if (fitW > REEL_W - 140) g.scale((REEL_W - 140) / fitW, (REEL_W - 140) / fitW);
     g.textAlign = "center";
     g.textBaseline = "middle";
     g.lineJoin = "round";
@@ -6505,6 +6694,7 @@
     g.fillRect(0, 0, REEL_W, REEL_H);
     drawReelGlows(g);
     drawEmbers(g);
+    drawTensionDim(g);
     drawDanger(g);
 
     // Screen shake moves everything in front of the background.
@@ -7803,6 +7993,16 @@
       lastPhaseBreakAt: state.lastPhaseBreak ? state.lastPhaseBreak.at : null,
       skillSince: state.fighters.map((f) => state.elapsed - f.skillFiredAt),
       clashT: state.clash.active ? state.clash.timer : null,
+      tension: {
+        level: +tensionFx.level.toFixed(3),
+        heart: +tensionFx.heart.toFixed(3),
+        beatAge: (animNow() - tensionFx.beatAt) / 1000,
+        lethal: [...tensionFx.lethalSeen],
+        lastHit: tensionFx.lastHitShown,
+        koFreeze: +tensionFx.koFreeze.toFixed(3),
+        bed: sound.bed ? +sound.bed.level.toFixed(3) : null,
+        dramaSlow: +state.dramaSlow.timer.toFixed(3),
+      },
     }),
     advanceTourneyRound,
     toggleRecording,
@@ -7869,7 +8069,9 @@
     const pulseIntensity = (state.running && !state.paused && !state.finished && !state.koPending && !state.intro.active)
       ? (state.finalShowdownTriggered || state.elapsed >= 45 || state.domain.active || anyCritPhase ? 2 : (anyPhase2Plus || anyHighTension ? 1 : 0))
       : 0;
-    sound.stepPulse(rawDt, pulseIntensity);
+    stepTension(rawDt);
+    // On the last legs the heartbeat replaces the Pulse rhythm.
+    sound.stepPulse(rawDt, tensionFx.heart > 0 ? 0 : pulseIntensity);
 
     if (state.running && !state.paused && !state.finished) {
       if (state.preroll.active) {
@@ -7879,6 +8081,10 @@
         state.preroll.t += rawDt;
         playPrerollCues(p0, state.preroll.t);
         if (state.preroll.t >= state.preroll.dur) state.preroll.active = false;
+      } else if (state.koPending && tensionFx.koFreeze > 0) {
+        // KO hold: the decisive frame stays up for a beat (shake, flash and stamp keep
+        // playing on the render clock), then the slow motion starts.
+        tensionFx.koFreeze = Math.max(0, tensionFx.koFreeze - rawDt);
       } else if (state.koPending) {
         state.koTimer -= rawDt;
         const prog = 1 - clamp(state.koTimer / (state.koDuration || 2.0), 0, 1);

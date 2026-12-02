@@ -868,6 +868,7 @@
       this.enabled = true;
       this.announcer = true; // announcer voice lines (Mods > Announcer)
       this.voiceUntil = 0; // audio-clock time the current announcer line ends
+      this.bed = null; // tension drone nodes while it plays
       this.last = {};
     }
 
@@ -1265,6 +1266,161 @@
 
     playUpNext() {
       this.sfx("jingleNext", { vol: 0.46 });
+    }
+
+    // Heartbeat for a core on its last legs. It replaces the Pulse rhythm (same toggle)
+    // and goes through the pulse bus, so announcer lines duck it. A low "lub" and a
+    // softer "dub": the sine body is felt on headphones, the triangle an octave up
+    // keeps it audible on phone speakers, which cannot play 60 Hz.
+    playHeartbeat(strength = 0.5) {
+      if (!this.enabled || !this.pulseEnabled) return;
+      const ctx = this.ensure();
+      if (!ctx || !this.pulseGain || ctx.state !== "running") return;
+      const s = Math.max(0, Math.min(1, strength));
+      const vol = 0.6 + 0.35 * s;
+      const thump = (t0, v, f0) => {
+        const body = ctx.createOscillator();
+        const bodyGain = ctx.createGain();
+        body.type = "sine";
+        body.frequency.setValueAtTime(f0, t0);
+        body.frequency.exponentialRampToValueAtTime(f0 * 0.6, t0 + 0.13);
+        bodyGain.gain.setValueAtTime(0.0001, t0);
+        bodyGain.gain.linearRampToValueAtTime(v, t0 + 0.008);
+        bodyGain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.17);
+        body.connect(bodyGain);
+        bodyGain.connect(this.pulseGain);
+        body.start(t0);
+        body.stop(t0 + 0.19);
+        const top = ctx.createOscillator();
+        const topGain = ctx.createGain();
+        top.type = "triangle";
+        top.frequency.setValueAtTime(f0 * 2.1, t0);
+        top.frequency.exponentialRampToValueAtTime(f0 * 1.2, t0 + 0.06);
+        topGain.gain.setValueAtTime(0.0001, t0);
+        topGain.gain.linearRampToValueAtTime(v * 0.4, t0 + 0.004);
+        topGain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.07);
+        top.connect(topGain);
+        topGain.connect(this.pulseGain);
+        top.start(t0);
+        top.stop(t0 + 0.09);
+      };
+      const t0 = ctx.currentTime + 0.005;
+      thump(t0, vol, 64);
+      thump(t0 + 0.19, vol * 0.7, 56);
+    }
+
+    // Low drone under the heartbeat, swelling with the tension (0..1); also on the pulse
+    // bus. Never starts the audio context by itself. Fades out when the tension drops
+    // or the match pauses, and is cut dead at the KO (stopTensionBed(true)).
+    setTensionBed(level) {
+      const ctx = this.ctx;
+      const live = this.enabled && this.pulseEnabled && ctx && ctx.state === "running" && this.pulseGain;
+      const want = live ? Math.max(0, Math.min(1, level)) : 0;
+      if (want <= 0.02) {
+        if (this.bed) this.stopTensionBed(false);
+        return;
+      }
+      const t = ctx.currentTime;
+      if (!this.bed) {
+        const out = ctx.createGain();
+        out.gain.value = 0.0001;
+        const lp = ctx.createBiquadFilter();
+        lp.type = "lowpass";
+        lp.frequency.value = 160;
+        lp.Q.value = 5;
+        const oscs = [[55, "sawtooth"], [55.45, "sawtooth"], [82.4, "sine"]].map(([freq, type]) => {
+          const o = ctx.createOscillator();
+          o.type = type;
+          o.frequency.value = freq;
+          o.connect(lp);
+          o.start(t);
+          return o;
+        });
+        lp.connect(out);
+        out.connect(this.pulseGain);
+        this.bed = { out, lp, oscs, level: 0 };
+      }
+      if (Math.abs(want - this.bed.level) < 0.01) return;
+      this.bed.level = want;
+      this.bed.out.gain.setTargetAtTime(0.16 * want, t, 0.35);
+      this.bed.lp.frequency.setTargetAtTime(160 + 1000 * want * want, t, 0.4);
+    }
+
+    stopTensionBed(hard = false) {
+      const b = this.bed;
+      this.bed = null;
+      if (!b || !this.ctx) return;
+      const t = this.ctx.currentTime;
+      const fade = hard ? 0.03 : 0.5;
+      b.out.gain.cancelScheduledValues(t);
+      b.out.gain.setValueAtTime(Math.max(0.0001, b.out.gain.value), t);
+      b.out.gain.linearRampToValueAtTime(0.0001, t + fade);
+      b.oscs.forEach((o) => {
+        try {
+          o.stop(t + fade + 0.05);
+        } catch {}
+      });
+      setTimeout(() => {
+        try {
+          b.out.disconnect();
+        } catch {}
+      }, (fade + 0.3) * 1000);
+    }
+
+    // A core drops into KO range: two quick targeting beeps on its side.
+    playLockOn(pan = 0) {
+      if (!this.allow("lockOn", 400)) return;
+      const ctx = this.ensure();
+      if (!ctx || !this.master) return;
+      const beep = (freq, delay) => {
+        const t0 = ctx.currentTime + delay;
+        const o = ctx.createOscillator();
+        const g = ctx.createGain();
+        o.type = "square";
+        o.frequency.setValueAtTime(freq, t0);
+        g.gain.setValueAtTime(0.0001, t0);
+        g.gain.linearRampToValueAtTime(0.05, t0 + 0.004);
+        g.gain.setValueAtTime(0.05, t0 + 0.05);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.07);
+        o.connect(g);
+        let node = g;
+        if (pan && typeof ctx.createStereoPanner === "function") {
+          const p = ctx.createStereoPanner();
+          p.pan.value = pan;
+          g.connect(p);
+          node = p;
+        }
+        node.connect(this.master);
+        o.start(t0);
+        o.stop(t0 + 0.08);
+      };
+      beep(1320, 0);
+      beep(1760, 0.1);
+    }
+
+    // "LAST HIT WINS!": a rising sweep that swells into the moment.
+    playRiser() {
+      if (!this.allow("riser", 3000)) return;
+      const ctx = this.ensure();
+      if (!ctx || !this.master) return;
+      const t0 = ctx.currentTime;
+      const o = ctx.createOscillator();
+      const lp = ctx.createBiquadFilter();
+      const g = ctx.createGain();
+      o.type = "sawtooth";
+      o.frequency.setValueAtTime(110, t0);
+      o.frequency.exponentialRampToValueAtTime(440, t0 + 0.9);
+      lp.type = "lowpass";
+      lp.frequency.setValueAtTime(400, t0);
+      lp.frequency.exponentialRampToValueAtTime(3200, t0 + 0.9);
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.exponentialRampToValueAtTime(0.06, t0 + 0.85);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.95);
+      o.connect(lp);
+      lp.connect(g);
+      g.connect(this.master);
+      o.start(t0);
+      o.stop(t0 + 1.0);
     }
   }
 

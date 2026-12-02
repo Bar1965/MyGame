@@ -39,7 +39,7 @@ Outside the HUD only two bands stay visible under the Reels, TikTok and Shorts U
 
 - **Series strip** (top): `AURA LEAGUE S1 • EP 07`, the tournament round, the rivalry name or the mode.
 - **Skill ribbon** (under the arena): one card per fighter with its skill name, what triggers it (`4 HITS`, `3 HITS TAKEN`…) and pips that fill up. A card pulses when the skill is one trigger away, flashes when it fires (with a `×N` count), and greys out for the loser at the KO.
-- **Stats panel** (under each skill card): live `DMG`, `CRIT` and `HEAL` (crit and heal values pop when they change) and the skill's one-sentence description. Its lower half can sit under a long caption on some apps, so the numbers come first.
+- **Stats panel** (under each skill card): live `DMG`, `CRIT` and `HEAL` (crit and heal values pop when they change), the skill's one-sentence description, then the `SECRET SKILL` (what changes in Phase 3), which turns yellow once it is awake. The panel runs down to y 1760, so a long caption covers the secret line first and the numbers last.
 - **Skill intro (2.8 s, `Skill Intro` toggle in Mods, on by default)**: before the face-off, a card per fighter slides in with the fighter itself, its title, skill name and a one-sentence description, under the `WHO WINS?` hook. It runs on real time and holds the simulation, so the duel that follows is identical with or without it (same seed, same result). Turn it off to compare hooks with Trial Reels.
 - **Face-off (1.1 s)**: the HUD fades in and the HP bars fill segment by segment from `VS`. After a skill intro, each description card shrinks straight into its ribbon slot; without it, each skill card grows out of its core, pauses in the empty lower arena and drops into the ribbon. Panned whooshes and a lock sound go with the cards.
 - **One prompt line** between arena and ribbon (seconds 4–7): `CALL IT BEFORE THE KO`.
@@ -63,12 +63,14 @@ Big moments use the whole 9:16 frame, not just the arena:
 | Combo Breaker | Cyan edge glow, shake | Announcer `COMBO BREAKER` (at most every 20 s) |
 | Sudden Overdrive (45 s) | Red edge glow | Announcer `SUDDEN DEATH` |
 | Final Showdown | Gold edge glow | Announcer `FINAL ROUND`, crowd swell |
-| Last phase under 30% HP | That fighter's side of the frame pulses red | — |
-| KO | `K.O.` stamp, white flash, big shake, shards flying out of the arena over the HUD, speed lines through the slow motion | Glass shatter + punch under the KO slam |
+| Last phase under 30% HP | The frame around the arena darkens; on every heartbeat that fighter's side pulses red, its HP number and last bar segment throb red and the arena throbs faintly | A heartbeat replaces the Pulse rhythm and speeds up as the HP drains (about 70 to 150 BPM), with a low drone swelling under it |
+| One big hit from a KO (last phase at 15%) | A red lock-on ring snaps onto that core and tightens on every heartbeat | Two targeting beeps on that fighter's side |
+| Both cores at 25% or less in their last phase | `LAST HIT WINS!` stamp and a beat of slow motion | Crowd swell and a rising sweep |
+| KO | The decisive frame holds for 0.22 s, then: `K.O.` stamp, white flash, big shake, shards flying out of the arena over the HUD, speed lines through the slow motion | Heartbeat and drone cut dead, then glass shatter + punch under the KO slam |
 | Winner | Confetti in the winner's colours | Announcer `WINNER` (or `FLAWLESS VICTORY`), crowd cheer |
 | Result card | — | Boxing bell ×3; league outro: chime on `+1 W`, whoosh when rows move, jingle on `UP NEXT` |
 
-Effects run on the render clock and never touch the match or its seeded RNG, so a seed plays out identically with or without them. The announcer can be switched off in Mods (`Announcer`) if you add a voice-over or music in the edit. Sound sources are listed in `assets/sfx/CREDITS.md` (all CC0).
+Effects run on the render clock and never touch the match or its seeded RNG, so a seed plays out identically with or without them (the slow-motion beats only stretch real time; the match still advances in the same fixed ticks). The announcer can be switched off in Mods (`Announcer`) if you add a voice-over or music in the edit; the heartbeat and drone follow the `Pulse` toggle. Sound sources are listed in `assets/sfx/CREDITS.md` (all CC0). The weapon icons are CC BY 3.0 (`assets/duel/CREDITS.md`): credit them in the post caption, for example `Weapon icons: game-icons.net (Lorc, Delapouite, DarkZaitzev), CC BY 3.0`.
 
 ### Seeds and Find Best Duel
 
