@@ -20,7 +20,7 @@
   // Skill intro: a real-time screen describing both fighters' skills, shown in the
   // Reels frame before the face-off. It runs on wall-clock time and never ticks the
   // simulation, so seeds, scanner picks and league results are unaffected.
-  const PREROLL_DUR = 4.5;
+  const PREROLL_DUR = 2.8;
 
   // Fixed-step simulation: the duel always advances in 1/120 s ticks, whatever the
   // display refresh rate or speed setting. Together with the seeded RNG below this
@@ -4164,8 +4164,14 @@
   // Skill intro screen (before the face-off): two cards slide in one after the
   // other, then the screen fades into the usual face-off animation.
   const PREROLL_CARD = { x: 140, w: 800, h: 290, cy: [715, 1055] };
-  const PREROLL_IN = [[0, 0.35], [0.55, 0.9]];
-  const PREROLL_OUT = 0.3;
+  const PREROLL_IN = [[0, 0.3], [0.25, 0.55]];
+  const portraitCanvas = document.createElement("canvas");
+  portraitCanvas.width = 360;
+  portraitCanvas.height = 360;
+  const portraitCtx = portraitCanvas.getContext("2d");
+  // After a skill intro the face-off morphs each description card straight into
+  // its ribbon slot (instead of growing a new card out of the core).
+  const INTRO_MORPH_LAND = 0.8;
 
   // The skill intro only exists in the Reels frame, so it only runs when that frame
   // is on screen or being recorded.
@@ -4216,7 +4222,8 @@
     return { lines: [String(text)], size: 20 };
   }
 
-  function drawSkillIntroCard(g, f, slot, dx, alpha) {
+  // `bodyless`: contents only, drawn inside the ribbon card's body while it morphs.
+  function drawSkillIntroCard(g, f, slot, dx, alpha, bodyless = false) {
     const { x, w, h } = PREROLL_CARD;
     const cy = PREROLL_CARD.cy[slot];
     const top = cy - h / 2;
@@ -4226,30 +4233,38 @@
     g.globalAlpha = clamp(alpha, 0, 1);
     g.translate(dx, 0);
 
-    reelRoundRect(g, x, top, w, h, 26);
-    g.fillStyle = "rgba(2, 6, 23, 0.94)";
-    g.fill();
-    g.lineWidth = 5;
-    g.strokeStyle = f.color;
-    g.stroke();
+    if (!bodyless) {
+      reelRoundRect(g, x, top, w, h, 26);
+      g.fillStyle = "rgba(2, 6, 23, 0.94)";
+      g.fill();
+      g.lineWidth = 5;
+      g.strokeStyle = f.color;
+      g.stroke();
+    }
 
-    // The fighter itself, weapons turning, on a soft glow in its colour.
+    // The fighter itself, weapons turning, on a soft glow in its colour. It is drawn
+    // offscreen first because drawCoreFighter sets absolute opacities internally,
+    // which would ignore the card's fade.
     const glow = g.createRadialGradient(px, cy, 10, px, cy, 150);
     glow.addColorStop(0, `rgba(${f.rgb.join(",")}, 0.35)`);
     glow.addColorStop(1, "rgba(2, 6, 23, 0)");
     g.fillStyle = glow;
     g.fillRect(px - 150, top + 6, 300, h - 12);
-    g.save();
-    g.translate(px, cy);
-    g.scale(1.6, 1.6);
-    const spin = animNow() * 0.0022 * (f.spinDir || 1);
-    drawCoreFighter(g, {
-      ...f,
-      x: 0, y: 0, renderOffsetX: 0, renderOffsetY: 0, scaleX: 1, scaleY: 1,
-      flashTimer: 0, moveState: "stalk", relic: null, critChain: 0, overdriveTimer: 0,
-      weaponAngles: f.weaponAngles.map((a) => a + spin),
-    }, false);
-    g.restore();
+    if (portraitCtx) {
+      const half = portraitCanvas.width / 2;
+      portraitCtx.setTransform(1, 0, 0, 1, 0, 0);
+      portraitCtx.clearRect(0, 0, portraitCanvas.width, portraitCanvas.height);
+      portraitCtx.translate(half, half);
+      portraitCtx.scale(1.6, 1.6);
+      const spin = animNow() * 0.0022 * (f.spinDir || 1);
+      drawCoreFighter(portraitCtx, {
+        ...f,
+        x: 0, y: 0, renderOffsetX: 0, renderOffsetY: 0, scaleX: 1, scaleY: 1,
+        flashTimer: 0, moveState: "stalk", relic: null, critChain: 0, overdriveTimer: 0,
+        weaponAngles: f.weaponAngles.map((a) => a + spin),
+      }, false);
+      g.drawImage(portraitCanvas, px - half, cy - half);
+    }
 
     // Name, title, skill name, then the one-sentence description.
     const tx = portraitLeft ? x + 300 : x + 30;
@@ -4263,24 +4278,30 @@
     g.restore();
   }
 
-  function drawSkillIntro(g) {
+  // `morphT` null: the skill intro itself (cards slide in). A number: seconds into
+  // the face-off that follows, while each description card shrinks into its slot.
+  function drawSkillIntro(g, morphT = null) {
     const pr = state.preroll;
     const fs = state.fighters;
-    if (!pr.active || fs.length < 2) return;
-    const out = clamp((pr.dur - pr.t) / PREROLL_OUT, 0, 1);
-    g.save();
-    reelRoundRect(g, REEL_ARENA.x, REEL_ARENA.y, REEL_ARENA.size, REEL_ARENA.size, 24);
-    g.fillStyle = `rgba(2, 6, 23, ${0.72 * out})`;
-    g.fill();
-    g.restore();
+    if (fs.length < 2 || (morphT === null && !pr.active)) return;
+    const morphing = morphT !== null;
+    const dim = morphing ? 1 - clamp(morphT / 0.5, 0, 1) : 1;
+    if (dim > 0) {
+      g.save();
+      reelRoundRect(g, REEL_ARENA.x, REEL_ARENA.y, REEL_ARENA.size, REEL_ARENA.size, 24);
+      g.fillStyle = `rgba(2, 6, 23, ${0.72 * dim})`;
+      g.fill();
+      g.restore();
+    }
     fs.forEach((f, slot) => {
+      if (morphing) return; // the ribbon draws the morphing cards
       const [a, b] = PREROLL_IN[slot];
       if (pr.t < a) return;
       const p = clamp((pr.t - a) / (b - a), 0, 1);
       const dx = (1 - easeOutCubic(p)) * (slot === 0 ? -160 : 160);
-      drawSkillIntroCard(g, f, slot, dx, Math.min(1, p * 1.5) * out);
+      drawSkillIntroCard(g, f, slot, dx, Math.min(1, p * 1.5));
     });
-    const vsAlpha = clamp((pr.t - PREROLL_IN[1][0]) / 0.3, 0, 1) * out;
+    const vsAlpha = morphing ? 1 - clamp(morphT / 0.25, 0, 1) : clamp((pr.t - PREROLL_IN[1][0]) / 0.3, 0, 1);
     if (vsAlpha > 0) {
       g.save();
       g.globalAlpha = vsAlpha;
@@ -4311,6 +4332,11 @@
         sound.playIntroCue("tick", -0.6);
         sound.playIntroCue("tick", 0.6);
       }
+    }
+    if (state.preroll.used) {
+      // The cards already whooshed in during the skill intro; now they just land.
+      if (crossed(INTRO_MORPH_LAND)) sound.playIntroCue("lock", 0);
+      return;
     }
     if (crossed(INTRO_CARD_IN[0][0])) sound.playIntroCue("whoosh", -0.7);
     if (crossed(INTRO_CARD_IN[1][0])) sound.playIntroCue("whoosh", 0.7);
@@ -4471,6 +4497,16 @@
     g.strokeStyle = grey ? "rgba(148, 163, 184, 0.55)" : o.lit ? "#ffffff" : f.color;
     g.stroke();
 
+    // Morph from the skill intro: the old contents fade out inside this body, then
+    // the card's own contents fade in.
+    if (o.underlay) o.underlay(g);
+    const contentAlpha = clamp(o.contentAlpha ?? 1, 0, 1);
+    if (contentAlpha <= 0) {
+      g.restore();
+      return;
+    }
+    g.globalAlpha = clamp(o.alpha ?? 1, 0, 1) * contentAlpha;
+
     const title = skillTitle(f.kit);
     reelText(g, title, 0, -31, reelFitSize(g, title, 320, 44), grey ? "#94a3b8" : f.color);
 
@@ -4540,8 +4576,58 @@
     return m.n > 0 ? m.n > 1 && m.filled === m.n - 1 : m.frac >= 0.75;
   }
 
-  // The two skill cards below the arena. During the face-off each card grows out of
-  // its core, pauses in the empty lower arena, then drops into its slot.
+  // Live numbers under each skill card (crits, heals, damage) plus the skill's
+  // one-sentence description, so a viewer who missed the intro can still read it.
+  const REEL_STATS = { top: 1484, h: 176 };
+
+  function drawStatsPanel(g, f, slot, o = {}) {
+    const w = REEL_SLOT.w;
+    const x = REEL_SLOT.cx[slot] - w / 2;
+    const y = REEL_STATS.top;
+    const h = REEL_STATS.h;
+    const grey = Boolean(o.grey);
+    g.save();
+    g.globalAlpha = clamp(o.alpha ?? 1, 0, 1);
+    reelRoundRect(g, x, y, w, h, 18);
+    g.fillStyle = "rgba(2, 6, 23, 0.8)";
+    g.fill();
+    g.lineWidth = 2;
+    g.strokeStyle = grey ? "rgba(148, 163, 184, 0.35)" : `rgba(${f.rgb.join(",")}, 0.55)`;
+    g.stroke();
+
+    // Values pop in the fighter's colour for a moment when a crit or heal lands.
+    const now = animNow();
+    const memo = f.hudStats || (f.hudStats = { crit: f.critsLanded, heal: Math.round(f.healedTotal), critAt: -1e9, healAt: -1e9 });
+    const heal = Math.round(f.healedTotal);
+    if (f.critsLanded !== memo.crit) { memo.crit = f.critsLanded; memo.critAt = now; }
+    if (heal !== memo.heal) { memo.heal = heal; memo.healAt = now; }
+    const stats = [
+      ["DMG", String(Math.round(f.damageDealt)), -1e9],
+      ["CRIT", String(f.critsLanded), memo.critAt],
+      ["HEAL", `+${heal}`, memo.healAt],
+    ];
+    const colW = w / 3;
+    stats.forEach(([label, value, at], i) => {
+      const sx = x + colW * (i + 0.5);
+      const hot = !grey && now - at < 450;
+      reelText(g, value, sx, y + 40, hot ? 38 : 34, grey ? "#94a3b8" : hot ? f.color : "#ffffff");
+      reelText(g, label, sx, y + 74, 18, "#94a3b8", "center", 800);
+    });
+
+    g.beginPath();
+    g.moveTo(x + 22, y + 96);
+    g.lineTo(x + w - 22, y + 96);
+    g.lineWidth = 2;
+    g.strokeStyle = "rgba(148, 163, 184, 0.25)";
+    g.stroke();
+    const { lines, size } = wrapReelText(g, skillBlurb(f.kit), w - 44, 24, 2);
+    lines.forEach((ln, i) => reelText(g, ln, x + w / 2, y + 126 + i * (size + 6), size, grey ? "#64748b" : "#cbd5e1", "center", 700));
+    g.restore();
+  }
+
+  // The two skill cards below the arena. During a plain face-off each card grows
+  // out of its core, pauses in the empty lower arena, then drops into its slot;
+  // after a skill intro the description cards morph straight into the slots.
   function drawSkillRibbon(g) {
     const fs = state.fighters;
     if (fs.length < 2) return;
@@ -4549,9 +4635,44 @@
     const koP = state.finished ? 1 : state.koPending ? clamp((state.koDuration - state.koTimer) / 0.5, 0, 1) : 0;
     const champ = koP > 0 ? fs.find((f) => f.alive) : null;
     const showdown = state.finalShowdownTriggered && fs.every((f) => f.alive) && !state.finished;
+    const morph = state.preroll.used;
+    const land = morph ? INTRO_MORPH_LAND : INTRO_CARD_LAND;
 
     fs.forEach((f, slot) => {
       const cx = REEL_SLOT.cx[slot];
+      if (t !== null && t >= land) drawStatsPanel(g, f, slot, { alpha: clamp((t - land) / 0.15, 0, 1) });
+      if (t !== null && morph) {
+        if (t < land) {
+          g.save();
+          g.globalAlpha = 0.3;
+          reelRoundRect(g, cx - REEL_SLOT.w / 2, REEL_SLOT.top, REEL_SLOT.w, REEL_SLOT.h, 20);
+          g.lineWidth = 3;
+          g.strokeStyle = f.color;
+          g.stroke();
+          g.restore();
+        }
+        // One card body shrinks from the description card into the slot; the
+        // description fades out inside it (0.10-0.22 s), then the ribbon content
+        // fades in (0.20-0.32 s), so the two layers never pile up.
+        const e = easeInOut(clamp(t / land, 0, 1));
+        const fromY = PREROLL_CARD.cy[slot];
+        const descAlpha = 1 - clamp((t - 0.1) / 0.12, 0, 1);
+        const k = REEL_SLOT.w / PREROLL_CARD.w;
+        drawSkillCard(g, f, lerp(REEL_W / 2, cx, e), lerp(fromY, REEL_SLOT_CY, e), {
+          scale: lerp(1 / k, 1, e),
+          contentAlpha: clamp((t - 0.2) / 0.12, 0, 1),
+          underlay: descAlpha > 0 ? (gg) => {
+            gg.save();
+            gg.scale(k, k);
+            gg.translate(-REEL_W / 2, -fromY);
+            drawSkillIntroCard(gg, f, slot, 0, descAlpha, true);
+            gg.restore();
+          } : null,
+          flash: t >= land ? clamp(1 - (t - land) / 0.1, 0, 1) : 0,
+          empty: true,
+        });
+        return;
+      }
       if (t !== null) {
         if (t < INTRO_CARD_LAND) {
           g.save();
@@ -4608,6 +4729,7 @@
           o.alpha = 1 - 0.35 * koP;
         }
       }
+      drawStatsPanel(g, f, slot, { grey: o.grey, alpha: o.alpha });
       drawSkillCard(g, f, cx, REEL_SLOT_CY, o);
     });
   }
@@ -4809,6 +4931,7 @@
     reelText(g, strip, REEL_W / 2, REEL_STRIP_Y, reelFitSize(g, strip, 760, 34, 800), "#94a3b8", "center", 800);
     g.restore();
     if (pre) drawSkillIntro(g);
+    else if (state.preroll.used && t !== null) drawSkillIntro(g, t);
 
     // One big callout at a time: hook > secret banner > alert banner.
     const preFight = !state.running && !state.finished;
