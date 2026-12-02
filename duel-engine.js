@@ -276,6 +276,7 @@
     btnLeaguePlay: document.getElementById("btnLeaguePlay"),
     btnLeagueRec: document.getElementById("btnLeagueRec"),
     btnLeagueReset: document.getElementById("btnLeagueReset"),
+    btnLeagueRestart: document.getElementById("btnLeagueRestart"),
   };
 
   function defaultCustomConfig() {
@@ -6138,13 +6139,27 @@
     sound.playUiClick();
     loadLeagueEpisode(idx);
   });
-  ui.btnLeagueReset?.addEventListener("click", () => {
-    const played = league.episodes.some((e) => e.result);
-    if (played && !window.confirm(`Start Season ${league.season + 1}? The Season ${league.season} table will be cleared.`)) return;
-    league = newSeason(played ? league.season + 1 : league.season);
+  function switchLeague(next) {
+    league = next;
     saveLeague();
     if (state.mode === "league") loadLeagueEpisode(0);
     else renderLeaguePanel();
+  }
+  // "Season N ▶": the next season (new matchup order and seeds).
+  ui.btnLeagueReset?.addEventListener("click", () => {
+    const played = league.episodes.some((e) => e.result);
+    if (played && !window.confirm(`Start Season ${league.season + 1}? The Season ${league.season} table will be cleared.`)) return;
+    sound.playUiClick();
+    switchLeague(newSeason(league.season + 1));
+  });
+  // Back to Season 1, episode 1 from anywhere (e.g. after moving on by mistake).
+  // Seeds come from the season and episode number, so Season 1 replays the same duels.
+  ui.btnLeagueRestart?.addEventListener("click", () => {
+    const played = league.episodes.filter((e) => e.result).length;
+    const lost = played ? ` The ${played} result${played === 1 ? "" : "s"} of Season ${league.season} will be cleared.` : "";
+    if ((played || league.season !== 1) && !window.confirm(`Reset the Aura League to Season 1, episode 1?${lost}`)) return;
+    sound.playUiClick();
+    switchLeague(newSeason(1));
   });
 
   // Custom Tab Controls & Presets
@@ -6672,6 +6687,7 @@
     const final = league.episodes.find((e) => e.stage === "FINAL");
     const champIdx = final && final.result ? final.result.w : null;
     if (ui.leagueTitle) ui.leagueTitle.textContent = `Aura League • Season ${league.season}`;
+    if (ui.btnLeagueReset) ui.btnLeagueReset.textContent = `Season ${league.season + 1} ▶`;
     ui.leagueTable.innerHTML = `
       <div class="lg-row lg-head"><span>#</span><span>Core</span><span>W-L</span><span>Net HP</span></div>
       ${table.map((r, pos) => {
