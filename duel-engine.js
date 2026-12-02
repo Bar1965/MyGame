@@ -140,11 +140,12 @@
   }
 
   let DPR = 1;
-  // Clip mode composites the arena into an 840px-wide region of a 1080x1920 frame,
-  // so render the arena at 2x there regardless of the screen's pixel ratio.
+  // Clip mode composites the arena into an 840px-wide region of a 1080x1920 frame.
+  // 1.5x (870px) already covers those 840px one to one; 2x (1160px) has 78% more
+  // pixels to fill on every frame for no visible gain.
   let forceHiDpiArena = false;
   function setupCanvas() {
-    const want = forceHiDpiArena ? 2 : Math.min(window.devicePixelRatio || 1, 2);
+    const want = forceHiDpiArena ? 1.5 : Math.min(window.devicePixelRatio || 1, 2);
     if (want === DPR && canvas.width === Math.round(ARENA_SIZE * want)) return;
     DPR = want;
     canvas.width = Math.round(ARENA_SIZE * DPR);
@@ -4345,6 +4346,47 @@
     }
   }
 
+  // Static floor layers, cached per theme and pixel ratio: the background (screen space)
+  // and the dot grid with the centre ring (world space, it moves with the camera). Two
+  // image draws per frame replace a full-canvas gradient and ~290 tiny rects.
+  const floorCache = { key: "", bg: null, grid: null };
+  function floorLayers(isLight) {
+    const key = `${isLight ? 1 : 0}|${DPR}`;
+    if (floorCache.key === key) return floorCache;
+    const W = ARENA_SIZE;
+    const px = Math.round(W * DPR);
+    const layer = () => {
+      const c = document.createElement("canvas");
+      c.width = px;
+      c.height = px;
+      const g = c.getContext("2d");
+      g.setTransform(DPR, 0, 0, DPR, 0, 0);
+      return [c, g];
+    };
+    const [bg, bgx] = layer();
+    if (isLight) {
+      bgx.fillStyle = "#ffffff";
+    } else {
+      const grad = bgx.createRadialGradient(W / 2, W / 2, 40, W / 2, W / 2, W * 0.72);
+      grad.addColorStop(0, "#0b1326");
+      grad.addColorStop(1, "#050912");
+      bgx.fillStyle = grad;
+    }
+    bgx.fillRect(0, 0, W, W);
+    const [grid, gx] = layer();
+    gx.fillStyle = isLight ? "rgba(15, 23, 42, 0.12)" : "rgba(148, 163, 184, 0.12)";
+    for (let x = 32; x <= W - 32; x += 32) {
+      for (let y = 32; y <= W - 32; y += 32) gx.fillRect(x - 1, y - 1, 2, 2);
+    }
+    gx.strokeStyle = isLight ? "rgba(15, 23, 42, 0.06)" : "rgba(56, 189, 248, 0.08)";
+    gx.lineWidth = 1.5;
+    gx.beginPath();
+    gx.arc(W / 2, W / 2, 130, 0, TWO_PI);
+    gx.stroke();
+    Object.assign(floorCache, { key, bg, grid });
+    return floorCache;
+  }
+
   function render() {
     const W = ARENA_SIZE;
     const H = ARENA_SIZE;
@@ -4360,18 +4402,12 @@
     if (typeof ctx.setTransform === "function") ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
 
     // High-Contrast Dark Impact Frame (60fps video compression safe!) vs Normal Arena
+    const floor = floorLayers(isLight);
     if (isImpactFrame) {
       ctx.fillStyle = "#020206";
       ctx.fillRect(0, 0, W, H);
-    } else if (isLight) {
-      ctx.fillStyle = "#ffffff";
-      ctx.fillRect(0, 0, W, H);
     } else {
-      const bgGrad = ctx.createRadialGradient(cx, cy, 40, cx, cy, W * 0.72);
-      bgGrad.addColorStop(0, "#0b1326");
-      bgGrad.addColorStop(1, "#050912");
-      ctx.fillStyle = bgGrad;
-      ctx.fillRect(0, 0, W, H);
+      ctx.drawImage(floor.bg, 0, 0, W, H);
     }
 
     // Sakuga Camera: KO Focus Zoom, Climax Focus Snap, Tilt & Dynamic Midpoint Zoom
@@ -4400,18 +4436,8 @@
     }
 
     if (!isImpactFrame) {
-      // Subtle Arena Blueprint Dot Grid + Center Ring + Awakened Domain Overlay + Persistent Battle Scars
-      ctx.fillStyle = isLight ? "rgba(15, 23, 42, 0.12)" : "rgba(148, 163, 184, 0.12)";
-      for (let x = 32; x <= W - 32; x += 32) {
-        for (let y = 32; y <= H - 32; y += 32) {
-          ctx.fillRect(x - 1, y - 1, 2, 2);
-        }
-      }
-      ctx.strokeStyle = isLight ? "rgba(15, 23, 42, 0.06)" : "rgba(56, 189, 248, 0.08)";
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.arc(cx, cy, 130, 0, TWO_PI);
-      ctx.stroke();
+      // Subtle Arena Blueprint Dot Grid + Center Ring (cached image) + Awakened Domain Overlay + Persistent Battle Scars
+      ctx.drawImage(floor.grid, 0, 0, W, H);
 
       if (state.domain.active) {
         if (state.domain.clash) {
@@ -4834,35 +4860,39 @@
       drawSlashVfx(ctx, sl, useGlow);
     }
 
-    // Geometric Starbursts
-    for (const im of state.impacts) {
-      const lr = clamp(im.life / im.maxLife, 0, 1);
-      const t = 1 - lr;
-      const rOut = im.radius * (0.48 + 0.72 * t);
-      const rCore = Math.max(4, im.radius * 0.34 * lr);
+    // Geometric Starbursts: rays built with plain trig and filled as two paths per burst
+    // (coloured and white) instead of a save/rotate/fill/restore per ray.
+    if (state.impacts.length) {
       ctx.save();
       if (useGlow) ctx.globalCompositeOperation = "lighter";
-      ctx.translate(im.x, im.y);
-      ctx.globalAlpha = Math.min(1, lr * 1.45);
-      for (let k = 0; k < im.rays; k++) {
-        const ang = im.rot + (im.directional ? ((k / Math.max(1, im.rays - 1)) - 0.5) * 1.75 : (k * TWO_PI) / im.rays);
-        const rLen = rOut * (k % 2 === 0 ? 1.0 : 0.72);
+      for (const im of state.impacts) {
+        const lr = clamp(im.life / im.maxLife, 0, 1);
+        const t = 1 - lr;
+        const rOut = im.radius * (0.48 + 0.72 * t);
+        const rCore = Math.max(4, im.radius * 0.34 * lr);
         const w = 3.6 * lr;
-        ctx.save();
-        ctx.rotate(ang);
-        ctx.fillStyle = k % 2 === 0 ? im.color : "#ffffff";
+        const r0 = rCore * 0.4;
+        ctx.globalAlpha = Math.min(1, lr * 1.45);
+        for (let pass = 0; pass < 2; pass++) {
+          ctx.beginPath();
+          for (let k = pass; k < im.rays; k += 2) {
+            const ang = im.rot + (im.directional ? ((k / Math.max(1, im.rays - 1)) - 0.5) * 1.75 : (k * TWO_PI) / im.rays);
+            const rLen = rOut * (k % 2 === 0 ? 1.0 : 0.72);
+            const ca = Math.cos(ang);
+            const sa = Math.sin(ang);
+            ctx.moveTo(im.x + r0 * ca + w * sa, im.y + r0 * sa - w * ca);
+            ctx.lineTo(im.x + rLen * ca, im.y + rLen * sa);
+            ctx.lineTo(im.x + r0 * ca - w * sa, im.y + r0 * sa + w * ca);
+            ctx.closePath();
+          }
+          ctx.fillStyle = pass === 0 ? im.color : "#ffffff";
+          ctx.fill();
+        }
         ctx.beginPath();
-        ctx.moveTo(rCore * 0.4, -w);
-        ctx.lineTo(rLen, 0);
-        ctx.lineTo(rCore * 0.4, w);
-        ctx.closePath();
+        ctx.arc(im.x, im.y, rCore, 0, TWO_PI);
+        ctx.fillStyle = "#ffffff";
         ctx.fill();
-        ctx.restore();
       }
-      ctx.beginPath();
-      ctx.arc(0, 0, rCore, 0, TWO_PI);
-      ctx.fillStyle = "#ffffff";
-      ctx.fill();
       ctx.restore();
     }
 
@@ -4900,38 +4930,40 @@
       ctx.restore();
     }
 
-    // Streak Spark Needles & Particles
-    for (const p of state.particles) {
-      const a = clamp(p.life / p.maxLife, 0, 1);
+    // Streak Spark Needles & Particles: one save and one blend mode for the whole batch
+    // (switching the blend mode per particle broke the GPU batching).
+    if (state.particles.length) {
       ctx.save();
       if (useGlow) ctx.globalCompositeOperation = "lighter";
-      ctx.globalAlpha = a;
-      if (p.streak) {
-        const spd = Math.hypot(p.vx, p.vy);
-        if (spd > 28) {
-          const ux = p.vx / spd; const uy = p.vy / spd;
-          const tail = Math.min(22, Math.max(7, spd * 0.052)) * a;
-          ctx.strokeStyle = p.color;
-          ctx.lineWidth = p.size;
-          ctx.lineCap = "round";
-          ctx.beginPath();
-          ctx.moveTo(p.x, p.y);
-          ctx.lineTo(p.x - ux * tail, p.y - uy * tail);
-          ctx.stroke();
-          ctx.strokeStyle = "#ffffff";
-          ctx.lineWidth = Math.max(1, p.size * 0.45);
-          ctx.beginPath();
-          ctx.moveTo(p.x, p.y);
-          ctx.lineTo(p.x - ux * tail * 0.45, p.y - uy * tail * 0.45);
-          ctx.stroke();
-          ctx.restore();
-          continue;
+      ctx.lineCap = "round";
+      for (const p of state.particles) {
+        const a = clamp(p.life / p.maxLife, 0, 1);
+        ctx.globalAlpha = a;
+        if (p.streak) {
+          const spd = Math.hypot(p.vx, p.vy);
+          if (spd > 28) {
+            const ux = p.vx / spd; const uy = p.vy / spd;
+            const tail = Math.min(22, Math.max(7, spd * 0.052)) * a;
+            ctx.strokeStyle = p.color;
+            ctx.lineWidth = p.size;
+            ctx.beginPath();
+            ctx.moveTo(p.x, p.y);
+            ctx.lineTo(p.x - ux * tail, p.y - uy * tail);
+            ctx.stroke();
+            ctx.strokeStyle = "#ffffff";
+            ctx.lineWidth = Math.max(1, p.size * 0.45);
+            ctx.beginPath();
+            ctx.moveTo(p.x, p.y);
+            ctx.lineTo(p.x - ux * tail * 0.45, p.y - uy * tail * 0.45);
+            ctx.stroke();
+            continue;
+          }
         }
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size, 0, TWO_PI);
+        ctx.fill();
       }
-      ctx.fillStyle = p.color;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, p.size, 0, TWO_PI);
-      ctx.fill();
       ctx.restore();
     }
 
@@ -6358,12 +6390,20 @@
 
     reelRoundRect(g, -w / 2, -h / 2, w, h, 20);
     if (o.glow) {
-      g.shadowColor = f.color;
-      g.shadowBlur = o.glow;
+      // Soft halo from two wide translucent strokes instead of a shadowBlur, which is a
+      // blur pass on the GPU for both cards on every frame of the Final Showdown.
+      const ga = g.globalAlpha;
+      g.strokeStyle = f.color;
+      g.globalAlpha = ga * 0.12;
+      g.lineWidth = o.glow * 1.5;
+      g.stroke();
+      g.globalAlpha = ga * 0.22;
+      g.lineWidth = o.glow * 0.75;
+      g.stroke();
+      g.globalAlpha = ga;
     }
     g.fillStyle = "rgba(2, 6, 23, 0.88)";
     g.fill();
-    g.shadowBlur = 0;
     if (o.flash > 0) {
       g.save();
       g.globalAlpha *= clamp(o.flash, 0, 1) * 0.6;
@@ -6894,6 +6934,15 @@
     g.textAlign = "center";
     g.textBaseline = "middle";
     g.lineJoin = "round";
+    // Halo from a wide translucent stroke in the stamp colour. A 36px shadowBlur on
+    // letters this big (scaled up to 2.3x while slamming in) is a huge blur pass for
+    // the GPU, right at the busiest moments of a clip.
+    const ga = g.globalAlpha;
+    g.globalAlpha = ga * 0.3;
+    g.lineWidth = 34;
+    g.strokeStyle = st.color;
+    g.strokeText(st.text, 0, 0);
+    g.globalAlpha = ga;
     g.lineWidth = 16;
     g.strokeStyle = "#020617";
     g.strokeText(st.text, 0, 0);
@@ -6901,8 +6950,6 @@
     grad.addColorStop(0, "#ffffff");
     grad.addColorStop(0.55, st.color);
     grad.addColorStop(1, st.color);
-    g.shadowColor = st.color;
-    g.shadowBlur = 36;
     g.fillStyle = grad;
     g.fillText(st.text, 0, 0);
     g.restore();
@@ -7139,12 +7186,22 @@
         rim.addColorStop(1, dCol);
       }
       reelRoundRect(g, REEL_ARENA.x - 6, REEL_ARENA.y - 6, REEL_ARENA.size + 12, REEL_ARENA.size + 12, 28);
-      g.lineWidth = state.finalShowdownTriggered ? 6 : 4.5;
-      g.strokeStyle = rim;
-      g.shadowColor = state.finalShowdownTriggered
+      const rimW = state.finalShowdownTriggered ? 6 : 4.5;
+      const glowSize = state.finalShowdownTriggered ? 24 : 16;
+      // Glow from wide translucent strokes instead of a 24px shadowBlur around the whole
+      // arena, which is a large blur pass on every frame of the showdown.
+      g.strokeStyle = state.finalShowdownTriggered
         ? (Math.floor(animNow() / 400) % 2 === 0 ? p1.color : p2.color)
         : (state.domain.p1Id ? p1.color : p2.color);
-      g.shadowBlur = state.finalShowdownTriggered ? 24 : 16;
+      g.globalAlpha = 0.12;
+      g.lineWidth = rimW + glowSize * 1.3;
+      g.stroke();
+      g.globalAlpha = 0.24;
+      g.lineWidth = rimW + glowSize * 0.55;
+      g.stroke();
+      g.globalAlpha = 1;
+      g.lineWidth = rimW;
+      g.strokeStyle = rim;
       g.stroke();
       g.restore();
     }
@@ -7402,7 +7459,9 @@
     g.restore();
   }
 
-  const recorderState = { active: false, mr: null, chunks: [], autoStop: false, stopAt: 0 };
+  const recorderState = { active: false, mr: null, chunks: [], autoStop: false, stopAt: 0, nextDrawAt: 0 };
+  const REC_FPS = 30;
+  const REC_FRAME_MS = 1000 / REC_FPS;
 
   // Instagram wants MP4 (H.264 + AAC). Chrome/Edge can record that natively; other
   // browsers fall back to WebM, which CapCut or Instagram Edits can convert.
@@ -7420,6 +7479,44 @@
     if (typeof MediaRecorder === "undefined" || typeof MediaRecorder.isTypeSupported !== "function") return "";
     return RECORDER_MIME_PREFS.find((m) => MediaRecorder.isTypeSupported(m)) || "";
   }
+
+  // The first recording of a page froze for most of a second about half a second in,
+  // while the video encoder started up (in tests a second recording in the same tab was
+  // smooth). A silent throwaway recording of a tiny canvas shortly after load pays that
+  // cost before anyone presses REC. Nothing is saved.
+  function warmUpRecorder() {
+    try {
+      const mime = pickRecorderMime();
+      if (!mime) return;
+      const c = document.createElement("canvas");
+      c.width = 320;
+      c.height = 576;
+      const g = c.getContext("2d");
+      if (!g || typeof c.captureStream !== "function") return;
+      const stream = c.captureStream();
+      let k = 0;
+      const paint = setInterval(() => {
+        g.fillStyle = k++ % 2 ? "#0f172a" : "#1e293b";
+        g.fillRect(0, 0, c.width, c.height);
+      }, 33);
+      const done = () => {
+        clearInterval(paint);
+        stream.getTracks().forEach((t) => t.stop());
+      };
+      const mr = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 2000000 });
+      mr.ondataavailable = () => {};
+      mr.onstop = done;
+      mr.start(250);
+      setTimeout(() => {
+        try {
+          mr.stop();
+        } catch {
+          done();
+        }
+      }, 900);
+    } catch {}
+  }
+  if (!HEADLESS) setTimeout(warmUpRecorder, 1500);
 
   function fileSlug(text) {
     return String(text || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "fighter";
@@ -7464,7 +7561,9 @@
       render();
       renderReel();
 
-      const vStream = reelCanvas.captureStream(60);
+      // No rate cap here: the loop already paints at REC_FPS, and a cap of exactly 30
+      // dropped every paint that landed a hair under 33.3 ms after the previous one.
+      const vStream = reelCanvas.captureStream();
       const tracks = [...vStream.getVideoTracks()];
       const aStream = sound.getAudioStream ? sound.getAudioStream() : null;
       if (aStream) tracks.push(...aStream.getAudioTracks());
@@ -7482,6 +7581,7 @@
       recorderState.active = true;
       recorderState.autoStop = true;
       recorderState.stopAt = 0;
+      recorderState.nextDrawAt = 0;
       mr.ondataavailable = (ev) => {
         if (ev.data && ev.data.size > 0) recorderState.chunks.push(ev.data);
       };
@@ -8555,10 +8655,25 @@
     if (!(state.running && state.paused)) state.animClock = now;
     advanceFrame(rawDt);
 
-    withInterpolation(() => {
-      render();
-      if (state.clipMode || recorderState.active) renderReel();
-    });
+    // While recording, draw (and so capture) on a steady 30 fps grid: every frame of the
+    // clip is 33.3 ms after the last one, and the GPU and the video encoder get half the
+    // work. Capturing "up to 60 fps" gave clips of about 30 fps with uneven gaps, which
+    // is what looked choppy. The match itself still advances every frame.
+    let draw = true;
+    if (recorderState.active) {
+      if (now >= recorderState.nextDrawAt - 4) {
+        const late = now - recorderState.nextDrawAt > REC_FRAME_MS;
+        recorderState.nextDrawAt = late ? now + REC_FRAME_MS : recorderState.nextDrawAt + REC_FRAME_MS;
+      } else {
+        draw = false;
+      }
+    }
+    if (draw) {
+      withInterpolation(() => {
+        render();
+        if (state.clipMode || recorderState.active) renderReel();
+      });
+    }
     // Auto-stop a Reels recording shortly after the winner card appears.
     if (recorderState.active && recorderState.autoStop && state.finished) {
       if (!recorderState.stopAt) recorderState.stopAt = now + (state.leagueOutro ? LEAGUE_OUTRO_MS : REEL_OUTRO_MS);

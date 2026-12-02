@@ -35,6 +35,8 @@ In `9:16 Clip` mode the arena is shown inside a 1080×1920 broadcast frame: name
 
 `REC` (or `V`) records exactly that frame with game audio. When no duel is running it starts a fresh one so the clip opens on the face-off hook, then stops by itself ~2.5 s after the winner card. Chrome/Edge save an `.mp4` (H.264/AAC, ready for Instagram); other browsers fall back to `.webm`. Keep the tab in front while recording, because browsers pause hidden tabs.
 
+Clips are 30 fps with every frame evenly spaced: while recording, the game draws on a 30 fps grid (the match itself keeps its fixed ticks). Capturing "up to 60 fps" gave about 30 fps with uneven gaps on a typical laptop, which looked choppy. The video encoder is warmed up silently right after the page loads, so the first clip no longer freezes near the start. The very first recording after a game or browser update can still hitch briefly at a few big moments while the GPU compiles its shaders; play one match in `9:16 Clip` first, or just record again, and it is smooth.
+
 Outside the HUD only two bands stay visible under the Reels, TikTok and Shorts UI on every app (y 180–270 and y 1320–1520), so the frame uses them like a sports broadcast:
 
 - **Series strip** (top): `AURA LEAGUE S1 • EP 07`, the tournament round, the rivalry name or the mode.
