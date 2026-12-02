@@ -217,6 +217,47 @@
     };
   }
 
+  // Share codes and saved presets are untrusted input: names end up in HTML and
+  // phases/HP drive DOM size and loop length, so every field is coerced and bounded.
+  const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
+  const MAX_NAME_LEN = 14;
+
+  function formatParryPill() {
+    const p = state.parries;
+    const c = state.clashes;
+    return `${p} ${p === 1 ? "Parry" : "Parries"} • ${c} ${c === 1 ? "Clash" : "Clashes"}`;
+  }
+
+  function escapeHtml(value) {
+    return String(value).replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+  }
+
+  function safeColor(value, fallback = "#94a3b8") {
+    return HEX_COLOR_RE.test(String(value)) ? String(value) : fallback;
+  }
+
+  function cleanFighterName(value, fallback) {
+    const cleaned = String(value ?? "").replace(/[\u0000-\u001f\u007f<>]/g, "").trim().slice(0, MAX_NAME_LEN);
+    return cleaned || fallback;
+  }
+
+  function boundedInt(value, min, max, fallback) {
+    const n = Number.parseInt(value, 10);
+    return Number.isFinite(n) ? clamp(n, min, max) : fallback;
+  }
+
+  function sanitizeFighterConfig(raw, def) {
+    const src = raw && typeof raw === "object" ? raw : {};
+    return {
+      kit: boundedInt(src.kit, 0, ARCHETYPES.length - 1, def.kit),
+      name: cleanFighterName(src.name, def.name),
+      color: safeColor(src.color, def.color),
+      phases: boundedInt(src.phases, 1, 5, def.phases),
+      hpPerPhase: boundedInt(src.hpPerPhase, 80, 600, def.hpPerPhase),
+      trait: TRAITS.some((t) => t.id === src.trait) ? src.trait : "none",
+    };
+  }
+
   const state = {
     mode: "standard",
     map: "sanctum",
@@ -350,6 +391,12 @@
     });
     const L = 0.2126 * r + 0.7152 * g + 0.0722 * b;
     return L > 0.38 ? "#0f172a" : "#ffffff";
+  }
+
+  // Render-side animation clock that stops while the match is paused, so
+  // sin()/rotation effects freeze instead of flickering on a paused frame.
+  function animNow() {
+    return state.animClock || performance.now();
   }
 
   function createEmptyStats() {
@@ -550,7 +597,7 @@
       id: kit.id,
       kit,
       trait,
-      name: (opts.name || kit.name).trim() || kit.name,
+      name: String(opts.name || kit.name).trim() || kit.name,
       color: opts.color || kit.color,
       rgb: hexToRgb(opts.color || kit.color),
       x, y,
@@ -1509,7 +1556,7 @@
     const clashTag = state.intro.rivalry ? state.intro.rivalry.tag : (forced ? "⚡ DIRECTOR CLASH ENGAGED!" : "⚡ BLADE STORM CLASH!");
     triggerAlertBanner(clashTag);
     pushKillFeed(`⚡ ${p1.name} vs ${p2.name} BLADE STORM CLASH!`);
-    if (ui.parryPill) ui.parryPill.textContent = `${state.parries} Parries • ${state.clashes} Clashes`;
+    if (ui.parryPill) ui.parryPill.textContent = formatParryPill();
     syncTransport();
   }
 
@@ -1770,6 +1817,8 @@
     // Update Void Wells
     for (let i = state.wells.length - 1; i >= 0; i--) {
       const w = state.wells[i];
+      // A KO inside this loop empties state.wells, so a stale index can point past the end.
+      if (!w) continue;
       w.life -= dt;
       if (!w.owner || !w.owner.alive) { state.wells.splice(i, 1); continue; }
       const opp = state.fighters.find((f) => f !== w.owner && f.alive);
@@ -2185,7 +2234,7 @@
           spawnText(hx, hy - 18, "HEAD-ON PARRY!", "#fde047", 1.12);
           state.hitStop = Math.max(state.hitStop, 0.045);
           triggerShake(6.5, 0.14);
-          if (ui.parryPill) ui.parryPill.textContent = `${state.parries} Parries • ${state.clashes} Clashes`;
+          if (ui.parryPill) ui.parryPill.textContent = formatParryPill();
           if (p1.comboCount >= 4) triggerComboBreaker(p2, p1, hx, hy);
           else if (p2.comboCount >= 4) triggerComboBreaker(p1, p2, hx, hy);
           state.hudDirty = true;
@@ -2268,7 +2317,7 @@
                 const score2 = Math.hypot(p2.vx, p2.vy) + (p2.phasesLeft < p1.phasesLeft ? 85 : 0) + (p2.hp < p1.hp ? 45 : 0);
                 triggerBlackFlash(px, py, score1 >= score2 ? p1 : p2);
               }
-              if (ui.parryPill) ui.parryPill.textContent = `${state.parries} Parries • ${state.clashes} Clashes`;
+              if (ui.parryPill) ui.parryPill.textContent = formatParryPill();
               state.hudDirty = true;
               break;
             }
@@ -2493,7 +2542,7 @@
 
   function renderDomainHalf(id, x0, w0, H, isLight) {
     if (!id) return;
-    const now = performance.now();
+    const now = animNow();
     ctx.save();
     ctx.beginPath();
     ctx.rect(x0, 0, w0, H);
@@ -2590,7 +2639,9 @@
       ctx.translate(-camX, -camY);
     }
 
-    if (state.shakeTime > 0) {
+    // shakeTime only decays in updateVisuals, which does not run while paused,
+    // so a pause mid-shake used to jitter forever.
+    if (state.shakeTime > 0 && !state.paused) {
       ctx.translate((Math.random() - 0.5) * state.shakeIntensity * 1.8, (Math.random() - 0.5) * state.shakeIntensity * 1.8);
     }
 
@@ -2627,7 +2678,7 @@
       // Branching Black-Flash Jagged Crimson/White Lightning!
       ctx.save();
       for (const b of state.impactBoltSeeds) {
-        ctx.strokeStyle = Math.random() < 0.5 ? "#ef4444" : "#ffffff";
+        ctx.strokeStyle = (state.paused ? b.len % 2 < 1 : Math.random() < 0.5) ? "#ef4444" : "#ffffff";
         ctx.lineWidth = 3.2;
         ctx.beginPath();
         ctx.moveTo(b.cx, b.cy);
@@ -2655,7 +2706,7 @@
       ctx.strokeStyle = w.color;
       ctx.lineWidth = 2.4;
       ctx.setLineDash([6, 5]);
-      ctx.lineDashOffset = -performance.now() * 0.04;
+      ctx.lineDashOffset = -animNow() * 0.04;
       ctx.stroke();
       ctx.restore();
     }
@@ -2683,7 +2734,7 @@
       ctx.save();
       ctx.translate(cr.x, cr.y);
       if (cr.active) {
-        ctx.rotate(performance.now() * 0.0014);
+        ctx.rotate(animNow() * 0.0014);
         ctx.beginPath();
         for (let s = 0; s < 4; s++) {
           const ang = (s * Math.PI) / 2;
@@ -2697,7 +2748,7 @@
         ctx.lineWidth = 3;
         ctx.strokeStyle = cr.hp <= 1 ? "#fde047" : "#bae6fd";
         ctx.stroke();
-        ctx.rotate(-performance.now() * 0.0014);
+        ctx.rotate(-animNow() * 0.0014);
         ctx.fillStyle = "#ffffff";
         ctx.font = "900 10px 'Segoe UI', sans-serif";
         ctx.textAlign = "center";
@@ -2758,26 +2809,26 @@
       const cl = state.clash;
       const lockX = (p1.x + p2.x) * 0.5;
       const lockY = (p1.y + p2.y) * 0.5;
-      const flare = 20 + Math.sin(performance.now() * 0.055) * 6;
+      const flare = 20 + Math.sin(animNow() * 0.055) * 6;
       const perp = cl.axisAng + Math.PI * 0.5;
 
       ctx.save();
       for (let rIdx = 0; rIdx < 2; rIdx++) {
         ctx.beginPath();
-        ctx.arc(lockX, lockY, 34 + rIdx * 18 + Math.sin(performance.now() * 0.03 + rIdx) * 4, 0, TWO_PI);
+        ctx.arc(lockX, lockY, 34 + rIdx * 18 + Math.sin(animNow() * 0.03 + rIdx) * 4, 0, TWO_PI);
         ctx.strokeStyle = rIdx === 0 ? p1.color : p2.color;
         ctx.globalAlpha = 0.42;
         ctx.lineWidth = 2.6;
         ctx.setLineDash([12, 8]);
-        ctx.lineDashOffset = (rIdx === 0 ? 1 : -1) * performance.now() * 0.14;
+        ctx.lineDashOffset = (rIdx === 0 ? 1 : -1) * animNow() * 0.14;
         ctx.stroke();
       }
       ctx.setLineDash([]);
       ctx.globalAlpha = 0.90;
 
       for (let k = -1; k <= 1; k += 2) {
-        const arcA = perp + k * 0.36 + Math.sin(performance.now() * 0.04) * 0.14;
-        const reachArc = 44 + Math.sin(performance.now() * 0.06 + k) * 10;
+        const arcA = perp + k * 0.36 + Math.sin(animNow() * 0.04) * 0.14;
+        const reachArc = 44 + Math.sin(animNow() * 0.06 + k) * 10;
         ctx.strokeStyle = k < 0 ? p1.color : p2.color;
         ctx.lineWidth = 6.5;
         ctx.lineCap = "round";
@@ -3227,7 +3278,7 @@
           <div class="f-identity">
             <div class="f-emblem" style="color:${f.color}">${f.kit.iconSvg}</div>
             <div>
-              <div class="f-name">${f.name}</div>
+              <div class="f-name">${escapeHtml(f.name)}</div>
               <div class="f-role">${f.kit.title} · Phase <span class="f-stage">1</span></div>
             </div>
           </div>
@@ -3426,8 +3477,8 @@
     const def = defaultCustomConfig();
     if (!raw || typeof raw !== "object") return def;
     return {
-      p1: { ...def.p1, ...(raw.p1 || {}), trait: (raw.p1 && raw.p1.trait) || "none" },
-      p2: { ...def.p2, ...(raw.p2 || {}), trait: (raw.p2 && raw.p2.trait) || "none" },
+      p1: sanitizeFighterConfig(raw.p1, def.p1),
+      p2: sanitizeFighterConfig(raw.p2, def.p2),
       speedMul: clamp(parseFloat(raw.speedMul ?? def.speedMul) || 1, 0.75, 1.45),
       ultMul: clamp(parseFloat(raw.ultMul ?? def.ultMul) || 1, 0.5, 2.5),
       critRate: clamp(parseInt(raw.critRate ?? def.critRate, 10) || 12, 5, 35),
@@ -3484,27 +3535,29 @@
   }
 
   function readCustomFromInputs() {
-    state.custom = {
+    // Route through normalizeCustomConfig so kit index 0 (AETHER) survives for P2
+    // and names/colors get the same bounds as imported share codes.
+    state.custom = normalizeCustomConfig({
       p1: {
-        name: (ui.cP1Name?.value || "AETHER").trim().slice(0, 14),
-        kit: clamp(parseInt(ui.cP1Kit?.value || "0", 10) || 0, 0, ARCHETYPES.length - 1),
-        color: ui.cP1Color?.value || "#38bdf8",
-        phases: clamp(parseInt(ui.cP1Phases?.value || "3", 10) || 3, 1, 5),
-        hpPerPhase: clamp(parseInt(ui.cP1Hp?.value || "150", 10) || 150, 80, 600),
-        trait: ui.cP1Trait?.value || "none",
+        name: ui.cP1Name?.value,
+        kit: ui.cP1Kit?.value,
+        color: ui.cP1Color?.value,
+        phases: ui.cP1Phases?.value,
+        hpPerPhase: ui.cP1Hp?.value,
+        trait: ui.cP1Trait?.value,
       },
       p2: {
-        name: (ui.cP2Name?.value || "CRIMSON").trim().slice(0, 14),
-        kit: clamp(parseInt(ui.cP2Kit?.value || "1", 10) || 1, 0, ARCHETYPES.length - 1),
-        color: ui.cP2Color?.value || "#f43f5e",
-        phases: clamp(parseInt(ui.cP2Phases?.value || "3", 10) || 3, 1, 5),
-        hpPerPhase: clamp(parseInt(ui.cP2Hp?.value || "150", 10) || 150, 80, 600),
-        trait: ui.cP2Trait?.value || "none",
+        name: ui.cP2Name?.value,
+        kit: ui.cP2Kit?.value,
+        color: ui.cP2Color?.value,
+        phases: ui.cP2Phases?.value,
+        hpPerPhase: ui.cP2Hp?.value,
+        trait: ui.cP2Trait?.value,
       },
-      speedMul: clamp(parseFloat(ui.cSpeedMul?.value || "1") || 1, 0.75, 1.45),
-      ultMul: clamp(parseFloat(ui.cUltMul?.value || "1") || 1, 0.5, 2.5),
-      critRate: clamp(parseInt(ui.cCritRate?.value || "12", 10) || 12, 5, 35),
-    };
+      speedMul: ui.cSpeedMul?.value,
+      ultMul: ui.cUltMul?.value,
+      critRate: ui.cCritRate?.value,
+    });
   }
 
   function switchSetupTab(tab) {
@@ -3532,8 +3585,8 @@
     }
     ui.historyList.innerHTML = persistentStats.history.map((h) => `
       <div class="hist-row">
-        <span><strong style="color:${h.color}">${h.winner}</strong> vs ${h.loser} (${h.mode})</span>
-        <span>${h.time}</span>
+        <span><strong style="color:${safeColor(h.color)}">${escapeHtml(h.winner)}</strong> vs ${escapeHtml(h.loser)} (${escapeHtml(h.mode)})</span>
+        <span>${escapeHtml(h.time)}</span>
       </div>
     `).join("");
   }
@@ -3669,7 +3722,7 @@
     if (ui.winnerBreakdown) {
       ui.winnerBreakdown.innerHTML = state.fighters.map((f) => `
         <div class="wb-row">
-          <span><strong style="color:${f.color}">${f.name}</strong> (${f.kit.skillName})</span>
+          <span><strong style="color:${safeColor(f.color)}">${escapeHtml(f.name)}</strong> (${f.kit.skillName})</span>
           <span>DMG ${Math.round(f.damageDealt)} • Heal ${Math.round(f.healedTotal)} • Crits ${f.critsLanded}</span>
         </div>
       `).join("");
@@ -4014,10 +4067,13 @@
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
 
     const k = e.key.toLowerCase();
+    if (e.code === "Space") e.preventDefault();
+    // Every shortcut is a one-shot action; key auto-repeat used to re-fire K/L
+    // overdrive every frame (freezing the match) and flicker pause/clip toggles.
+    if (e.repeat) return;
     if (e.code === "Space") {
-      e.preventDefault();
-      if (!state.running && !state.finished) startFight();
-      else if (state.running && !state.finished) {
+      if (!state.running || state.finished) startFight();
+      else {
         state.paused = !state.paused;
         syncTransport();
       }
@@ -4108,6 +4164,7 @@
   function loop(now) {
     const rawDt = Math.min(0.05, (now - state.lastFrame) / 1000);
     state.lastFrame = now;
+    if (!(state.running && state.paused)) state.animClock = now;
 
     const [lf0, lf1] = state.fighters;
     const anyPhase2Plus = Boolean((lf0 && lf0.phaseStage >= 2) || (lf1 && lf1.phaseStage >= 2));
