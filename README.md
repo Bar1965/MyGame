@@ -43,9 +43,32 @@ Outside the HUD only two bands stay visible under the Reels, TikTok and Shorts U
 - **Skill intro (2.8 s, `Skill Intro` toggle in Mods, on by default)**: before the face-off, a card per fighter slides in with the fighter itself, its title, skill name and a one-sentence description, under the `WHO WINS?` hook. It runs on real time and holds the simulation, so the duel that follows is identical with or without it (same seed, same result). Turn it off to compare hooks with Trial Reels.
 - **Face-off (1.1 s)**: the HUD fades in and the HP bars fill segment by segment from `VS`. After a skill intro, each description card shrinks straight into its ribbon slot; without it, each skill card grows out of its core, pauses in the empty lower arena and drops into the ribbon. Panned whooshes and a lock sound go with the cards.
 - **One prompt line** between arena and ribbon (seconds 4–7): `CALL IT BEFORE THE KO`.
-- The rest of the empty bands only carries colour: fighter glows that pulse on phase breaks, and in the Final Showdown the arena rim burns in both colours.
+- The rest of the empty bands only carries colour: fighter glows that pulse on phase breaks, embers drifting up in each fighter's colour (faster in the Final Showdown), and in the Final Showdown the arena rim burns in both colours.
 
 The skill name is the same everywhere: on the card, and in the text that pops when the skill fires.
+
+#### Frame effects and sound
+
+Big moments use the whole 9:16 frame, not just the arena:
+
+| Moment | On screen | Added sound (on top of the existing SFX) |
+| --- | --- | --- |
+| Face-off start / end | `FIGHT!` stamp, white pop | Announcer `READY` … `FIGHT!`, boxing bell |
+| Hit | HP bars shake and flash white, a white damage trail drains after a beat | — |
+| Crit | Small zoom punch and shake | Heavy punch layer |
+| Skill fires | A streak of light runs from the core to its skill card, which then lights up | Rising chirp on that fighter's side (stereo) |
+| Phase break | Edge glow in the broken core's colour, shake, zoom punch, the emptied HP segment breaks off the HUD | Glass shatter layer |
+| Force Clash / Guard Break | Speed lines on the clash, white flash and shake on the break | — |
+| Black Flash | Dark frame, red edge glow, heavy shake | Punch layer |
+| Combo Breaker | Cyan edge glow, shake | Announcer `COMBO BREAKER` (at most every 20 s) |
+| Sudden Overdrive (45 s) | Red edge glow | Announcer `SUDDEN DEATH` |
+| Final Showdown | Gold edge glow | Announcer `FINAL ROUND`, crowd swell |
+| Last phase under 30% HP | That fighter's side of the frame pulses red | — |
+| KO | `K.O.` stamp, white flash, big shake, shards flying out of the arena over the HUD, speed lines through the slow motion | Glass shatter + punch under the KO slam |
+| Winner | Confetti in the winner's colours | Announcer `WINNER` (or `FLAWLESS VICTORY`), crowd cheer |
+| Result card | — | Boxing bell ×3; league outro: chime on `+1 W`, whoosh when rows move, jingle on `UP NEXT` |
+
+Effects run on the render clock and never touch the match or its seeded RNG, so a seed plays out identically with or without them. The announcer can be switched off in Mods (`Announcer`) if you add a voice-over or music in the edit. Sound sources are listed in `assets/sfx/CREDITS.md` (all CC0).
 
 ### Seeds and Find Best Duel
 

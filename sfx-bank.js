@@ -2,10 +2,31 @@
   const BASE_PATH = "assets/sfx/";
 
   /**
-   * Curated CC0 1.0 audio manifest (Kenney & Wyzowl SFX Kit).
+   * Curated CC0 1.0 audio manifest (Kenney, Wyzowl SFX Kit, OpenGameArt CC0 uploads).
    * `trim: true` strips leading digital silence at decode time for 0ms impact sync.
+   * Sources and original file names: assets/sfx/CREDITS.md.
    */
   const CATALOG = {
+    // Announcer (Kenney "Voiceover Pack: Fighter")
+    voReady: { files: ["vo_ready.ogg"], trim: true },
+    voFight: { files: ["vo_fight.ogg"], trim: true },
+    voFinalRound: { files: ["vo_final_round.ogg"], trim: true },
+    voComboBreaker: { files: ["vo_combo_breaker.ogg"], trim: true },
+    voSuddenDeath: { files: ["vo_sudden_death.ogg"], trim: true },
+    voFlawless: { files: ["vo_flawless_victory.ogg"], trim: true },
+    voWinner: { files: ["vo_winner.ogg"], trim: true },
+    // Impacts, glass, bell and crowd
+    punch: { files: ["punch_heavy_01.ogg", "punch_heavy_02.ogg", "punch_heavy_03.ogg"], trim: true },
+    glassShatter: { files: ["glass_shatter.ogg"], trim: true },
+    bell: { files: ["bell_ring.ogg"], trim: true },
+    crowd: { files: ["crowd_cheer.ogg"], trim: false },
+    // Broadcast UI (Kenney "Interface Sounds", "Music Jingles")
+    tick: { files: ["ui_tick_01.ogg", "ui_tick_02.ogg"], trim: true },
+    drop: { files: ["ui_drop.ogg"], trim: true },
+    rise: { files: ["ui_rise.ogg"], trim: true },
+    success: { files: ["ui_success.ogg"], trim: true },
+    jingleNext: { files: ["jingle_up_next.ogg"], trim: true },
+
     parry: { files: ["parry_metal_01.ogg", "parry_metal_02.ogg", "parry_metal_03.ogg"], trim: true },
     draw: { files: ["blade_draw.ogg"], trim: true },
     slice: { files: ["blade_slice_01.ogg", "blade_slice_02.ogg"], trim: true },
@@ -82,7 +103,11 @@
     Promise.allSettled(tasks).catch(() => null);
   }
 
-  /** Play a decoded SFX buffer with optional pitch rate, jitter, delay, and fade-capped duration. */
+  /**
+   * Play a decoded SFX buffer with optional pitch rate, jitter, delay, stereo pan and
+   * fade-capped duration. Returns the playing time in seconds, or false when nothing
+   * played (sample not decoded yet, audio suspended).
+   */
   function play(ctx, destNode, key, opts = {}) {
     if (!ctx || !destNode || ctx.state !== "running") return false;
     const spec = CATALOG[key];
@@ -113,7 +138,8 @@
 
     const baseRate = opts.rate || 1.0;
     const jitter = opts.jitter ? (Math.random() - 0.5) * opts.jitter : 0;
-    src.playbackRate.setValueAtTime(Math.max(0.4, baseRate + jitter), t0);
+    const rate = Math.max(0.4, baseRate + jitter);
+    src.playbackRate.setValueAtTime(rate, t0);
 
     const g = ctx.createGain();
     const vol = opts.vol !== undefined ? opts.vol : 0.45;
@@ -128,9 +154,16 @@
     }
 
     src.connect(g);
-    g.connect(destNode);
+    if (typeof opts.pan === "number" && opts.pan !== 0 && typeof ctx.createStereoPanner === "function") {
+      const p = ctx.createStereoPanner();
+      p.pan.value = Math.max(-1, Math.min(1, opts.pan));
+      g.connect(p);
+      p.connect(destNode);
+    } else {
+      g.connect(destNode);
+    }
     src.start(t0, chosen.onset, maxDur + 0.01);
-    return true;
+    return Math.max(0.01, maxDur / rate);
   }
 
   /** Synthesize a filtered white-noise air whoosh fallback when samples aren't decoded yet. */

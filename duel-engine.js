@@ -185,6 +185,7 @@
     modSecrets: document.getElementById("modSecrets"),
     modPulse: document.getElementById("modPulse"),
     modSkillIntro: document.getElementById("modSkillIntro"),
+    modAnnouncer: document.getElementById("modAnnouncer"),
     btnShuffle: document.getElementById("btnShuffle"),
 
     liveDot: document.getElementById("liveDot"),
@@ -447,6 +448,273 @@
     killFeedItems: [],
     lastFrame: performance.now(),
   };
+
+  // --- Reels frame effects (render only) ---
+  // Big moments shake, flash and punch the whole 9:16 frame, and shards or confetti
+  // fly out of the arena over the HUD. All of it runs on the render clock with
+  // Math.random and never touches the match or its seeded RNG, so a seed replays the
+  // same duel with or without effects. Only used while the Reels frame is on screen
+  // or being recorded.
+  const reelFx = {
+    last: 0,
+    shake: { at: -1e9, dur: 0, mag: 0 },
+    punch: { at: -1e9, dur: 0, amt: 0, x: 540, y: 824 },
+    flashes: [], // { at, dur, peak, color, mode: "full" | "edge" }
+    stamp: null, // { at, dur, text, color, size, y }
+    shards: [],
+    confetti: [],
+    embers: [],
+    comboVoiceAt: -1e9, // sim time of the last "COMBO BREAKER" call (one per 20 s)
+  };
+
+  function reelFxOn() {
+    return !HEADLESS && (state.clipMode || recorderState.active);
+  }
+
+  function resetReelFx() {
+    reelFx.shake.at = -1e9;
+    reelFx.punch.at = -1e9;
+    reelFx.flashes.length = 0;
+    reelFx.stamp = null;
+    reelFx.shards.length = 0;
+    reelFx.confetti.length = 0;
+    reelFx.comboVoiceAt = -1e9;
+  }
+
+  // Remaining strength (1 to 0) of a timed effect.
+  function fxLeft(fx, now) {
+    if (!fx.dur) return 0;
+    return clamp(1 - (now - fx.at) / (fx.dur * 1000), 0, 1);
+  }
+
+  function fxShake(mag, dur) {
+    const now = animNow();
+    const s = reelFx.shake;
+    if (s.mag * fxLeft(s, now) > mag) return;
+    s.at = now;
+    s.dur = dur;
+    s.mag = mag;
+  }
+
+  // Zoom punch on the arena picture, centred on an arena point.
+  function fxPunch(amt, dur, ax, ay) {
+    const now = animNow();
+    const p = reelFx.punch;
+    if (p.amt * fxLeft(p, now) > amt) return;
+    const [x, y] = arenaToReel(ax, ay);
+    p.at = now;
+    p.dur = dur;
+    p.amt = amt;
+    p.x = x;
+    p.y = y;
+  }
+
+  function fxFlash(color, peak, dur, mode = "full") {
+    reelFx.flashes.push({ at: animNow(), dur, peak, color, mode });
+    if (reelFx.flashes.length > 6) reelFx.flashes.shift();
+  }
+
+  function fxStamp(text, color, size, y, dur) {
+    reelFx.stamp = { at: animNow(), text, color, size, y, dur };
+  }
+
+  // Polygon shards in Reels pixels; they are allowed to leave the arena.
+  function fxShards(x, y, colors, count, speed, size, life, dirAng = null, spread = Math.PI) {
+    for (let i = 0; i < count; i++) {
+      const ang = dirAng === null ? Math.random() * TWO_PI : dirAng + (Math.random() - 0.5) * 2 * spread;
+      const spd = speed[0] + Math.random() * (speed[1] - speed[0]);
+      const r0 = size[0] + Math.random() * (size[1] - size[0]);
+      const corners = 3 + Math.floor(Math.random() * 2);
+      const pts = [];
+      for (let k = 0; k < corners; k++) {
+        const a = (k / corners) * TWO_PI + (Math.random() - 0.5) * 0.9;
+        const r = r0 * (0.55 + Math.random() * 0.45);
+        pts.push([Math.cos(a) * r, Math.sin(a) * r]);
+      }
+      const l = life * (0.75 + Math.random() * 0.4);
+      reelFx.shards.push({
+        x, y, vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd,
+        rot: Math.random() * TWO_PI, vr: (Math.random() - 0.5) * 14,
+        pts, color: colors[i % colors.length], life: l, maxLife: l,
+      });
+    }
+    if (reelFx.shards.length > 120) reelFx.shards.splice(0, reelFx.shards.length - 120);
+  }
+
+  function makeConfetti(x, y, vx, vy, color, delay) {
+    const life = 2.1 + Math.random() * 0.5;
+    return {
+      x, y, vx, vy, color, delay, life, maxLife: life,
+      w: 10 + Math.random() * 10, h: 6 + Math.random() * 5,
+      rot: Math.random() * TWO_PI, vr: (Math.random() - 0.5) * 12, flip: Math.random() * TWO_PI,
+    };
+  }
+
+  // A burst from the winner, then a short rain from the top of the frame.
+  function fxConfetti(x, y, colors) {
+    for (let i = 0; i < 46; i++) {
+      const ang = -Math.PI / 2 + (Math.random() - 0.5) * 2.2;
+      const spd = 520 + Math.random() * 760;
+      reelFx.confetti.push(makeConfetti(x, y, Math.cos(ang) * spd, Math.sin(ang) * spd, colors[i % colors.length], 0));
+    }
+    for (let i = 0; i < 34; i++) {
+      reelFx.confetti.push(makeConfetti(Math.random() * REEL_W, -20 - Math.random() * 160, (Math.random() - 0.5) * 120, 160 + Math.random() * 220, colors[i % colors.length], Math.random() * 0.5));
+    }
+    if (reelFx.confetti.length > 160) reelFx.confetti.splice(0, reelFx.confetti.length - 160);
+  }
+
+  // Where an arena point shows up in the Reels frame, through the arena camera
+  // (the KO focus zoom or the close-exchange zoom drawn by render()).
+  function arenaToReel(ax, ay) {
+    const W = ARENA_SIZE;
+    const c = W / 2;
+    let x = ax;
+    let y = ay;
+    if (state.koPending) {
+      const prog = 1 - clamp(state.koTimer / (state.koDuration || 2.0), 0, 1);
+      const zc = Math.sin(prog * Math.PI);
+      const zoom = 1 + 0.14 * zc;
+      const fx = clamp(state.koFocus.x, W * 0.25, W * 0.75);
+      const fy = clamp(state.koFocus.y, W * 0.25, W * 0.75);
+      x = c + zoom * (ax - c - (fx - c) * 0.25 * zc);
+      y = c + zoom * (ay - c - (fy - c) * 0.25 * zc);
+    } else if (state.cam.zoom > 1.002) {
+      const z = state.cam.zoom;
+      const half = (W * 0.5) / z;
+      x = c + z * (ax - clamp(state.cam.x, half, W - half));
+      y = c + z * (ay - clamp(state.cam.y, half, W - half));
+    }
+    return [REEL_ARENA.x + (x * REEL_ARENA.size) / W, REEL_ARENA.y + (y * REEL_ARENA.size) / W];
+  }
+
+  // Sound and frame effects for the big moments of a match. Called from the
+  // simulation, but it only plays audio and records render-side effects.
+  function fxMoment(kind, d = {}) {
+    if (HEADLESS) return;
+    const reel = reelFxOn();
+    const arenaY = (share) => REEL_ARENA.y + REEL_ARENA.size * share;
+    switch (kind) {
+      case "ready":
+        sound.announce("voReady");
+        break;
+      case "fight":
+        sound.announce("voFight", true);
+        sound.playBell(1);
+        if (reel) {
+          sound.playIntroCue("fight", 0);
+          // Upper third: the cores dash at each other through the middle.
+          fxStamp("FIGHT!", "#fde047", 170, arenaY(0.24), 0.5);
+          fxFlash("#ffffff", 0.22, 0.18);
+          fxShake(7, 0.18);
+        }
+        break;
+      case "crit":
+        sound.playCrit();
+        if (reel) {
+          fxShake(5, 0.12);
+          fxPunch(0.022, 0.14, d.x, d.y);
+        }
+        break;
+      case "blackFlash":
+        if (reel) {
+          fxFlash("#000000", 0.45, 0.12);
+          fxFlash("#ef4444", 0.6, 0.35, "edge");
+          fxShake(16, 0.3);
+          fxPunch(0.06, 0.25, d.x, d.y);
+        }
+        break;
+      case "phaseBreak": {
+        const f = d.target;
+        if (!reel || !f) break;
+        fxFlash(f.color, 0.5, 0.35, "edge");
+        fxShake(13, 0.28);
+        fxPunch(0.05, 0.24, f.x, f.y);
+        // The HP segment that just emptied breaks off the HUD.
+        const seg = f.hudSegs && f.hudSegs[f.phasesLeft];
+        if (seg) fxShards(seg.x + seg.w / 2, seg.y + seg.h / 2, [f.color, "#ffffff"], 12, [220, 620], [6, 14], 0.75, -Math.PI / 2, 1.2);
+        break;
+      }
+      case "finalShowdown":
+        sound.announce("voFinalRound", true);
+        sound.playCrowd(0.3, 2.4);
+        if (reel) {
+          fxFlash("#fde047", 0.45, 0.5, "edge");
+          fxShake(8, 0.25);
+        }
+        break;
+      case "suddenDeath":
+        sound.announce("voSuddenDeath");
+        if (reel) fxFlash("#ef4444", 0.4, 0.6, "edge");
+        break;
+      case "comboBreaker":
+        // Can happen several times a match; the voice would turn into a catchphrase.
+        if (state.elapsed - reelFx.comboVoiceAt >= 20 && sound.announce("voComboBreaker")) reelFx.comboVoiceAt = state.elapsed;
+        if (reel) {
+          fxFlash("#38bdf8", 0.4, 0.3, "edge");
+          fxShake(9, 0.2);
+          fxPunch(0.035, 0.18, d.x, d.y);
+        }
+        break;
+      case "overdrive":
+        if (reel) {
+          fxFlash("#fde047", 0.4, 0.35, "edge");
+          fxShake(9, 0.2);
+        }
+        break;
+      case "miracle":
+        if (reel) {
+          fxFlash("#ffffff", 0.35, 0.25);
+          fxFlash("#fde047", 0.45, 0.5, "edge");
+          fxShake(12, 0.26);
+        }
+        break;
+      case "clashStart":
+        if (reel) {
+          fxFlash("#ffffff", 0.2, 0.15);
+          fxShake(8, 0.2);
+        }
+        break;
+      case "guardBreak":
+        if (reel) {
+          fxFlash("#ffffff", 0.4, 0.2);
+          fxShake(15, 0.3);
+          fxPunch(0.05, 0.26, d.x, d.y);
+        }
+        break;
+      case "skill":
+        sound.playSkillFire(d.f && d.f.slot === 0 ? -0.55 : 0.55);
+        break;
+      case "ko": {
+        const f = d.target;
+        if (!reel || !f) break;
+        fxFlash("#ffffff", 0.75, 0.3);
+        fxFlash(f.color, 0.5, 0.8, "edge");
+        fxShake(24, 0.45);
+        fxPunch(0.08, 0.4, f.x, f.y);
+        const [kx, ky] = arenaToReel(f.x, f.y);
+        fxShards(kx, ky, [f.color, "#ffffff", f.color], 18, [700, 1500], [14, 34], 1.3);
+        // The stamp takes the half of the arena away from the shattered core.
+        fxStamp("K.O.", "#f43f5e", 220, arenaY(f.y < ARENA_SIZE / 2 ? 0.74 : 0.26), 0.75);
+        break;
+      }
+      case "victory": {
+        const champ = d.champ;
+        if (!champ) break;
+        sound.announce(winnerFlair(champ) === "FLAWLESS!" ? "voFlawless" : "voWinner", true);
+        sound.playCrowd(0.5);
+        if (reel) {
+          const [x, y] = arenaToReel(champ.x, champ.y);
+          fxConfetti(x, y, [champ.color, "#fde047", "#ffffff"]);
+        }
+        break;
+      }
+      case "result":
+        sound.playBell(3);
+        break;
+      default:
+        break;
+    }
+  }
 
   function clamp(v, min, max) {
     return Math.max(min, Math.min(max, v));
@@ -985,6 +1253,7 @@
     state.lastPhaseBreak = null;
     state.promptAt = null;
     state.leagueOutro = null;
+    resetReelFx();
     state.secretBanner = null;
     state.duelAlertTimer = 0;
     state.lastHitSource = "melee";
@@ -1128,6 +1397,7 @@
     state.hitStop = Math.max(state.hitStop, 0.065);
     triggerShake(11, 0.22);
     sound.playBlackFlash();
+    fxMoment("blackFlash", { x, y });
 
     spawnImpactBolts(x, y, 10);
 
@@ -1166,6 +1436,7 @@
     state.shockwaves.push({ x: f.x, y: f.y, r: f.radius, maxR: 130, color: "#fde047", life: 0.34, maxLife: 0.34 });
     triggerSecretBanner(`SECRET // ${f.name}: 3x CRIT OVERDRIVE!`, f.color);
     pushKillFeed(`🔥 ${f.name} triggered 3x CRIT OVERDRIVE!`);
+    fxMoment("overdrive", { f });
     state.hudDirty = true;
   }
 
@@ -1189,6 +1460,7 @@
     victim.comboCount = 0;
     breaker.tension = Math.min(100, breaker.tension + 12);
     sound.playComboBreaker();
+    fxMoment("comboBreaker", { x: bx, y: by });
     state.hitStop = Math.max(state.hitStop, 0.04);
     spawnImpact(bx, by, "#38bdf8", 54, 10);
     spawnParticles(bx, by, "#38bdf8", 12, 340, true);
@@ -1423,10 +1695,12 @@
         }
         triggerSecretBanner("FINAL SHOWDOWN // LAST PHASE!", "#fde047");
         pushKillFeed("⚡ FINAL SHOWDOWN — BOTH FIGHTERS IN FINAL PHASE!");
+        fxMoment("finalShowdown");
       }
 
       state.projectiles = state.projectiles.filter((p) => p.owner === target); // clean hostile projectiles on phase shatter
       sound.playPhaseBreak();
+      fxMoment("phaseBreak", { target });
       spawnShatter(target, 10, 260, 0.8);
       spawnImpact(target.x, target.y, target.color, 64, 12);
       state.shockwaves.push({ x: target.x, y: target.y, r: target.radius, maxR: 165, color: target.color, life: 0.38, maxLife: 0.38 });
@@ -1480,6 +1754,7 @@
       burstDone: false,
     };
     if (ui.slowMoBadge) ui.slowMoBadge.classList.remove("hidden");
+    fxMoment("ko", { target });
     state.hudDirty = true;
     syncTransport();
   }
@@ -1584,6 +1859,7 @@
         state.shockwaves.push({ x: target.x, y: target.y, r: target.radius, maxR: 165, color: "#fde047", life: 0.36, maxLife: 0.36 });
         triggerSecretBanner(`SECRET // LAST STAND MIRACLE!`, target.color);
         pushKillFeed(`✨ ${target.name} survived at 1 HP (MIRACLE!)`);
+        fxMoment("miracle", { f: target });
         if (opp) {
           const dx = opp.x - target.x;
           const dy = opp.y - target.y;
@@ -1663,6 +1939,7 @@
     if (sourceKind !== "dot") {
       const cCol = isCrit ? "#fde047" : (attacker ? attacker.color : "#f43f5e");
       if (sourceKind !== "domain" && sourceKind !== "thorns") sound.playSlash(hpDmg >= 14 || isCrit);
+      if (isCrit) fxMoment("crit", { x: hitX, y: hitY });
       spawnRipple(hitX, hitY, cCol, isCrit ? 48 : 32);
       spawnImpact(hitX, hitY, cCol, isCrit ? 42 : 28, isCrit ? 9 : 6, kbAng);
       spawnParticles(hitX, hitY, cCol, isCrit ? 12 : 7, isCrit ? 340 : 250, true, kbAng, 0.9);
@@ -1726,6 +2003,7 @@
     state.hitStop = Math.max(state.hitStop, 0.05);
     triggerShake(10, 0.22);
     sound.playClashBurst();
+    fxMoment("clashStart");
     spawnRipple(cl.midX, cl.midY, "#fde047", 72);
     const clashTag = state.intro.rivalry ? state.intro.rivalry.tag : (forced ? "⚡ DIRECTOR CLASH ENGAGED!" : "⚡ BLADE STORM CLASH!");
     triggerAlertBanner(clashTag);
@@ -1805,6 +2083,7 @@
       state.impactFrameTimer = Math.max(state.impactFrameTimer, 0.09);
       state.hitStop = Math.max(state.hitStop, 0.055);
       sound.playClashBurst();
+      fxMoment("guardBreak", { x: lockX, y: lockY });
       triggerShake(14, 0.28);
       spawnImpact(lockX, lockY, "#fde047", 74, 14);
       stampScar("scorch", lockX, lockY, 0, 0, winner.color, 44);
@@ -1870,13 +2149,14 @@
       if (!state.intro.drawPlayed) {
         state.intro.drawPlayed = true;
         sound.sfx("draw", { vol: 0.42 });
+        fxMoment("ready");
       }
       const introPrev = state.intro.timer;
       state.intro.timer += dt;
       playIntroCues(introPrev, state.intro.timer);
       if (state.intro.timer >= state.intro.duration) {
         state.intro.active = false;
-        playIntroCues(-1, -1, true);
+        fxMoment("fight");
         const [ip1, ip2] = state.fighters;
         if (ip1 && ip2) {
           const ang12 = Math.atan2(ip2.y - ip1.y, ip2.x - ip1.x);
@@ -1944,6 +2224,7 @@
         if (ui.zoneBanner) ui.zoneBanner.classList.remove("hidden");
         triggerAlertBanner("SUDDEN OVERDRIVE — HEAL -50%!");
         pushKillFeed("🔥 45s SUDDEN OVERDRIVE ACTIVE!");
+        fxMoment("suddenDeath");
       }
       if (state.mods.shrink) {
         state.wallInset = Math.min(95, state.wallInset + 7.5 * dt);
@@ -3487,6 +3768,7 @@
   function noteSkillFired(f) {
     f.skillFiredAt = state.elapsed;
     f.skillCount += 1;
+    fxMoment("skill", { f });
   }
 
   // Progress toward the core's signature skill, drawn as pips on the core and in
@@ -3920,6 +4202,7 @@
     state.projectiles = [];
     state.wells = [];
     if (ui.slowMoBadge) ui.slowMoBadge.classList.add("hidden");
+    fxMoment("result");
 
     const champ = state.fighters.find((f) => f.alive) || state.fighters[0];
     const loser = state.fighters.find((f) => f !== champ) || state.fighters[1];
@@ -3948,7 +4231,7 @@
     const leagueCounted = recordLeagueResult(champ, loser);
     // The Reels outro animates the table from before this result to after it.
     state.leagueOutro = leagueEp
-      ? { at: animNow(), counted: leagueCounted, before: tableBefore, after: leagueTable(), cueTick: false, cueNext: false }
+      ? { at: animNow(), counted: leagueCounted, before: tableBefore, after: leagueTable(), cueTick: false, cueSort: false, cueNext: false }
       : null;
 
     // Gauntlet 1v5 & 4-Core Bracket Multi-Round Transitions
@@ -4363,13 +4646,10 @@
   }
 
   // Face-off sound, keyed to the intro clock so it lines up with the cards at any
-  // frame rate. Called from the sim tick; sound only, never the seeded RNG.
-  function playIntroCues(t0, t1, fight = false) {
+  // frame rate. Called from the sim tick; sound only, never the seeded RNG. The
+  // "fight" hit at the end of the face-off lives in fxMoment("fight").
+  function playIntroCues(t0, t1) {
     if (HEADLESS || !(state.clipMode || recorderState.active)) return;
-    if (fight) {
-      sound.playIntroCue("fight", 0);
-      return;
-    }
     const crossed = (x) => t0 < x && t1 >= x;
     const segs = Math.max(1, ...state.fighters.map((f) => f.totalPhases));
     for (let k = 0; k < segs; k++) {
@@ -4448,13 +4728,39 @@
     const outerX = left ? REEL_MARGIN_X : REEL_W - REEL_MARGIN_X;
     const innerX = left ? REEL_MARGIN_X + barW : REEL_W - REEL_MARGIN_X - barW;
 
+    // Fighting-game bar feel (render-only memo): a white trail stays where HP was just
+    // lost and drains after a beat, and the bars shake and flash white on a hit.
+    const now = animNow();
+    const t = introClock();
+    const R = remainingHp(f);
+    const total = totalHpFor(f);
+    const m = f.hudHit || (f.hudHit = { lastR: R, trail: R, hitAt: -1e9, hitAmt: 0, lastT: now });
+    const dtm = clamp((now - m.lastT) / 1000, 0, 0.1);
+    m.lastT = now;
+    if (R < m.lastR - 0.01) {
+      m.hitAt = now;
+      m.hitAmt = m.lastR - R;
+    }
+    if (R > m.trail || t !== null) m.trail = R;
+    else if (now - m.hitAt > 380) m.trail = Math.max(R, m.trail - Math.max(total * 0.5, (m.trail - R) * 3.5) * dtm);
+    m.lastR = R;
+    const hitAge = now - m.hitAt;
+    // Bleed/burn ticks only flash; real hits (1.5%+ of all HP) also shake the bars.
+    const hitShare = m.hitAmt / total;
+    const shakeMag = hitAge < 200 && hitShare >= 0.015 && !state.paused ? clamp(hitShare * 260, 3, 12) * (1 - hitAge / 200) : 0;
+    const hitFlash = hitAge < 90 ? 1 - hitAge / 90 : 0;
+
     const nameSize = reelFitSize(g, f.name, 260, 44);
     reelText(g, f.name, outerX, 300, nameSize, f.color, left ? "left" : "right");
+    g.save();
+    if (shakeMag > 0) g.translate((Math.random() - 0.5) * 2 * shakeMag, (Math.random() - 0.5) * shakeMag);
     const hpTxt = f.alive ? String(Math.ceil(Math.max(0, f.hp))) : "KO";
-    reelText(g, hpTxt, innerX, 300, 40, f.alive ? "#ffffff" : "#f43f5e", left ? "right" : "left");
+    reelText(g, hpTxt, innerX, 300, 40, f.alive ? (hitFlash > 0 ? "#fecaca" : "#ffffff") : "#f43f5e", left ? "right" : "left");
 
     // One segment per phase, sized by that phase's HP, anchored at the centre:
     // damage eats the outer segment first and the last phase sits next to "VS".
+    // Segment v holds the HP between the phases below it and its own capacity, so the
+    // fill (and the trail) come straight from the HP still standing.
     const n = Math.max(1, f.totalPhases);
     const gap = 8;
     const weights = [];
@@ -4463,33 +4769,46 @@
     const usable = barW - gap * (n - 1);
     // Face-off: the bars start empty and fill segment by segment from "VS" outward,
     // which introduces the phases without a word of text.
-    const t = introClock();
     const segDur = INTRO_HP_FILL / n;
+    const segs = f.hudSegs || (f.hudSegs = []);
+    segs.length = n;
     let cursor = innerX;
+    let below = 0;
     for (let v = 1; v <= n; v++) {
-      const segW = usable * (weights[v - 1] / wSum);
+      const cap = weights[v - 1];
+      const segW = usable * (cap / wSum);
       const sx = left ? cursor - segW : cursor;
+      segs[v - 1] = { x: sx, y: barY, w: segW, h: barH };
       reelRoundRect(g, sx, barY, segW, barH, 8);
       g.fillStyle = "rgba(15, 23, 42, 0.88)";
       g.fill();
-      let fill = 0;
-      if (f.alive) {
-        if (v < f.phasesLeft) fill = 1;
-        else if (v === f.phasesLeft) fill = clamp(f.hp / f.maxHp, 0, 1);
-      }
+      let fill = clamp((R - below) / cap, 0, 1);
       if (t !== null) fill *= clamp((t - INTRO_HP_START - (v - 1) * segDur) / segDur, 0, 1);
+      const trailFill = t === null ? clamp((m.trail - below) / cap, 0, 1) : 0;
+      if (trailFill > fill) {
+        const tw = Math.max(6, segW * trailFill);
+        reelRoundRect(g, left ? sx + segW - tw : sx, barY, tw, barH, 8);
+        g.fillStyle = "rgba(255, 241, 242, 0.92)";
+        g.fill();
+      }
       if (fill > 0) {
         const fw = Math.max(6, segW * fill);
         reelRoundRect(g, left ? sx + segW - fw : sx, barY, fw, barH, 8);
         g.fillStyle = f.color;
         g.fill();
+        if (hitFlash > 0) {
+          g.fillStyle = `rgba(255, 255, 255, ${0.65 * hitFlash})`;
+          g.fill();
+        }
       }
       reelRoundRect(g, sx, barY, segW, barH, 8);
       g.lineWidth = 3;
       g.strokeStyle = f.alive && v === f.phasesLeft ? "rgba(255, 255, 255, 0.9)" : "rgba(148, 163, 184, 0.4)";
       g.stroke();
       cursor = left ? sx - gap : sx + segW + gap;
+      below += cap;
     }
+    g.restore();
 
     // Row under the bars: phase tag only (the timer sits under "VS"). The skill rule
     // and pips moved to the ribbon below the arena, where they can be read.
@@ -4753,7 +5072,8 @@
       }
 
       // Sim time stops at the KO, so a skill fired on the last tick would flash forever.
-      const since = state.elapsed - f.skillFiredAt;
+      // The card lights up when the skill's light streak (drawSkillLinks) reaches it.
+      const since = state.elapsed - f.skillFiredAt - SKILL_LINK;
       const firing = koP === 0 && since >= 0 && since < 0.3;
       const o = { count: f.skillCount };
       if (firing) {
@@ -4777,6 +5097,288 @@
       drawStatsPanel(g, f, slot, { grey: o.grey, alpha: o.alpha });
       drawSkillCard(g, f, cx, REEL_SLOT_CY, o);
     });
+  }
+
+  // --- Reels frame effects: drawing (see reelFx near the top of the file) ---
+  const SKILL_LINK = 0.14; // s (sim time) for a fired skill's light to reach its card
+
+  // A fired skill sends a streak of light from the core down to its card, so the
+  // viewer connects what happened in the arena with the card that lights up.
+  function drawSkillLinks(g) {
+    if (introClock() !== null || state.koPending || state.finished) return;
+    state.fighters.forEach((f, slot) => {
+      const since = state.elapsed - f.skillFiredAt;
+      if (!f.alive || since < 0 || since >= SKILL_LINK) return;
+      const p = since / SKILL_LINK;
+      const [x0, y0] = arenaToReel(f.x, f.y);
+      const x1 = REEL_SLOT.cx[slot];
+      const y1 = REEL_SLOT.top + 8;
+      const head = p * p;
+      const tail = Math.max(0, head - 0.4);
+      const hx = lerp(x0, x1, head);
+      const hy = lerp(y0, y1, head);
+      g.save();
+      g.lineCap = "round";
+      g.shadowColor = f.color;
+      g.shadowBlur = 24;
+      g.beginPath();
+      g.moveTo(lerp(x0, x1, tail), lerp(y0, y1, tail));
+      g.lineTo(hx, hy);
+      g.lineWidth = 12;
+      g.strokeStyle = f.color;
+      g.stroke();
+      g.lineWidth = 4;
+      g.strokeStyle = "#ffffff";
+      g.stroke();
+      g.beginPath();
+      g.arc(hx, hy, 13, 0, TWO_PI);
+      g.fillStyle = "#ffffff";
+      g.fill();
+      g.restore();
+    });
+  }
+
+  function newEmber(scatter) {
+    const life = 5 + Math.random() * 6;
+    return {
+      x: Math.random() * REEL_W,
+      y: scatter ? Math.random() * REEL_H : REEL_H + 10,
+      vy: 26 + Math.random() * 46,
+      r: 2.2 + Math.random() * 2.8,
+      alpha: 0.2 + Math.random() * 0.22,
+      sway: 0.6 + Math.random() * 1.2,
+      phase: Math.random() * TWO_PI,
+      life,
+      maxLife: life,
+    };
+  }
+
+  // Advances every frame effect by the render clock (frozen while paused).
+  function stepReelFx() {
+    const now = animNow();
+    const dt = clamp((now - reelFx.last) / 1000, 0, 0.05);
+    reelFx.last = now;
+    if (!reelFx.embers.length) for (let i = 0; i < 40; i++) reelFx.embers.push(newEmber(true));
+    if (dt <= 0) return;
+    const hot = state.finalShowdownTriggered && !state.finished ? 1.8 : 1;
+    for (const e of reelFx.embers) {
+      e.y -= e.vy * hot * dt;
+      e.x += Math.sin((now / 1000) * e.sway + e.phase) * 14 * dt;
+      e.life -= dt;
+      if (e.y < -10 || e.life <= 0) Object.assign(e, newEmber(false));
+    }
+    for (let i = reelFx.shards.length - 1; i >= 0; i--) {
+      const s = reelFx.shards[i];
+      s.vy += 1800 * dt;
+      s.vx *= Math.pow(0.55, dt);
+      s.x += s.vx * dt;
+      s.y += s.vy * dt;
+      s.rot += s.vr * dt;
+      s.life -= dt;
+      if (s.life <= 0 || s.y > REEL_H + 80) reelFx.shards.splice(i, 1);
+    }
+    const drag = Math.pow(0.3, dt);
+    for (let i = reelFx.confetti.length - 1; i >= 0; i--) {
+      const c = reelFx.confetti[i];
+      if (c.delay > 0) {
+        c.delay -= dt;
+        continue;
+      }
+      c.vx *= drag;
+      c.vy = c.vy * drag + 900 * dt;
+      c.x += (c.vx + Math.sin(c.flip) * 40) * dt;
+      c.y += c.vy * dt;
+      c.rot += c.vr * dt;
+      c.flip += 9 * dt;
+      c.life -= dt;
+      if (c.life <= 0 || c.y > REEL_H + 40) reelFx.confetti.splice(i, 1);
+    }
+    reelFx.flashes = reelFx.flashes.filter((fl) => now - fl.at < fl.dur * 1000);
+    if (reelFx.stamp && now - reelFx.stamp.at >= reelFx.stamp.dur * 1000) reelFx.stamp = null;
+  }
+
+  // Embers drifting up the frame, in each fighter's colour on its half. Drawn behind
+  // the arena, so they only show in the bands and margins around it.
+  function drawEmbers(g) {
+    const fs = state.fighters;
+    const hot = state.finalShowdownTriggered && !state.finished ? 1.5 : 1;
+    g.save();
+    for (const e of reelFx.embers) {
+      const f = fs[e.x < REEL_W / 2 ? 0 : 1];
+      const fade = clamp(e.life / 1.2, 0, 1) * clamp((e.maxLife - e.life) / 0.8, 0, 1);
+      const a = clamp(e.alpha * fade * hot, 0, 1);
+      g.fillStyle = f ? f.color : "#94a3b8";
+      g.globalAlpha = a * 0.22; // soft halo
+      g.beginPath();
+      g.arc(e.x, e.y, e.r * 2.6, 0, TWO_PI);
+      g.fill();
+      g.globalAlpha = a;
+      g.beginPath();
+      g.arc(e.x, e.y, e.r, 0, TWO_PI);
+      g.fill();
+    }
+    g.restore();
+  }
+
+  // Manga speed lines converging on the action, clipped to the arena: the KO slow
+  // motion and the Force Clash. A small hash on the render clock picks the lines,
+  // so a paused frame stays still.
+  function drawSpeedLines(g) {
+    let strength = 0;
+    let fx = 0;
+    let fy = 0;
+    if (state.koPending) {
+      const age = (state.koDuration || 2) - state.koTimer;
+      strength = clamp(1 - age / 1.5, 0, 1);
+      [fx, fy] = arenaToReel(state.koFocus.x, state.koFocus.y);
+    } else if (state.clash.active) {
+      strength = 0.6;
+      [fx, fy] = arenaToReel(state.clash.midX, state.clash.midY);
+    }
+    if (strength <= 0) return;
+    let seed = (Math.floor(animNow() / 45) * 7919) % 233280;
+    const rnd = () => {
+      seed = (seed * 9301 + 49297) % 233280;
+      return seed / 233280;
+    };
+    g.save();
+    reelRoundRect(g, REEL_ARENA.x, REEL_ARENA.y, REEL_ARENA.size, REEL_ARENA.size, 24);
+    g.clip();
+    g.fillStyle = "#ffffff";
+    const n = 44;
+    const outer = 1000;
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * TWO_PI + rnd() * 0.12;
+      const inner = 250 + rnd() * 170;
+      const w = 3 + rnd() * 9;
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      g.beginPath();
+      g.moveTo(fx + ca * inner, fy + sa * inner);
+      g.lineTo(fx + ca * outer - sa * w, fy + sa * outer + ca * w);
+      g.lineTo(fx + ca * outer + sa * w, fy + sa * outer - ca * w);
+      g.closePath();
+      g.globalAlpha = strength * (0.12 + rnd() * 0.22);
+      g.fill();
+    }
+    g.restore();
+  }
+
+  // A core on its last legs (final phase, under 30% HP): its side of the frame
+  // pulses red with the heartbeat.
+  function drawDanger(g) {
+    if (!state.running || state.finished || state.koPending || introClock() !== null) return;
+    state.fighters.forEach((f, slot) => {
+      if (!f.alive || f.phasesLeft !== 1) return;
+      const share = f.hp / Math.max(1, f.maxHp);
+      if (share >= 0.3) return;
+      const beat = 0.5 + 0.5 * Math.sin((animNow() / 1000) * TWO_PI * 1.6);
+      const a = (0.18 + 0.22 * beat) * (1 - (share / 0.3) * 0.4);
+      const x0 = slot === 0 ? 0 : REEL_W;
+      const x1 = slot === 0 ? 300 : REEL_W - 300;
+      const grad = g.createLinearGradient(x0, 0, x1, 0);
+      grad.addColorStop(0, `rgba(239, 68, 68, ${a})`);
+      grad.addColorStop(1, "rgba(239, 68, 68, 0)");
+      g.fillStyle = grad;
+      g.fillRect(Math.min(x0, x1), 0, 300, REEL_H);
+    });
+  }
+
+  // FIGHT! / K.O.: slams in from big, holds, then lifts away.
+  function drawStamp(g) {
+    const st = reelFx.stamp;
+    if (!st) return;
+    const t = (animNow() - st.at) / 1000;
+    if (t < 0 || t >= st.dur) return;
+    const inP = clamp(t / 0.12, 0, 1);
+    const outP = clamp((t - (st.dur - 0.16)) / 0.16, 0, 1);
+    const scale = (2.3 - 1.3 * easeOutCubic(inP)) * (1 + 0.12 * outP);
+    const cx = REEL_W / 2;
+    const cy = st.y;
+    g.save();
+    if (t < 0.32) {
+      const rp = t / 0.32;
+      g.globalAlpha = (1 - rp) * 0.8;
+      g.beginPath();
+      g.arc(cx, cy, 90 + 360 * easeOutCubic(rp), 0, TWO_PI);
+      g.lineWidth = 2 + 14 * (1 - rp);
+      g.strokeStyle = st.color;
+      g.stroke();
+    }
+    g.globalAlpha = clamp(inP * 2, 0, 1) * (1 - outP);
+    g.translate(cx, cy);
+    g.rotate(-0.06);
+    g.scale(scale, scale);
+    g.font = `italic 900 ${st.size}px ${REEL_FONT}`;
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.lineJoin = "round";
+    g.lineWidth = 16;
+    g.strokeStyle = "#020617";
+    g.strokeText(st.text, 0, 0);
+    const grad = g.createLinearGradient(0, -st.size / 2, 0, st.size / 2);
+    grad.addColorStop(0, "#ffffff");
+    grad.addColorStop(0.55, st.color);
+    grad.addColorStop(1, st.color);
+    g.shadowColor = st.color;
+    g.shadowBlur = 36;
+    g.fillStyle = grad;
+    g.fillText(st.text, 0, 0);
+    g.restore();
+  }
+
+  function drawShards(g) {
+    for (const s of reelFx.shards) {
+      g.save();
+      g.globalAlpha = clamp(s.life / 0.35, 0, 1);
+      g.translate(s.x, s.y);
+      g.rotate(s.rot);
+      g.beginPath();
+      s.pts.forEach(([px, py], k) => (k ? g.lineTo(px, py) : g.moveTo(px, py)));
+      g.closePath();
+      g.fillStyle = s.color;
+      g.fill();
+      g.lineWidth = 2.5;
+      g.strokeStyle = "rgba(2, 6, 23, 0.85)";
+      g.stroke();
+      g.restore();
+    }
+  }
+
+  function drawConfetti(g) {
+    for (const c of reelFx.confetti) {
+      if (c.delay > 0) continue;
+      g.save();
+      g.globalAlpha = clamp(c.life / 0.5, 0, 1);
+      g.translate(c.x, c.y);
+      g.rotate(c.rot);
+      g.scale(1, Math.cos(c.flip)); // tumbling paper
+      g.fillStyle = c.color;
+      g.fillRect(-c.w / 2, -c.h / 2, c.w, c.h);
+      g.restore();
+    }
+  }
+
+  // Full-frame flashes (white pop, dark impact frame) and coloured edge glows.
+  function drawFlashes(g) {
+    const now = animNow();
+    for (const fl of reelFx.flashes) {
+      const p = (now - fl.at) / (fl.dur * 1000);
+      if (p < 0 || p >= 1) continue;
+      g.save();
+      g.globalAlpha = fl.peak * (1 - p) * (1 - p);
+      if (fl.mode === "edge") {
+        const rgb = hexToRgb(fl.color).join(",");
+        const grad = g.createRadialGradient(REEL_W / 2, REEL_H / 2, 360, REEL_W / 2, REEL_H / 2, 1150);
+        grad.addColorStop(0, `rgba(${rgb}, 0)`);
+        grad.addColorStop(1, `rgba(${rgb}, 1)`);
+        g.fillStyle = grad;
+      } else {
+        g.fillStyle = fl.color;
+      }
+      g.fillRect(0, 0, REEL_W, REEL_H);
+      g.restore();
+    }
   }
 
   // Colour and light for the bands nobody can read through the app UI: the top
@@ -4920,6 +5522,8 @@
     if (!reelCtx) return;
     const g = reelCtx;
     const [p1, p2] = state.fighters;
+    stepReelFx();
+    const now = animNow();
 
     const bg = g.createLinearGradient(0, 0, 0, REEL_H);
     bg.addColorStop(0, "#050913");
@@ -4928,16 +5532,34 @@
     g.fillStyle = bg;
     g.fillRect(0, 0, REEL_W, REEL_H);
     drawReelGlows(g);
+    drawEmbers(g);
+    drawDanger(g);
 
-    // Arena (the live game canvas, rendered at 2x while in Clip mode)
+    // Screen shake moves everything in front of the background.
+    const sh = reelFx.shake;
+    const sk = state.paused ? 0 : sh.mag * fxLeft(sh, now);
+    g.save();
+    if (sk > 0.2) g.translate((Math.random() - 0.5) * 2 * sk, (Math.random() - 0.5) * 2 * sk);
+
+    // Arena (the live game canvas, rendered at 2x while in Clip mode), with the zoom
+    // punch of the last big hit.
     g.save();
     reelRoundRect(g, REEL_ARENA.x - 8, REEL_ARENA.y - 8, REEL_ARENA.size + 16, REEL_ARENA.size + 16, 30);
     g.fillStyle = "#1e293b";
     g.fill();
     reelRoundRect(g, REEL_ARENA.x, REEL_ARENA.y, REEL_ARENA.size, REEL_ARENA.size, 24);
     g.clip();
+    const pu = reelFx.punch;
+    const pl = fxLeft(pu, now);
+    const pz = 1 + pu.amt * pl * pl;
+    if (pz > 1.0005) {
+      g.translate(pu.x, pu.y);
+      g.scale(pz, pz);
+      g.translate(-pu.x, -pu.y);
+    }
     g.drawImage(canvas, REEL_ARENA.x, REEL_ARENA.y, REEL_ARENA.size, REEL_ARENA.size);
     g.restore();
+    drawSpeedLines(g);
 
     // Final Showdown: the arena rim burns in both fighters' colours until the KO.
     if (p1 && p2 && state.finalShowdownTriggered && p1.alive && p2.alive && !state.finished) {
@@ -5000,9 +5622,15 @@
       calloutActive = true;
     }
 
+    drawSkillLinks(g);
     drawSkillRibbon(g);
     drawReelPrompt(g, calloutActive);
+    drawConfetti(g);
     if (state.finished) drawReelResultCard(g);
+    drawStamp(g);
+    drawShards(g);
+    g.restore(); // screen shake
+    drawFlashes(g);
   }
 
   function winnerFlair(champ) {
@@ -5033,11 +5661,19 @@
     if (!lo || HEADLESS || !(state.clipMode || recorderState.active)) return;
     if (lo.counted && !lo.cueTick && u >= LEAGUE_OUTRO.tick) {
       lo.cueTick = true;
-      sound.playIntroCue("lock", 0);
+      sound.playSuccess();
+      sound.playIntroCue("tick", -0.4);
+      sound.playIntroCue("tick", 0.4);
+    }
+    if (lo.counted && !lo.cueSort && u >= LEAGUE_OUTRO.sort[0]) {
+      lo.cueSort = true;
+      const moved = lo.after.some((r, i) => lo.before[i] && lo.before[i].i !== r.i);
+      if (moved) sound.playIntroCue("whoosh", 0);
     }
     if (!lo.cueNext && u >= LEAGUE_OUTRO.next) {
       lo.cueNext = true;
-      sound.playIntroCue("whoosh", 0);
+      sound.playUpNext();
+      sound.playIntroCue("lock", 0);
     }
   }
 
@@ -5369,6 +6005,10 @@
     state.skillIntro = !state.skillIntro;
     setToggleVisual(ui.modSkillIntro, state.skillIntro);
     if (!state.skillIntro) state.preroll.active = false;
+  });
+  ui.modAnnouncer?.addEventListener("click", () => {
+    sound.announcer = !sound.announcer;
+    setToggleVisual(ui.modAnnouncer, sound.announcer);
   });
 
   ui.btnShuffle?.addEventListener("click", () => {
@@ -6153,6 +6793,21 @@
     unlockSeed: () => unlockSeed(true),
     getSeed: () => ({ seed: state.seed, locked: state.lockedSeed, scan: state.scan ? state.scan.results.slice(0, 5) : null }),
     league: () => (league ? JSON.parse(JSON.stringify(league)) : null),
+    // Reels frame effects currently alive (QA of the presentation layer).
+    fx: () => ({
+      stamp: reelFx.stamp ? reelFx.stamp.text : null,
+      stampAge: reelFx.stamp ? (animNow() - reelFx.stamp.at) / 1000 : null,
+      flashes: reelFx.flashes.length,
+      shards: reelFx.shards.length,
+      confetti: reelFx.confetti.length,
+      embers: reelFx.embers.length,
+      shake: +(reelFx.shake.mag * fxLeft(reelFx.shake, animNow())).toFixed(2),
+      announcer: sound.announcer,
+      preroll: state.preroll.active ? state.preroll.t : null,
+      lastPhaseBreakAt: state.lastPhaseBreak ? state.lastPhaseBreak.at : null,
+      skillSince: state.fighters.map((f) => state.elapsed - f.skillFiredAt),
+      clashT: state.clash.active ? state.clash.timer : null,
+    }),
     advanceTourneyRound,
     toggleRecording,
   };
@@ -6247,6 +6902,7 @@
             if (surv) {
               spawnParticles(surv.x, surv.y, "#fde047", 24, 340, true);
               state.shockwaves.push({ x: surv.x, y: surv.y, r: surv.radius, maxR: 165, color: "#fde047", life: 0.48, maxLife: 0.48 });
+              fxMoment("victory", { champ: surv });
             }
           }
         }

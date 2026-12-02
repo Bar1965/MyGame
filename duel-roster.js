@@ -524,6 +524,8 @@
       this.pulseTimer = 0;
       this.pulseStep = 0;
       this.enabled = true;
+      this.announcer = true; // announcer voice lines (Mods > Announcer)
+      this.voiceUntil = 0; // audio-clock time the current announcer line ends
       this.last = {};
     }
 
@@ -682,10 +684,11 @@
         osc.stop(t0 + delay + dur + 0.02);
       };
       if (kind === "tick") {
-        blip(1650, 1250, 0.045, "triangle", 0.06);
+        if (!this.sfx("tick", { vol: 0.32, jitter: 0.08, pan })) blip(1650, 1250, 0.045, "triangle", 0.06);
       } else if (kind === "whoosh") {
         if (window.SfxBank) window.SfxBank.playNoiseWhoosh(ctx, dest, 0.24, 2400, 520, 0.09);
       } else if (kind === "lock") {
+        this.sfx("drop", { vol: 0.34, pan });
         blip(880, 620, 0.09, "square", 0.05);
         blip(1320, 1100, 0.14, "sine", 0.07, 0.02);
       } else if (kind === "fight") {
@@ -765,13 +768,16 @@
       this.duckPulse(0.10);
       const ok = this.sfx("subDrop", { rate: 0.96, vol: 0.62, maxDur: 0.65 });
       this.sfx("crunch", { rate: 1.05, vol: 0.46 });
+      this.sfx("punch", { rate: 0.78, vol: 0.5 });
       this.tone(120, 32, 0.26, "sawtooth", ok ? 0.12 : 0.26);
       this.tone(880, 190, 0.16, "square", ok ? 0.07 : 0.14, 0.01);
     }
 
+    // A phase is a shell of the core breaking: crunch + real glass on top.
     playPhaseBreak() {
       const ok = this.sfx("crunch", { rate: 0.95, vol: 0.52 });
       this.sfx("shield", { rate: 1.25, vol: 0.36 });
+      this.sfx("glassShatter", { rate: 1.08, jitter: 0.08, vol: 0.4, maxDur: 0.75 });
       this.tone(420, 880, 0.18, "triangle", ok ? 0.09 : 0.18);
       this.tone(150, 42, 0.34, "sawtooth", ok ? 0.11 : 0.22);
     }
@@ -841,6 +847,8 @@
     playKO() {
       const ok = this.sfx("koSlam", { rate: 0.96, vol: 0.66, maxDur: 1.45 });
       this.sfx("lowBoom", { rate: 0.88, vol: 0.46 });
+      this.sfx("glassShatter", { rate: 0.86, vol: 0.58 });
+      this.sfx("punch", { rate: 0.82, vol: 0.5 });
       if (!ok) {
         this.tone(240, 38, 0.45, "sawtooth", 0.24);
         this.tone(760, 190, 0.28, "triangle", 0.15);
@@ -860,6 +868,61 @@
       if (!this.sfx("click", { rate: 1.0, jitter: 0.06, vol: 0.22 })) {
         this.tone(980, 420, 0.03, "triangle", 0.05);
       }
+    }
+
+    // Announcer lines (Kenney "Voiceover Pack: Fighter"). One line at a time: a new
+    // line is dropped while another is still speaking, unless it is forced (FIGHT,
+    // WINNER), so two big moments never talk over each other.
+    announce(key, force = false) {
+      if (!this.announcer || !this.enabled) return false;
+      const ctx = this.ensure();
+      if (!ctx || !this.master || ctx.state !== "running") return false;
+      const now = ctx.currentTime;
+      if (!force && now < this.voiceUntil) return false;
+      const dur = this.sfx(key, { vol: 0.82 });
+      if (!dur) return false;
+      this.voiceUntil = now + dur;
+      this.duckPulse(Math.min(1.4, dur));
+      return true;
+    }
+
+    playCrit() {
+      if (!this.allow("crit", 90)) return;
+      this.sfx("punch", { rate: 1.06, jitter: 0.12, vol: 0.34 });
+    }
+
+    // Boxing bell: once when the fight starts, three times when it is over.
+    playBell(times = 1) {
+      const ctx = this.ensure();
+      if (!ctx || !this.master) return;
+      for (let i = 0; i < times; i++) {
+        const ok = this.sfx("bell", { delay: i * 0.21, vol: 0.4, maxDur: times > 1 ? 0.4 : 0.9 });
+        if (!ok) {
+          // Inharmonic partials of a small bell, used until the sample is decoded.
+          [[1180, 0.09], [2950, 0.05], [5070, 0.025]].forEach(([f, v]) => this.tone(f, f * 0.995, 0.55, "sine", v, i * 0.21));
+        }
+      }
+    }
+
+    playCrowd(vol = 0.45, maxDur = 4.5) {
+      if (!this.allow("crowd", 1500)) return;
+      this.sfx("crowd", { vol, maxDur });
+    }
+
+    // A skill firing: a short rising chirp on that fighter's side of the stereo field.
+    playSkillFire(pan = 0) {
+      if (!this.allow(`skill${pan < 0 ? "L" : "R"}`, 120)) return;
+      if (!this.sfx("rise", { vol: 0.3, jitter: 0.05, pan })) this.tone(620, 1480, 0.16, "triangle", 0.08);
+    }
+
+    playSuccess() {
+      if (!this.sfx("success", { vol: 0.4 })) {
+        this.tone(523, 1046, 0.18, "triangle", 0.1);
+      }
+    }
+
+    playUpNext() {
+      this.sfx("jingleNext", { vol: 0.46 });
     }
   }
 
