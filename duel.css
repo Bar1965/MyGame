@@ -1735,10 +1735,11 @@ body.clip-mode .arena-container {
   pointer-events: none;
 }
 
-/* The header wraps to several rows below 1060px, so leave more room above the frame. */
+/* The header and the telemetry pills (incl. the seed pill) wrap to several rows
+   below 1060px, so leave more room above the frame. */
 @media (max-width: 1059px) {
   body.clip-mode .capture-stage {
-    width: min(100%, calc((100dvh - 290px) * 9 / 16));
+    width: min(100%, calc((100dvh - 330px) * 9 / 16));
   }
 }
 

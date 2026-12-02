@@ -35,7 +35,15 @@ In `9:16 Clip` mode the arena is shown inside a 1080×1920 broadcast frame: name
 
 `REC` (or `V`) records exactly that frame with game audio. When no duel is running it starts a fresh one so the clip opens on the face-off hook, then stops by itself ~2.5 s after the winner card. Chrome/Edge save an `.mp4` (H.264/AAC, ready for Instagram); other browsers fall back to `.webm`. Keep the tab in front while recording, because browsers pause hidden tabs.
 
-During the face-off and the first seconds each fighter's HUD shows its one-line rule (`5 HITS → CROSS CLEAVE`); after that, pips next to `VS` (and inside each core) fill up toward that skill, so viewers can see it coming.
+Outside the HUD only two bands stay visible under the Reels, TikTok and Shorts UI on every app (y 180–270 and y 1320–1520), so the frame uses them like a sports broadcast:
+
+- **Series strip** (top): `AURA LEAGUE S1 • EP 07`, the tournament round, the rivalry name or the mode.
+- **Skill ribbon** (under the arena): one card per fighter with its skill name, what triggers it (`4 HITS`, `3 HITS TAKEN`…) and pips that fill up. A card pulses when the skill is one trigger away, flashes when it fires (with a `×N` count), and greys out for the loser at the KO.
+- **Face-off (1.1 s)**: the HP bars fill segment by segment from `VS`, and each skill card grows out of its core, pauses in the empty lower arena and drops into the ribbon before the first dash, with panned whooshes and a lock sound. First contact still lands at ~1.2 s.
+- **One prompt line** between arena and ribbon (seconds 4–7): `CALL IT BEFORE THE KO`.
+- The rest of the empty bands only carries colour: fighter glows that pulse on phase breaks, and in the Final Showdown the arena rim burns in both colours.
+
+The skill name is the same everywhere: on the card, and in the text that pops when the skill fires.
 
 ### Seeds and Find Best Duel
 

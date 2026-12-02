@@ -374,6 +374,8 @@
     finalShowdownTriggered: false,
     finalShowdownAt: null, // elapsed time when both fighters entered their last phase
     leadSwing: [0, 0], // largest HP-share deficit each fighter faced (winner card COMEBACK tag)
+    lastPhaseBreak: null, // { victim, breaker, at } for the Reels phase-break pulse
+    promptAt: null, // when the Reels "call it" prompt started (visual only)
     secretBanner: null, // { text, color, life, maxLife }
     duelAlertTimer: 0,
     lastHitSource: "melee",
@@ -779,6 +781,10 @@
       ghostTimer: 0,
       trail: [],
 
+      // Reels skill card (visual only)
+      skillFiredAt: -99,
+      skillCount: 0,
+
       // Telemetry
       damageDealt: 0,
       healedTotal: 0,
@@ -966,6 +972,8 @@
     state.finalShowdownTriggered = false;
     state.finalShowdownAt = null;
     state.leadSwing = [0, 0];
+    state.lastPhaseBreak = null;
+    state.promptAt = null;
     state.secretBanner = null;
     state.duelAlertTimer = 0;
     state.lastHitSource = "melee";
@@ -1228,7 +1236,8 @@
           vx: Math.cos(ang - 0.14) * spd, vy: Math.sin(ang - 0.14) * spd,
           r: 11, color: "#f43f5e", damage: 13, bounces: 1, life: 2.8,
         });
-        spawnText(f.x, f.y - f.radius - 16, isAwake ? "SINGULARITY!" : "REVERSE PULSE!", "#38bdf8", 1.05);
+        noteSkillFired(f);
+        spawnText(f.x, f.y - f.radius - 16, `${skillTitle(f.kit)}!`, "#38bdf8", 1.05);
       }
     } else if (f.id === "crimson" && triggerType === "attack") {
       f.condCount += 1;
@@ -1248,7 +1257,8 @@
         const cleaveDmg = isAwake ? 22 : 17;
         applyDamage(f, opp, cleaveDmg, opp.x, opp.y, opp.x - f.x, opp.y - f.y, false, isAwake ? 1.0 : f.pierceBonus, "cleave");
         if (isAwake && opp.alive) opp.bleedTimer = 3.0;
-        spawnText(opp.x, opp.y - opp.radius - 16, "CROSS CLEAVE!", "#f43f5e", 1.05);
+        noteSkillFired(f);
+        spawnText(opp.x, opp.y - opp.radius - 16, `${skillTitle(f.kit)}!`, "#f43f5e", 1.05);
       }
     } else if (f.id === "tempest" && triggerType === "parry") {
       // Balance (sim-tested): uncapped Gale Tempo on every streak parry gave
@@ -1261,10 +1271,11 @@
           state.projectiles.push({
             owner: f, kind: "wind_slash", x: f.x + Math.cos(ang + off) * 32, y: f.y + Math.sin(ang + off) * 32,
             vx: Math.cos(ang + off) * 510, vy: Math.sin(ang + off) * 510,
-            r: 10, color: "#22d3ee", damage: 3, bounces: 1, life: 1.5,
+            r: 10, color: f.color, damage: 3, bounces: 1, life: 1.5,
           });
         });
-        spawnText(f.x, f.y - f.radius - 18, "GALE TEMPO +5% CRIT!", "#22d3ee", 0.98);
+        noteSkillFired(f);
+        spawnText(f.x, f.y - f.radius - 18, `${skillTitle(f.kit)}!`, f.color, 0.98);
       }
     } else if (f.id === "abyss" && triggerType === "taken") {
       f.condCount += 1;
@@ -1283,7 +1294,8 @@
           tick: 0.35,
           color: "#a855f7",
         });
-        spawnText(f.x, f.y - f.radius - 16, "VOID WELL + SIPHON!", "#a855f7", 1.02);
+        noteSkillFired(f);
+        spawnText(f.x, f.y - f.radius - 16, `${skillTitle(f.kit)}!`, "#a855f7", 1.02);
       }
     } else if (f.id === "solar" && triggerType === "clash") {
       // Balance (sim-tested): Thermal Release recharges for 4s after firing,
@@ -1311,7 +1323,8 @@
             r: 8, color: "#fb923c", damage: 4, bounces: 2, life: 2.1,
           });
         });
-        spawnText(f.x, f.y - f.radius - 18, "THERMAL RELEASE!", "#eab308", 1.02);
+        noteSkillFired(f);
+        spawnText(f.x, f.y - f.radius - 18, `${skillTitle(f.kit)}!`, "#eab308", 1.02);
       }
     } else if (f.id === "aegis" && triggerType === "absorbed") {
       // condCount increments by blocked amount externally
@@ -1323,7 +1336,8 @@
         if (Math.hypot(opp.x - f.x, opp.y - f.y) <= f.radius + 135) {
           applyDamage(f, opp, 17, opp.x, opp.y, opp.x - f.x, opp.y - f.y, false, 0.35, "skill");
         }
-        spawnText(f.x, f.y - f.radius - 18, "BASTION NOVA!", "#f97316", 1.04);
+        noteSkillFired(f);
+        spawnText(f.x, f.y - f.radius - 18, `${skillTitle(f.kit)}!`, "#f97316", 1.04);
       }
     }
   }
@@ -1342,6 +1356,7 @@
       target.shield = Math.max(target.shield, target.id === "aegis" ? 24 : 18);
       target.comebackMul = Math.min(1.30, target.comebackMul + 0.12);
       target.tension = Math.min(100, target.tension + 20);
+      state.lastPhaseBreak = { victim: target.slot, breaker: attacker && attacker !== target ? attacker.slot : 1 - target.slot, at: state.elapsed };
       stampScar("crack", target.x, target.y, Math.random() * TWO_PI, 0, target.color, 34);
       if (target.phaseStage === 2) {
         target.weaponReach = Math.round(target.weaponReach * 1.08);
@@ -1844,9 +1859,12 @@
         state.intro.drawPlayed = true;
         sound.sfx("draw", { vol: 0.42 });
       }
+      const introPrev = state.intro.timer;
       state.intro.timer += dt;
+      playIntroCues(introPrev, state.intro.timer);
       if (state.intro.timer >= state.intro.duration) {
         state.intro.active = false;
+        playIntroCues(-1, -1, true);
         const [ip1, ip2] = state.fighters;
         if (ip1 && ip2) {
           const ang12 = Math.atan2(ip2.y - ip1.y, ip2.x - ip1.x);
@@ -3324,12 +3342,28 @@
       const [ip1, ip2] = state.fighters;
       const prog = clamp(state.intro.timer / state.intro.duration, 0, 1);
       const fade = prog > 0.85 ? clamp((1 - prog) / 0.15, 0, 1) : clamp(prog / 0.15, 0, 1);
+      // In 9:16 Clip mode (and while recording) the Reels frame carries the face-off:
+      // skill cards fly out of the cores, so the arena gets only a light tint and no
+      // centre plate, which used to cover half of both cores.
+      const reelFaceOff = state.clipMode || recorderState.active;
       if (ip1 && ip2) {
         ctx.save();
         ctx.globalAlpha = fade;
         // Diagonal tint split
-        ctx.fillStyle = isLight ? "rgba(15, 23, 42, 0.10)" : "rgba(15, 23, 42, 0.42)";
+        ctx.fillStyle = isLight ? "rgba(15, 23, 42, 0.10)" : reelFaceOff ? "rgba(15, 23, 42, 0.12)" : "rgba(15, 23, 42, 0.42)";
         ctx.fillRect(WALL_PAD, WALL_PAD, W - WALL_PAD * 2, H - WALL_PAD * 2);
+
+        // The cores are frozen until the dash, so give them a render-only heartbeat.
+        const beat = (animNow() % 600) / 600;
+        for (const f of [ip1, ip2]) {
+          ctx.beginPath();
+          ctx.arc(f.x, f.y, f.radius + 6 + 16 * beat, 0, TWO_PI);
+          ctx.strokeStyle = f.color;
+          ctx.lineWidth = 3;
+          ctx.globalAlpha = fade * 0.6 * (1 - beat);
+          ctx.stroke();
+        }
+        ctx.globalAlpha = fade;
 
         // Diagonal Glowing Razor Divider
         ctx.strokeStyle = state.intro.rivalry ? state.intro.rivalry.color : "#fde047";
@@ -3342,35 +3376,37 @@
         ctx.lineWidth = 1.6;
         ctx.stroke();
 
-        // P1 vs P2 Face-Off Title Plates (+ each core's one-line rule)
-        const plateH = state.intro.rivalry ? 92 : 72;
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillStyle = "rgba(15, 23, 42, 0.94)";
-        ctx.fillRect(cx - 205, cy - 36, 410, plateH);
-        ctx.strokeStyle = state.intro.rivalry ? "#fde047" : "#38bdf8";
-        ctx.lineWidth = 2.2;
-        ctx.strokeRect(cx - 205, cy - 36, 410, plateH);
+        // P1 vs P2 Face-Off Title Plates (+ each core's one-line rule), desktop view only
+        if (!reelFaceOff) {
+          const plateH = state.intro.rivalry ? 92 : 72;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillStyle = "rgba(15, 23, 42, 0.94)";
+          ctx.fillRect(cx - 205, cy - 36, 410, plateH);
+          ctx.strokeStyle = state.intro.rivalry ? "#fde047" : "#38bdf8";
+          ctx.lineWidth = 2.2;
+          ctx.strokeRect(cx - 205, cy - 36, 410, plateH);
 
-        ctx.font = "900 20px 'Segoe UI', sans-serif";
-        ctx.fillStyle = ip1.color;
-        ctx.fillText(ip1.name, cx - 105, cy - 12);
-        ctx.fillStyle = "#fde047";
-        ctx.font = "900 15px 'Segoe UI', sans-serif";
-        ctx.fillText("VS", cx, cy - 12);
-        ctx.font = "900 20px 'Segoe UI', sans-serif";
-        ctx.fillStyle = ip2.color;
-        ctx.fillText(ip2.name, cx + 105, cy - 12);
-
-        ctx.font = "800 9.5px 'Segoe UI', sans-serif";
-        ctx.fillStyle = "#e2e8f0";
-        ctx.fillText(kitRule(ip1.kit), cx - 105, cy + 12);
-        ctx.fillText(kitRule(ip2.kit), cx + 105, cy + 12);
-
-        if (state.intro.rivalry) {
+          ctx.font = "900 20px 'Segoe UI', sans-serif";
+          ctx.fillStyle = ip1.color;
+          ctx.fillText(ip1.name, cx - 105, cy - 12);
           ctx.fillStyle = "#fde047";
-          ctx.font = "900 11px 'Segoe UI', sans-serif";
-          ctx.fillText(state.intro.rivalry.tag, cx, cy + 38);
+          ctx.font = "900 15px 'Segoe UI', sans-serif";
+          ctx.fillText("VS", cx, cy - 12);
+          ctx.font = "900 20px 'Segoe UI', sans-serif";
+          ctx.fillStyle = ip2.color;
+          ctx.fillText(ip2.name, cx + 105, cy - 12);
+
+          ctx.font = "800 9.5px 'Segoe UI', sans-serif";
+          ctx.fillStyle = "#e2e8f0";
+          ctx.fillText(kitRule(ip1.kit), cx - 105, cy + 12);
+          ctx.fillText(kitRule(ip2.kit), cx + 105, cy + 12);
+
+          if (state.intro.rivalry) {
+            ctx.fillStyle = "#fde047";
+            ctx.font = "900 11px 'Segoe UI', sans-serif";
+            ctx.fillText(state.intro.rivalry.tag, cx, cy + 38);
+          }
         }
         ctx.restore();
       }
@@ -3410,17 +3446,35 @@
   }
 
   // --- HUD & Setup UI ---
-  // One-line rule per core, shown at the face-off so viewers know what to wait for.
-  function kitRule(kit) {
+  // One name per skill: the face-off rule, the Reels skill card and the text that
+  // pops when the skill fires all use kit.skillName, so the intro teaches the word
+  // viewers will see again.
+  function skillTitle(kit) {
+    return String(kit.skillName || "").toUpperCase();
+  }
+
+  // What the skill pips count.
+  function triggerLabel(kit) {
     switch (kit.id) {
-      case "aether": return `${kit.threshold} BLOCKS → HEAL + ORBS`;
-      case "crimson": return `${kit.threshold} HITS → CROSS CLEAVE`;
-      case "tempest": return "PARRIES → GALE SPEED";
-      case "abyss": return `${kit.threshold} HITS TAKEN → VOID WELL`;
-      case "solar": return `${kit.threshold} HEAT → PLASMA BEAM`;
-      case "aegis": return `${kit.threshold} BLOCKED → NOVA + HEAL`;
-      default: return String(kit.skillName || "").toUpperCase();
+      case "aether": return `${kit.threshold} BLOCKS`;
+      case "crimson": return `${kit.threshold} HITS`;
+      case "tempest": return `${kit.threshold} PARRIES`;
+      case "abyss": return `${kit.threshold} HITS TAKEN`;
+      case "solar": return `${kit.threshold} HEAT`;
+      case "aegis": return `${kit.threshold} BLOCKED`;
+      default: return "";
     }
+  }
+
+  function kitRule(kit) {
+    const trigger = triggerLabel(kit);
+    return trigger ? `${trigger} → ${skillTitle(kit)}` : skillTitle(kit);
+  }
+
+  // Marks a signature skill firing (skill card flash and ×N counter in the Reels HUD).
+  function noteSkillFired(f) {
+    f.skillFiredAt = state.elapsed;
+    f.skillCount += 1;
   }
 
   // Progress toward the core's signature skill, drawn as pips on the core and in
@@ -3428,7 +3482,7 @@
   // continuous fraction when the threshold is a damage amount (AEGIS).
   function skillMeter(f) {
     const k = f.kit;
-    if (f.id === "tempest") return { n: 4, filled: clamp(f.tempestSpeedStacks, 0, 4), ready: f.galeCritTimer > 0 };
+    if (f.id === "tempest") return { n: k.threshold, filled: clamp(f.parryLocalStreak, 0, k.threshold), cooling: state.elapsed < f.galeReadyAt };
     if (f.id === "aegis") return { n: 0, frac: clamp(f.condCount / k.threshold, 0, 1) };
     if (f.id === "solar" && state.elapsed < f.thermalReadyAt) return { n: k.threshold, filled: 0, cooling: true };
     if (f.id === "abyss" && f.warpReady) return { n: k.threshold, filled: k.threshold, ready: true };
@@ -4063,8 +4117,61 @@
   const REEL_MARGIN_X = 120;
   const REEL_ARENA = { x: 120, y: 404, size: 840 };
   const REEL_OUTRO_MS = 2600; // keep recording this long after the winner card appears
-  const REEL_RULE_SECONDS = 4; // show each core's one-line rule until this point of the match
   const REEL_FONT = "'Segoe UI', system-ui, -apple-system, sans-serif";
+
+  // Only two bands outside the HUD stay visible under the Reels, TikTok and Shorts
+  // UI on every app (third-party measurements, Aug 2026): y 180-270 and y 1320-1520.
+  // The series strip and the skill ribbon live there; everything else in the empty
+  // bands is colour and light only.
+  const REEL_STRIP_Y = 225;
+  const REEL_PROMPT_Y = 1287;
+  const REEL_SLOT = { w: 410, h: 150, top: 1322, cx: [325, 755] };
+  const REEL_SLOT_CY = REEL_SLOT.top + REEL_SLOT.h / 2;
+  const REEL_CARD_STAGE_Y = 1075; // lower arena is empty at the face-off: cards pause here
+
+  // Face-off timeline, in seconds of the 1.1 s intro clock.
+  const INTRO_HP_START = 0.1; // HP segments fill from "VS" outward...
+  const INTRO_HP_FILL = 0.35; // ...over this long
+  const INTRO_CARD_IN = [[0.15, 0.35], [0.3, 0.5]]; // P1 / P2 card grows out of its core
+  const INTRO_CARD_DROP = [0.75, 0.95]; // both cards drop into the ribbon
+  const INTRO_CARD_LAND = 0.95;
+  const INTRO_HOOK_FADE = [0.95, 1.1];
+  const PROMPT_FROM = 4; // "call it" prompt: one transient line, seconds 4-7
+  const PROMPT_FOR = 3;
+  const PROMPT_TEXT = "CALL IT BEFORE THE KO";
+
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const easeOutCubic = (x) => 1 - Math.pow(1 - x, 3);
+  const easeOutBack = (x) => 1 + 2.4 * Math.pow(x - 1, 3) + 1.4 * Math.pow(x - 1, 2);
+  const easeInOut = (x) => (x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2);
+  const toReelX = (x) => REEL_ARENA.x + (x * REEL_ARENA.size) / ARENA_SIZE;
+  const toReelY = (y) => REEL_ARENA.y + (y * REEL_ARENA.size) / ARENA_SIZE;
+
+  // Seconds into the face-off, or null outside it.
+  function introClock() {
+    return state.intro.active ? state.intro.timer : null;
+  }
+
+  // Face-off sound, keyed to the intro clock so it lines up with the cards at any
+  // frame rate. Called from the sim tick; sound only, never the seeded RNG.
+  function playIntroCues(t0, t1, fight = false) {
+    if (HEADLESS || !(state.clipMode || recorderState.active)) return;
+    if (fight) {
+      sound.playIntroCue("fight", 0);
+      return;
+    }
+    const crossed = (x) => t0 < x && t1 >= x;
+    const segs = Math.max(1, ...state.fighters.map((f) => f.totalPhases));
+    for (let k = 0; k < segs; k++) {
+      if (crossed(INTRO_HP_START + (k * INTRO_HP_FILL) / segs)) {
+        sound.playIntroCue("tick", -0.6);
+        sound.playIntroCue("tick", 0.6);
+      }
+    }
+    if (crossed(INTRO_CARD_IN[0][0])) sound.playIntroCue("whoosh", -0.7);
+    if (crossed(INTRO_CARD_IN[1][0])) sound.playIntroCue("whoosh", 0.7);
+    if (crossed(INTRO_CARD_LAND)) sound.playIntroCue("lock", 0);
+  }
   const reelCanvas = document.getElementById("reelCanvas");
   const reelCtx = reelCanvas ? reelCanvas.getContext("2d") : null;
 
@@ -4139,6 +4246,10 @@
     for (let v = 1; v <= n; v++) weights.push(phaseHpFor(f, v));
     const wSum = weights.reduce((sum, w) => sum + w, 0) || 1;
     const usable = barW - gap * (n - 1);
+    // Face-off: the bars start empty and fill segment by segment from "VS" outward,
+    // which introduces the phases without a word of text.
+    const t = introClock();
+    const segDur = INTRO_HP_FILL / n;
     let cursor = innerX;
     for (let v = 1; v <= n; v++) {
       const segW = usable * (weights[v - 1] / wSum);
@@ -4151,6 +4262,7 @@
         if (v < f.phasesLeft) fill = 1;
         else if (v === f.phasesLeft) fill = clamp(f.hp / f.maxHp, 0, 1);
       }
+      if (t !== null) fill *= clamp((t - INTRO_HP_START - (v - 1) * segDur) / segDur, 0, 1);
       if (fill > 0) {
         const fw = Math.max(6, segW * fill);
         reelRoundRect(g, left ? sx + segW - fw : sx, barY, fw, barH, 8);
@@ -4164,15 +4276,8 @@
       cursor = left ? sx - gap : sx + segW + gap;
     }
 
-    // Face-off and first seconds: the core's one-line rule, so viewers know what
-    // the pips are counting toward. After that: phase tag + skill pips.
-    const showRule = f.alive && !state.finished && (state.intro.active || state.elapsed < REEL_RULE_SECONDS);
-    if (showRule) {
-      const rule = kitRule(f.kit);
-      reelText(g, rule, outerX, 380, reelFitSize(g, rule, 400, 24, 800), "#e2e8f0", left ? "left" : "right", 800);
-      return;
-    }
-
+    // Row under the bars: phase tag only (the timer sits under "VS"). The skill rule
+    // and pips moved to the ribbon below the arena, where they can be read.
     let tag = `PHASE ${f.totalPhases - f.phasesLeft + 1}/${f.totalPhases}`;
     let tagColor = "#cbd5e1";
     if (!f.alive) {
@@ -4182,51 +4287,244 @@
       tag = "LAST PHASE!";
       tagColor = Math.floor(animNow() / 260) % 2 === 0 ? "#f43f5e" : "#fde047";
     }
+    const pb = state.lastPhaseBreak;
+    if (f.alive && pb && pb.victim === slot && state.elapsed - pb.at < 1.2) {
+      tagColor = Math.floor((state.elapsed - pb.at) / 0.15) % 2 === 0 ? "#ffffff" : f.color;
+    }
     if (currentLeagueEpisode()) tag = `${leagueRecord(ARCHETYPES.indexOf(f.kit))} • ${tag}`;
-    reelText(g, tag, outerX, 380, reelFitSize(g, tag, 225, 26, 800), tagColor, left ? "left" : "right", 800);
-    if (f.alive) drawReelSkillMeter(g, f, left ? innerX - 12 : innerX + 12, 380, left);
+    reelText(g, tag, outerX, 380, reelFitSize(g, tag, 225, 30, 800), tagColor, left ? "left" : "right", 800);
   }
 
-  // Skill pips next to "VS": fill toward the core's signature skill.
-  function drawReelSkillMeter(g, f, anchorX, y, left) {
-    const m = skillMeter(f);
+  // A skill card: the face-off card and the ribbon slot are one component, so what
+  // viewers start reading during the intro keeps standing below the arena.
+  // Line 1: skill name (the same word that pops when it fires). Line 2: what the
+  // pips count, then the pips (or a bar when the threshold is an amount of damage).
+  function drawSkillCard(g, f, cx, cy, o = {}) {
+    const w = REEL_SLOT.w;
+    const h = REEL_SLOT.h;
+    const grey = Boolean(o.grey);
     g.save();
-    if (m.n === 0) {
-      const w = 110;
-      const h = 14;
-      const x = left ? anchorX - w : anchorX;
-      reelRoundRect(g, x, y - h / 2, w, h, 7);
-      g.fillStyle = "rgba(15, 23, 42, 0.9)";
+    g.globalAlpha = clamp(o.alpha ?? 1, 0, 1);
+    g.translate(cx, cy);
+    g.scale(o.scale ?? 1, o.scale ?? 1);
+
+    reelRoundRect(g, -w / 2, -h / 2, w, h, 20);
+    if (o.glow) {
+      g.shadowColor = f.color;
+      g.shadowBlur = o.glow;
+    }
+    g.fillStyle = "rgba(2, 6, 23, 0.88)";
+    g.fill();
+    g.shadowBlur = 0;
+    if (o.flash > 0) {
+      g.save();
+      g.globalAlpha *= clamp(o.flash, 0, 1) * 0.6;
+      g.fillStyle = f.color;
       g.fill();
-      if (m.frac > 0) {
-        const fw = Math.max(10, w * m.frac);
-        reelRoundRect(g, left ? x + w - fw : x, y - h / 2, fw, h, 7);
-        g.fillStyle = m.frac > 0.65 ? "#fde047" : f.color;
-        g.fill();
-      }
-      reelRoundRect(g, x, y - h / 2, w, h, 7);
-      g.lineWidth = 2.5;
-      g.strokeStyle = "rgba(255, 255, 255, 0.75)";
-      g.stroke();
-    } else {
-      const step = 20;
-      const pr = 7;
+      g.restore();
+    }
+    g.lineWidth = o.border ?? 4;
+    g.strokeStyle = grey ? "rgba(148, 163, 184, 0.55)" : o.lit ? "#ffffff" : f.color;
+    g.stroke();
+
+    const title = skillTitle(f.kit);
+    reelText(g, title, 0, -31, reelFitSize(g, title, 320, 44), grey ? "#94a3b8" : f.color);
+
+    const m = skillMeter(f);
+    const trig = triggerLabel(f.kit);
+    const pr = 12;
+    const pipGap = 10;
+    const pipsW = m.n > 0 ? m.n * pr * 2 + (m.n - 1) * pipGap : 110;
+    const spacing = trig ? 16 : 0;
+    const ts = trig ? reelFitSize(g, trig, 320 - pipsW - spacing, 30, 800) : 30;
+    g.font = `800 ${ts}px ${REEL_FONT}`;
+    const tw = trig ? g.measureText(trig).width : 0;
+    let x = -(tw + spacing + pipsW) / 2;
+    const y = 33;
+    if (trig) {
+      reelText(g, trig, x, y, ts, grey ? "#94a3b8" : "#ffffff", "left", 800);
+      x += tw + spacing;
+    }
+    if (m.n > 0) {
       for (let i = 0; i < m.n; i++) {
-        const px = left ? anchorX - pr - i * step : anchorX + pr + i * step;
-        const on = i < m.filled;
+        const on = !o.empty && !grey && i < m.filled;
         g.beginPath();
-        g.arc(px, y, pr, 0, TWO_PI);
-        g.fillStyle = m.cooling ? "rgba(148, 163, 184, 0.3)" : on ? (m.ready ? "#fde047" : f.color) : "rgba(15, 23, 42, 0.9)";
+        g.arc(x + pr + i * (pr * 2 + pipGap), y, pr, 0, TWO_PI);
+        g.fillStyle = m.cooling || grey ? "rgba(148, 163, 184, 0.28)" : on ? (m.ready ? "#ffffff" : f.color) : "rgba(15, 23, 42, 0.95)";
         g.fill();
-        g.lineWidth = 2.5;
-        g.strokeStyle = on && !m.cooling ? "#ffffff" : "rgba(148, 163, 184, 0.55)";
+        g.lineWidth = 3;
+        g.strokeStyle = on && !m.cooling ? "#ffffff" : "rgba(148, 163, 184, 0.6)";
         g.stroke();
       }
+    } else {
+      const bh = 16;
+      const frac = o.empty || grey ? 0 : m.frac;
+      reelRoundRect(g, x, y - bh / 2, pipsW, bh, 8);
+      g.fillStyle = "rgba(15, 23, 42, 0.95)";
+      g.fill();
+      if (frac > 0) {
+        reelRoundRect(g, x, y - bh / 2, Math.max(12, pipsW * frac), bh, 8);
+        g.fillStyle = frac > 0.65 ? "#ffffff" : f.color;
+        g.fill();
+      }
+      reelRoundRect(g, x, y - bh / 2, pipsW, bh, 8);
+      g.lineWidth = 3;
+      g.strokeStyle = "rgba(255, 255, 255, 0.7)";
+      g.stroke();
+    }
+
+    // How many times the skill has fired: a small pill sitting on the top edge.
+    if (o.count > 0) {
+      const label = `×${o.count}`;
+      reelRoundRect(g, w / 2 - 82, -h / 2 - 16, 64, 32, 16);
+      g.fillStyle = grey ? "#475569" : f.color;
+      g.fill();
+      g.font = `900 22px ${REEL_FONT}`;
+      g.textAlign = "center";
+      g.textBaseline = "middle";
+      g.fillStyle = "#0f172a";
+      g.fillText(label, w / 2 - 50, -h / 2);
     }
     g.restore();
   }
 
-  function drawReelCallout(g, text, color, alpha, size = 40) {
+  // Ready to fire on the next trigger (or charged, like ABYSS's siphon).
+  function skillAlmostReady(f) {
+    const m = skillMeter(f);
+    if (m.cooling) return false;
+    if (m.ready) return true;
+    return m.n > 0 ? m.n > 1 && m.filled === m.n - 1 : m.frac >= 0.75;
+  }
+
+  // The two skill cards below the arena. During the face-off each card grows out of
+  // its core, pauses in the empty lower arena, then drops into its slot.
+  function drawSkillRibbon(g) {
+    const fs = state.fighters;
+    if (fs.length < 2) return;
+    const t = introClock();
+    const koP = state.finished ? 1 : state.koPending ? clamp((state.koDuration - state.koTimer) / 0.5, 0, 1) : 0;
+    const champ = koP > 0 ? fs.find((f) => f.alive) : null;
+    const showdown = state.finalShowdownTriggered && fs.every((f) => f.alive) && !state.finished;
+
+    fs.forEach((f, slot) => {
+      const cx = REEL_SLOT.cx[slot];
+      if (t !== null) {
+        if (t < INTRO_CARD_LAND) {
+          g.save();
+          g.globalAlpha = 0.3;
+          reelRoundRect(g, cx - REEL_SLOT.w / 2, REEL_SLOT.top, REEL_SLOT.w, REEL_SLOT.h, 20);
+          g.lineWidth = 3;
+          g.strokeStyle = f.color;
+          g.stroke();
+          g.restore();
+        }
+        const [a, b] = INTRO_CARD_IN[slot];
+        if (t < a) return;
+        let x = cx;
+        let y = REEL_CARD_STAGE_Y;
+        let scale = 1;
+        let alpha = 1;
+        let flash = 0;
+        if (t < b) {
+          const p = (t - a) / (b - a);
+          x = lerp(toReelX(f.x), cx, easeOutCubic(p));
+          y = lerp(toReelY(f.y), REEL_CARD_STAGE_Y, easeOutCubic(p));
+          scale = 0.25 + 0.75 * easeOutBack(p);
+          alpha = clamp(p * 3, 0, 1);
+        } else if (t >= INTRO_CARD_DROP[0] && t < INTRO_CARD_DROP[1]) {
+          const p = (t - INTRO_CARD_DROP[0]) / (INTRO_CARD_DROP[1] - INTRO_CARD_DROP[0]);
+          y = lerp(REEL_CARD_STAGE_Y, REEL_SLOT_CY, easeInOut(p));
+        } else if (t >= INTRO_CARD_DROP[1]) {
+          y = REEL_SLOT_CY;
+          flash = clamp(1 - (t - INTRO_CARD_LAND) / 0.1, 0, 1);
+        }
+        drawSkillCard(g, f, x, y, { scale, alpha, flash, empty: true });
+        return;
+      }
+
+      // Sim time stops at the KO, so a skill fired on the last tick would flash forever.
+      const since = state.elapsed - f.skillFiredAt;
+      const firing = koP === 0 && since >= 0 && since < 0.3;
+      const o = { count: f.skillCount };
+      if (firing) {
+        o.flash = clamp(1 - since / 0.15, 0, 1);
+        o.scale = 1 + 0.08 * Math.sin((Math.PI * since) / 0.3);
+      } else if (f.alive && !state.finished && skillAlmostReady(f)) {
+        const ph = (animNow() % 500) / 500;
+        o.border = 4 + 4 * (0.5 - 0.5 * Math.cos(ph * TWO_PI));
+        o.glow = 18;
+      }
+      if (showdown) o.glow = Math.max(o.glow || 0, 22);
+      if (champ) {
+        if (f === champ) {
+          o.lit = koP > 0.5;
+          o.glow = 26 * koP;
+        } else {
+          o.grey = koP > 0.5;
+          o.alpha = 1 - 0.35 * koP;
+        }
+      }
+      drawSkillCard(g, f, cx, REEL_SLOT_CY, o);
+    });
+  }
+
+  // Colour and light for the bands nobody can read through the app UI: the top
+  // glows sit behind the HUD, the bottom glows behind the ribbon, and both pulse in
+  // the colour of whoever just broke a phase.
+  function drawReelGlows(g) {
+    const fs = state.fighters;
+    if (fs.length < 2) return;
+    const pb = state.lastPhaseBreak;
+    const pbAge = pb ? state.elapsed - pb.at : 99;
+    const pulse = pbAge < 0.4 ? 1 - pbAge / 0.4 : 0;
+    fs.forEach((f, slot) => {
+      const rgb = (pulse > 0 ? fs[pb.breaker] : f).rgb.join(",");
+      const gx = slot === 0 ? 180 : REEL_W - 180;
+      const top = g.createRadialGradient(gx, 340, 10, gx, 340, 420);
+      top.addColorStop(0, `rgba(${rgb}, ${0.28 + 0.14 * pulse})`);
+      top.addColorStop(1, "rgba(5, 9, 19, 0)");
+      g.fillStyle = top;
+      g.fillRect(0, 0, REEL_W, 900);
+
+      const bx = REEL_SLOT.cx[slot];
+      const hot = f.alive && !state.finished && introClock() === null && skillAlmostReady(f) ? 0.07 : 0;
+      const bottom = g.createRadialGradient(bx, 1400, 10, bx, 1400, 300);
+      bottom.addColorStop(0, `rgba(${rgb}, ${Math.min(0.25, 0.16 + hot + 0.09 * pulse)})`);
+      bottom.addColorStop(1, "rgba(5, 9, 19, 0)");
+      g.fillStyle = bottom;
+      g.fillRect(0, 1100, REEL_W, 600);
+    });
+  }
+
+  // Top strip: which show this is (league episode, tournament round, rivalry, mode).
+  function reelSeriesLabel() {
+    const ep = currentLeagueEpisode();
+    if (ep) return `AURA LEAGUE S${league.season}  •  ${ep.stage === "RR" ? `EP ${String(ep.ep).padStart(2, "0")}` : leagueStageLabel(ep)}`;
+    const t = state.tourney;
+    if (t && t.kind === "gauntlet") return `AURA CLASH  •  GAUNTLET ${t.round + 1}/${t.queue.length}`;
+    if (t && t.kind === "bracket") return `AURA CLASH  •  ${["SEMIFINAL 1", "SEMIFINAL 2", "GRAND FINAL"][t.round] || "BRACKET"}`;
+    if (state.intro.rivalry) return `AURA CLASH  •  ${state.intro.rivalry.tag.split("//").pop().trim()}`;
+    const modeLabel = { standard: "DUEL 3P", boss: "BOSS 5P", hyper: "HYPER", custom: "CUSTOM" }[state.mode] || String(state.mode).toUpperCase();
+    return `AURA CLASH  •  ${modeLabel}`;
+  }
+
+  // One transient prompt line under the arena, once per match (seconds 4-7),
+  // pushed back while a big callout is on screen.
+  function drawReelPrompt(g, calloutActive) {
+    if (!state.running || state.finished || state.koPending) return;
+    if (state.promptAt === null) {
+      if (state.elapsed < PROMPT_FROM || calloutActive) return;
+      state.promptAt = state.elapsed;
+    }
+    const age = state.elapsed - state.promptAt;
+    if (age > PROMPT_FOR) return;
+    g.save();
+    g.globalAlpha = clamp(age / 0.2, 0, 1) * clamp((PROMPT_FOR - age) / 0.2, 0, 1);
+    reelText(g, PROMPT_TEXT, REEL_W / 2, REEL_PROMPT_Y, reelFitSize(g, PROMPT_TEXT, 780, 36), "#ffffff");
+    g.restore();
+  }
+
+  function drawReelCallout(g, text, color, alpha, size = 40, scale = 1) {
     if (!text || alpha <= 0) return;
     g.save();
     g.globalAlpha = clamp(alpha, 0, 1);
@@ -4236,6 +4534,12 @@
     const w = Math.min(maxW, g.measureText(text).width + 60);
     const x = REEL_W / 2 - w / 2;
     const y = REEL_ARENA.y + 26;
+    if (scale !== 1) {
+      const cy = y + (s + 34) / 2;
+      g.translate(REEL_W / 2, cy);
+      g.scale(scale, scale);
+      g.translate(-REEL_W / 2, -cy);
+    }
     reelRoundRect(g, x, y, w, s + 34, 18);
     g.fillStyle = "rgba(2, 6, 23, 0.9)";
     g.fill();
@@ -4312,15 +4616,7 @@
     bg.addColorStop(1, "#050913");
     g.fillStyle = bg;
     g.fillRect(0, 0, REEL_W, REEL_H);
-    if (p1 && p2) {
-      for (const [f, gx] of [[p1, 180], [p2, REEL_W - 180]]) {
-        const glow = g.createRadialGradient(gx, 340, 10, gx, 340, 420);
-        glow.addColorStop(0, `rgba(${f.rgb.join(",")}, 0.28)`);
-        glow.addColorStop(1, "rgba(5, 9, 19, 0)");
-        g.fillStyle = glow;
-        g.fillRect(0, 0, REEL_W, 900);
-      }
-    }
+    drawReelGlows(g);
 
     // Arena (the live game canvas, rendered at 2x while in Clip mode)
     g.save();
@@ -4332,33 +4628,56 @@
     g.drawImage(canvas, REEL_ARENA.x, REEL_ARENA.y, REEL_ARENA.size, REEL_ARENA.size);
     g.restore();
 
+    // Final Showdown: the arena rim burns in both fighters' colours until the KO.
+    if (p1 && p2 && state.finalShowdownTriggered && p1.alive && p2.alive && !state.finished) {
+      g.save();
+      const rim = g.createLinearGradient(REEL_ARENA.x, 0, REEL_ARENA.x + REEL_ARENA.size, 0);
+      rim.addColorStop(0, p1.color);
+      rim.addColorStop(1, p2.color);
+      reelRoundRect(g, REEL_ARENA.x - 6, REEL_ARENA.y - 6, REEL_ARENA.size + 12, REEL_ARENA.size + 12, 28);
+      g.lineWidth = 6;
+      g.strokeStyle = rim;
+      g.shadowColor = Math.floor(animNow() / 400) % 2 === 0 ? p1.color : p2.color;
+      g.shadowBlur = 24;
+      g.stroke();
+      g.restore();
+    }
+
     if (p1 && p2) {
       drawReelFighterHud(g, p1, 0);
       drawReelFighterHud(g, p2, 1);
     }
     // Timer sits under "VS" so it never collides with the HP numbers above the bars.
     reelText(g, "VS", REEL_W / 2, 346, 30, "#fde047");
-    reelText(g, formatTime(state.elapsed), REEL_W / 2, 380, 26, "#e2e8f0", "center", 800);
+    reelText(g, formatTime(state.elapsed), REEL_W / 2, 380, 30, "#e2e8f0", "center", 800);
+    const strip = reelSeriesLabel();
+    g.save();
+    g.globalAlpha = 0.85;
+    reelText(g, strip, REEL_W / 2, REEL_STRIP_Y, reelFitSize(g, strip, 760, 34, 800), "#94a3b8", "center", 800);
+    g.restore();
 
     // One big callout at a time: hook > secret banner > alert banner.
     const preFight = !state.running && !state.finished;
-    if (state.intro.active || preFight) {
-      drawReelCallout(g, "WHO WINS?", "#fde047", 1, 72);
+    const t = introClock();
+    let calloutActive = false;
+    if (t !== null || preFight) {
+      const scale = t !== null ? 0.9 + 0.1 * easeOutCubic(clamp(t / 0.2, 0, 1)) : 1;
+      const alpha = t !== null ? clamp(1 - (t - INTRO_HOOK_FADE[0]) / (INTRO_HOOK_FADE[1] - INTRO_HOOK_FADE[0]), 0, 1) : 1;
+      drawReelCallout(g, "WHO WINS?", "#fde047", alpha, 72, scale);
+      calloutActive = true;
     } else if (!state.finished && state.secretBanner) {
       const sb = state.secretBanner;
       const fade = clamp(sb.life / 0.35, 0, 1) * clamp((sb.maxLife - sb.life) / 0.12, 0, 1);
       drawReelCallout(g, sb.text, sb.color, fade, 40);
+      calloutActive = true;
     } else if (!state.finished && state.duelAlertTimer > 0 && ui.duelAlertBanner) {
       drawReelCallout(g, ui.duelAlertBanner.textContent.trim(), "#38bdf8", clamp(state.duelAlertTimer / 0.3, 0, 1), 34);
+      calloutActive = true;
     }
 
+    drawSkillRibbon(g);
+    drawReelPrompt(g, calloutActive);
     if (state.finished) drawReelResultCard(g);
-
-    // Footer sits in the caption zone on purpose: nice to have, fine if covered.
-    const ep = currentLeagueEpisode();
-    const modeLabel = { standard: "DUEL 3P", boss: "BOSS 5P", hyper: "HYPER", custom: "CUSTOM", gauntlet: "GAUNTLET", bracket: "BRACKET" }[state.mode] || String(state.mode).toUpperCase();
-    const footer = ep ? `AURA LEAGUE S${league.season}  •  ${leagueStageLabel(ep)}` : `AURA CLASH  •  ${modeLabel}`;
-    reelText(g, footer, REEL_W / 2, 1300, 28, "rgba(226, 232, 240, 0.75)", "center", 800);
   }
 
   function winnerFlair(champ) {
@@ -4717,7 +5036,7 @@
       if (p === "boss") {
         state.custom = { ...defaultCustomConfig(), p1: { kit: 0, name: "AETHER BOSS", color: "#38bdf8", phases: 5, hpPerPhase: 160 }, p2: { kit: 1, name: "CRIMSON", color: "#f43f5e", phases: 3, hpPerPhase: 160 }, speedMul: 1.08, ultMul: 1.15, critRate: 13 };
       } else if (p === "hyper") {
-        state.custom = { ...defaultCustomConfig(), p1: { kit: 2, name: "TEMPEST", color: "#22d3ee", phases: 3, hpPerPhase: 170 }, p2: { kit: 4, name: "SOLAR", color: "#eab308", phases: 3, hpPerPhase: 170 }, speedMul: 1.22, ultMul: 1.6, critRate: 16 };
+        state.custom = { ...defaultCustomConfig(), p1: { kit: 2, name: "TEMPEST", color: "#a3e635", phases: 3, hpPerPhase: 170 }, p2: { kit: 4, name: "SOLAR", color: "#eab308", phases: 3, hpPerPhase: 170 }, speedMul: 1.22, ultMul: 1.6, critRate: 16 };
       } else {
         state.custom = defaultCustomConfig();
       }

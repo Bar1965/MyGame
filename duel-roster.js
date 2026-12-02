@@ -26,7 +26,7 @@
       id: "crimson",
       name: "CRIMSON",
       title: "Cleave Core",
-      skillName: "Adaptive Cleave",
+      skillName: "Cross Cleave",
       skillShort: "4 Strikes: Cross Cleave + Pierce",
       skillDesc: "Every 4 hits (even blocked): slashes Cross Cleave & permanently gains +8% Barrier Pierce (max 64%).",
       awakeDesc: "Phase 3: Cleaves bypass full barriers & inflict Bleed.",
@@ -52,7 +52,8 @@
       skillShort: "2+ Parries: Wind Slash & +5% Crit (4s CD)",
       skillDesc: "On 2+ Parry Streak: releases Wind Shock Slashes & +5% Crit Chance for 3.5s, at most once every 4s (accelerates on Parry).",
       awakeDesc: "Phase 3: Evolves 4 Gale Blades to farm 3x Crit Overdrive.",
-      color: "#22d3ee",
+      // Lime, not cyan: cyan sat right next to AETHER's sky blue in every HUD element.
+      color: "#a3e635",
       secondary: "#fde047",
       iconSvg: `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M3 8h13a3 3 0 1 0-3-3M3 16h9a3 3 0 1 1-3 3M3 12h17"/></svg>`,
       radius: 27,
@@ -70,7 +71,7 @@
       id: "abyss",
       name: "ABYSS",
       title: "Void Well Core",
-      skillName: "Soul Siphon",
+      skillName: "Void Well",
       skillShort: "3 Hits Taken: Void Well + 40% Drain",
       skillDesc: "Every 3 hits taken: drops a pulling Void Well & empowers next Warp Strike with 40% Lifesteal.",
       awakeDesc: "Phase 3: Void Well devours enemy projectiles before imploding.",
@@ -114,9 +115,9 @@
       id: "aegis",
       name: "AEGIS",
       title: "Bastion Counter",
-      skillName: "Bastion Mend",
-      skillShort: "38 Blocked DMG: Nova + 12% Heal",
-      skillDesc: "Heavy non-reversing core. After blocking 38 DMG: erupts Kinetic Nova + heals 12% HP (max 2x/phase).",
+      skillName: "Bastion Nova",
+      skillShort: "38 Blocked DMG: Bastion Nova + 12% Heal",
+      skillDesc: "Heavy non-reversing core. After blocking 38 DMG: erupts Bastion Nova + heals 12% HP (max 2x/phase).",
       awakeDesc: "Phase 3: Shields widen per clash & resist light knockback.",
       color: "#fb923c",
       secondary: "#fed7aa",
@@ -137,7 +138,7 @@
   const RIVALRIES = [
     { pair: ["aether", "crimson"], tag: "RIVALRY // INFINITY vs SEVERANCE", color: "#38bdf8" },
     { pair: ["solar", "abyss"], tag: "RIVALRY // ECLIPSE DUEL", color: "#eab308" },
-    { pair: ["tempest", "aegis"], tag: "RIVALRY // GALE vs FORTRESS", color: "#22d3ee" },
+    { pair: ["tempest", "aegis"], tag: "RIVALRY // GALE vs FORTRESS", color: "#a3e635" },
   ];
 
   function findRivalry(idA, idB) {
@@ -651,6 +652,46 @@
       g.connect(this.master);
       osc.start(t0);
       osc.stop(t0 + dur + 0.02);
+    }
+
+    // Reels face-off cues: a tick per HP segment, a whoosh panned to each fighter's
+    // side as its skill card flies out, a lock when the cards land, and the "fight" hit.
+    playIntroCue(kind, pan = 0) {
+      const ctx = this.ensure();
+      if (!ctx || !this.master || ctx.state !== "running") return;
+      let dest = this.master;
+      if (typeof ctx.createStereoPanner === "function") {
+        const p = ctx.createStereoPanner();
+        p.pan.value = Math.max(-1, Math.min(1, pan));
+        p.connect(this.master);
+        dest = p;
+      }
+      const t0 = ctx.currentTime;
+      const blip = (f0, f1, dur, type, vol, delay = 0) => {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(f0, t0 + delay);
+        osc.frequency.exponentialRampToValueAtTime(Math.max(30, f1), t0 + delay + dur);
+        g.gain.setValueAtTime(0.001, t0 + delay);
+        g.gain.linearRampToValueAtTime(vol, t0 + delay + 0.006);
+        g.gain.exponentialRampToValueAtTime(0.001, t0 + delay + dur);
+        osc.connect(g);
+        g.connect(dest);
+        osc.start(t0 + delay);
+        osc.stop(t0 + delay + dur + 0.02);
+      };
+      if (kind === "tick") {
+        blip(1650, 1250, 0.045, "triangle", 0.06);
+      } else if (kind === "whoosh") {
+        if (window.SfxBank) window.SfxBank.playNoiseWhoosh(ctx, dest, 0.24, 2400, 520, 0.09);
+      } else if (kind === "lock") {
+        blip(880, 620, 0.09, "square", 0.05);
+        blip(1320, 1100, 0.14, "sine", 0.07, 0.02);
+      } else if (kind === "fight") {
+        blip(240, 92, 0.42, "sine", 0.16);
+        blip(720, 380, 0.22, "triangle", 0.06);
+      }
     }
 
     playParry(streak = 1) {
