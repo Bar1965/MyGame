@@ -1,5 +1,5 @@
 (function () {
-  const { ARCHETYPES, TRAITS, findRivalry, drawCoreFighter, DuelSoundEngine } = window.AC;
+  const { ARCHETYPES, TRAITS, findRivalry, drawCoreFighter, drawAfterimageGhost, DuelSoundEngine } = window.AC;
 
   const ARENA_SIZE = 580;
   const WALL_PAD = 18;
@@ -392,7 +392,8 @@
     duelAlertTimer: 0,
     lastHitSource: "melee",
     hudDirty: false,
-    cam: { x: ARENA_SIZE * 0.5, y: ARENA_SIZE * 0.5, zoom: 1 },
+    cam: { x: ARENA_SIZE * 0.5, y: ARENA_SIZE * 0.5, zoom: 1, tilt: 0, focusX: ARENA_SIZE * 0.5, focusY: ARENA_SIZE * 0.5, focusZoom: 0, focusTimer: 0, focusDur: 0.4, cinemaBars: 0, sengitPulse: 0 },
+    dramaSlow: { timer: 0, dur: 0.36, minScale: 0.3 },
 
     intro: {
       active: false,
@@ -460,12 +461,24 @@
     last: 0,
     shake: { at: -1e9, dur: 0, mag: 0 },
     punch: { at: -1e9, dur: 0, amt: 0, x: 540, y: 824 },
+    speedBurst: { at: -1e9, dur: 0, color: "#ffffff", x: 540, y: 824 },
     flashes: [], // { at, dur, peak, color, mode: "full" | "edge" }
+    rings: [], // { at, dur, x, y, r0, r1, color, width }
     stamp: null, // { at, dur, text, color, size, y }
     shards: [],
     confetti: [],
     embers: [],
     comboVoiceAt: -1e9, // sim time of the last "COMBO BREAKER" call (one per 20 s)
+  };
+
+  // Render-clock juice for Desktop Arena mode (!clipMode && !recording) so desktop
+  // play also gets punch zoom, edge flashes, shockwave rings, and speed-line bursts.
+  const arenaFx = {
+    last: 0,
+    punch: { at: -1e9, dur: 0, amt: 0, x: ARENA_SIZE * 0.5, y: ARENA_SIZE * 0.5 },
+    speedBurst: { at: -1e9, dur: 0, color: "#ffffff", x: ARENA_SIZE * 0.5, y: ARENA_SIZE * 0.5 },
+    flashes: [],
+    rings: [],
   };
 
   function reelFxOn() {
@@ -475,11 +488,18 @@
   function resetReelFx() {
     reelFx.shake.at = -1e9;
     reelFx.punch.at = -1e9;
+    reelFx.speedBurst.at = -1e9;
     reelFx.flashes.length = 0;
+    reelFx.rings.length = 0;
     reelFx.stamp = null;
     reelFx.shards.length = 0;
     reelFx.confetti.length = 0;
     reelFx.comboVoiceAt = -1e9;
+
+    arenaFx.punch.at = -1e9;
+    arenaFx.speedBurst.at = -1e9;
+    arenaFx.flashes.length = 0;
+    arenaFx.rings.length = 0;
   }
 
   // Remaining strength (1 to 0) of a timed effect.
@@ -497,12 +517,10 @@
     s.mag = mag;
   }
 
-  // Zoom punch on the arena picture, centred on an arena point.
-  function fxPunch(amt, dur, ax, ay) {
+  function pushPunch(target, amt, dur, x, y) {
     const now = animNow();
-    const p = reelFx.punch;
+    const p = target.punch;
     if (p.amt * fxLeft(p, now) > amt) return;
-    const [x, y] = arenaToReel(ax, ay);
     p.at = now;
     p.dur = dur;
     p.amt = amt;
@@ -510,9 +528,28 @@
     p.y = y;
   }
 
-  function fxFlash(color, peak, dur, mode = "full") {
-    reelFx.flashes.push({ at: animNow(), dur, peak, color, mode });
-    if (reelFx.flashes.length > 6) reelFx.flashes.shift();
+  // Zoom punch on the arena picture, centred on an arena point.
+  function fxPunch(amt, dur, ax, ay) {
+    const [x, y] = arenaToReel(ax, ay);
+    pushPunch(reelFx, amt, dur, x, y);
+  }
+
+  function fxFlash(color, peak, dur, mode = "full", target = reelFx) {
+    target.flashes.push({ at: animNow(), dur, peak, color, mode });
+    if (target.flashes.length > 6) target.flashes.shift();
+  }
+
+  function fxRing(target, x, y, color, r0, r1, dur, width = 8) {
+    target.rings.push({ at: animNow(), dur, x, y, r0, r1, color, width });
+    if (target.rings.length > 10) target.rings.shift();
+  }
+
+  function fxSpeedBurst(target, color, dur, x, y) {
+    target.speedBurst.at = animNow();
+    target.speedBurst.dur = dur;
+    target.speedBurst.color = color;
+    target.speedBurst.x = x;
+    target.speedBurst.y = y;
   }
 
   function fxStamp(text, color, size, y, dur) {
@@ -564,26 +601,75 @@
     if (reelFx.confetti.length > 160) reelFx.confetti.splice(0, reelFx.confetti.length - 160);
   }
 
+  function triggerCamFocus(x, y, zoomBoost = 0.14, dur = 0.38, tiltRad = 0) {
+    if (HEADLESS) return;
+    const c = state.cam;
+    const curStrength = c.focusTimer > 0 ? c.focusZoom * (c.focusTimer / Math.max(0.01, c.focusDur)) : 0;
+    if (curStrength > zoomBoost) return;
+    c.focusX = clamp(x, ARENA_SIZE * 0.16, ARENA_SIZE * 0.84);
+    c.focusY = clamp(y, ARENA_SIZE * 0.16, ARENA_SIZE * 0.84);
+    c.focusZoom = zoomBoost;
+    c.focusTimer = dur;
+    c.focusDur = dur;
+    if (tiltRad) c.tilt = clamp((c.tilt || 0) + tiltRad, -0.055, 0.055);
+  }
+
+  function triggerDramaSlow(minScale = 0.28, dur = 0.34) {
+    if (HEADLESS) return;
+    if (state.dramaSlow.timer > 0 && state.dramaSlow.minScale < minScale) return;
+    state.dramaSlow.minScale = minScale;
+    state.dramaSlow.dur = dur;
+    state.dramaSlow.timer = dur;
+  }
+
+  function getArenaCamera() {
+    const W = ARENA_SIZE;
+    const H = ARENA_SIZE;
+    const cx = W * 0.5;
+    const cy = H * 0.5;
+    if (state.koPending) {
+      const prog = 1 - clamp(state.koTimer / (state.koDuration || 2.0), 0, 1);
+      const zoomCurve = Math.sin(prog * Math.PI);
+      const zoom = 1 + 0.28 * zoomCurve;
+      const fx = clamp(state.koFocus.x, W * 0.22, W * 0.78);
+      const fy = clamp(state.koFocus.y, H * 0.22, H * 0.78);
+      const half = cx / zoom;
+      const camX = clamp(cx + (fx - cx) * 0.48 * zoomCurve, half, W - half);
+      const camY = clamp(cy + (fy - cy) * 0.48 * zoomCurve, half, H - half);
+      return { camX, camY, zoom, tilt: state.cam.tilt || 0 };
+    }
+    const c = state.cam;
+    const fFrac = c.focusTimer > 0 ? clamp(c.focusTimer / Math.max(0.01, c.focusDur), 0, 1) : 0;
+    const fBoost = c.focusZoom * fFrac * fFrac;
+    const zoom = clamp((c.zoom || 1) + fBoost, 1.0, 1.44);
+    if (zoom <= 1.001) return { camX: cx, camY: cy, zoom: 1, tilt: c.tilt || 0 };
+    const fWeight = fBoost > 0.01 ? clamp(fBoost / (fBoost + Math.max(0.04, (c.zoom || 1) - 1)), 0, 0.85) : 0;
+    const rawX = lerp(c.x, c.focusX, fWeight);
+    const rawY = lerp(c.y, c.focusY, fWeight);
+    const half = cx / zoom;
+    return {
+      camX: clamp(rawX, half, W - half),
+      camY: clamp(rawY, half, H - half),
+      zoom,
+      tilt: c.tilt || 0,
+    };
+  }
+
   // Where an arena point shows up in the Reels frame, through the arena camera
-  // (the KO focus zoom or the close-exchange zoom drawn by render()).
+  // (the KO focus zoom, climax punch zoom & camera tilt drawn by render()).
   function arenaToReel(ax, ay) {
     const W = ARENA_SIZE;
     const c = W / 2;
+    const cam = getArenaCamera();
     let x = ax;
     let y = ay;
-    if (state.koPending) {
-      const prog = 1 - clamp(state.koTimer / (state.koDuration || 2.0), 0, 1);
-      const zc = Math.sin(prog * Math.PI);
-      const zoom = 1 + 0.14 * zc;
-      const fx = clamp(state.koFocus.x, W * 0.25, W * 0.75);
-      const fy = clamp(state.koFocus.y, W * 0.25, W * 0.75);
-      x = c + zoom * (ax - c - (fx - c) * 0.25 * zc);
-      y = c + zoom * (ay - c - (fy - c) * 0.25 * zc);
-    } else if (state.cam.zoom > 1.002) {
-      const z = state.cam.zoom;
-      const half = (W * 0.5) / z;
-      x = c + z * (ax - clamp(state.cam.x, half, W - half));
-      y = c + z * (ay - clamp(state.cam.y, half, W - half));
+    if (cam.zoom > 1.001 || Math.abs(cam.tilt) > 0.0005) {
+      const dx = (ax - cam.camX) * cam.zoom;
+      const dy = (ay - cam.camY) * cam.zoom;
+      const ct = Math.cos(cam.tilt);
+      const st = Math.sin(cam.tilt);
+      x = c + dx * ct - dy * st;
+      y = c + dx * st + dy * ct;
     }
     return [REEL_ARENA.x + (x * REEL_ARENA.size) / W, REEL_ARENA.y + (y * REEL_ARENA.size) / W];
   }
@@ -593,7 +679,10 @@
   function fxMoment(kind, d = {}) {
     if (HEADLESS) return;
     const reel = reelFxOn();
+    const desktop = !reel;
     const arenaY = (share) => REEL_ARENA.y + REEL_ARENA.size * share;
+    const ax = d.x ?? (d.target ? d.target.x : ARENA_SIZE * 0.5);
+    const ay = d.y ?? (d.target ? d.target.y : ARENA_SIZE * 0.5);
     switch (kind) {
       case "ready":
         sound.announce("voReady");
@@ -603,83 +692,177 @@
         sound.playBell(1);
         if (reel) {
           sound.playIntroCue("fight", 0);
-          // Upper third: the cores dash at each other through the middle.
           fxStamp("FIGHT!", "#fde047", 170, arenaY(0.24), 0.5);
           fxFlash("#ffffff", 0.22, 0.18);
+          fxRing(reelFx, REEL_W * 0.5, REEL_ARENA.y + REEL_ARENA.size * 0.5, "#fde047", 80, 560, 0.36, 10);
           fxShake(7, 0.18);
+        } else if (desktop) {
+          fxFlash("#fde047", 0.24, 0.22, "edge", arenaFx);
+          fxRing(arenaFx, ARENA_SIZE * 0.5, ARENA_SIZE * 0.5, "#fde047", 40, 320, 0.34, 6);
         }
         break;
       case "crit":
         sound.playCrit();
+        if (state.finalShowdownTriggered) {
+          triggerCamFocus(ax, ay, 0.075, 0.22, (Math.random() < 0.5 ? 1 : -1) * 0.015);
+        }
         if (reel) {
           fxShake(5, 0.12);
-          fxPunch(0.022, 0.14, d.x, d.y);
+          fxPunch(0.022, 0.14, ax, ay);
+        } else if (desktop) {
+          pushPunch(arenaFx, 0.024, 0.13, ax, ay);
         }
         break;
       case "blackFlash":
+        triggerCamFocus(ax, ay, 0.20, 0.42, (ax < ARENA_SIZE * 0.5 ? 1 : -1) * 0.032);
+        triggerDramaSlow(0.26, 0.36);
         if (reel) {
+          const [rx, ry] = arenaToReel(ax, ay);
           fxFlash("#000000", 0.45, 0.12);
-          fxFlash("#ef4444", 0.6, 0.35, "edge");
+          fxFlash("#ef4444", 0.65, 0.36, "edge");
+          fxRing(reelFx, rx, ry, "#ef4444", 40, 620, 0.36, 12);
+          fxSpeedBurst(reelFx, "#ef4444", 0.34, rx, ry);
           fxShake(16, 0.3);
-          fxPunch(0.06, 0.25, d.x, d.y);
+          fxPunch(0.06, 0.25, ax, ay);
+        } else if (desktop) {
+          fxFlash("#ef4444", 0.45, 0.32, "edge", arenaFx);
+          fxRing(arenaFx, ax, ay, "#ef4444", 24, 340, 0.32, 8);
+          fxSpeedBurst(arenaFx, "#ef4444", 0.30, ax, ay);
+          pushPunch(arenaFx, 0.055, 0.24, ax, ay);
         }
         break;
       case "phaseBreak": {
         const f = d.target;
-        if (!reel || !f) break;
-        fxFlash(f.color, 0.5, 0.35, "edge");
-        fxShake(13, 0.28);
-        fxPunch(0.05, 0.24, f.x, f.y);
-        // The HP segment that just emptied breaks off the HUD.
-        const seg = f.hudSegs && f.hudSegs[f.phasesLeft];
-        if (seg) fxShards(seg.x + seg.w / 2, seg.y + seg.h / 2, [f.color, "#ffffff"], 12, [220, 620], [6, 14], 0.75, -Math.PI / 2, 1.2);
+        if (!f) break;
+        triggerCamFocus(f.x, f.y, 0.17, 0.38, (f.slot === 0 ? -1 : 1) * 0.026);
+        triggerDramaSlow(0.30, 0.34);
+        if (reel) {
+          const [rx, ry] = arenaToReel(f.x, f.y);
+          fxFlash(f.color, 0.55, 0.35, "edge");
+          fxRing(reelFx, rx, ry, f.color, 44, 580, 0.38, 10);
+          fxSpeedBurst(reelFx, f.color, 0.28, rx, ry);
+          fxShake(13, 0.28);
+          fxPunch(0.05, 0.24, f.x, f.y);
+          // The HP segment that just emptied breaks off the HUD.
+          const seg = f.hudSegs && f.hudSegs[f.phasesLeft];
+          if (seg) fxShards(seg.x + seg.w / 2, seg.y + seg.h / 2, [f.color, "#ffffff"], 12, [220, 620], [6, 14], 0.75, -Math.PI / 2, 1.2);
+        } else if (desktop) {
+          fxFlash(f.color, 0.42, 0.34, "edge", arenaFx);
+          fxRing(arenaFx, f.x, f.y, f.color, f.radius, 310, 0.36, 7);
+          fxSpeedBurst(arenaFx, f.color, 0.26, f.x, f.y);
+          pushPunch(arenaFx, 0.048, 0.24, f.x, f.y);
+        }
         break;
       }
+      case "domain":
+        triggerCamFocus(ax, ay, 0.12, 0.42, -0.018);
+        triggerDramaSlow(0.40, 0.28);
+        if (reel) {
+          const [rx, ry] = arenaToReel(ax, ay);
+          fxFlash(d.color || "#fde047", 0.38, 0.42, "edge");
+          fxRing(reelFx, rx, ry, d.color || "#fde047", 50, 640, 0.42, 9);
+          fxSpeedBurst(reelFx, d.color || "#fde047", 0.32, rx, ry);
+        } else if (desktop) {
+          fxFlash(d.color || "#fde047", 0.34, 0.40, "edge", arenaFx);
+          fxRing(arenaFx, ax, ay, d.color || "#fde047", 36, 360, 0.40, 6);
+        }
+        break;
       case "finalShowdown":
         sound.announce("voFinalRound", true);
         sound.playCrowd(0.3, 2.4);
+        triggerCamFocus(ARENA_SIZE * 0.5, ARENA_SIZE * 0.5, 0.14, 0.55, 0.022);
+        triggerDramaSlow(0.35, 0.34);
         if (reel) {
           fxFlash("#fde047", 0.45, 0.5, "edge");
+          fxRing(reelFx, REEL_W * 0.5, REEL_ARENA.y + REEL_ARENA.size * 0.5, "#fde047", 70, 680, 0.44, 10);
+          fxSpeedBurst(reelFx, "#fde047", 0.35, REEL_W * 0.5, REEL_ARENA.y + REEL_ARENA.size * 0.5);
           fxShake(8, 0.25);
+        } else if (desktop) {
+          fxFlash("#fde047", 0.40, 0.45, "edge", arenaFx);
+          fxRing(arenaFx, ARENA_SIZE * 0.5, ARENA_SIZE * 0.5, "#fde047", 45, 360, 0.40, 7);
         }
         break;
       case "suddenDeath":
         sound.announce("voSuddenDeath");
         if (reel) fxFlash("#ef4444", 0.4, 0.6, "edge");
+        else if (desktop) fxFlash("#ef4444", 0.32, 0.5, "edge", arenaFx);
         break;
       case "comboBreaker":
+        triggerCamFocus(ax, ay, 0.14, 0.32, 0.024);
         // Can happen several times a match; the voice would turn into a catchphrase.
         if (state.elapsed - reelFx.comboVoiceAt >= 20 && sound.announce("voComboBreaker")) reelFx.comboVoiceAt = state.elapsed;
         if (reel) {
+          const [rx, ry] = arenaToReel(ax, ay);
           fxFlash("#38bdf8", 0.4, 0.3, "edge");
+          fxRing(reelFx, rx, ry, "#38bdf8", 36, 480, 0.3, 8);
           fxShake(9, 0.2);
-          fxPunch(0.035, 0.18, d.x, d.y);
+          fxPunch(0.035, 0.18, ax, ay);
+        } else if (desktop) {
+          fxFlash("#38bdf8", 0.32, 0.28, "edge", arenaFx);
+          fxRing(arenaFx, ax, ay, "#38bdf8", 24, 240, 0.28, 6);
+          pushPunch(arenaFx, 0.035, 0.18, ax, ay);
         }
         break;
       case "overdrive":
+        if (d.f) triggerCamFocus(d.f.x, d.f.y, 0.14, 0.38, (d.f.slot === 0 ? 1 : -1) * 0.022);
         if (reel) {
-          fxFlash("#fde047", 0.4, 0.35, "edge");
+          const fx = d.f ? d.f.x : ARENA_SIZE * 0.5;
+          const fy = d.f ? d.f.y : ARENA_SIZE * 0.5;
+          const [rx, ry] = arenaToReel(fx, fy);
+          fxFlash("#fde047", 0.42, 0.35, "edge");
+          fxRing(reelFx, rx, ry, "#fde047", 36, 520, 0.35, 8);
+          fxSpeedBurst(reelFx, "#fde047", 0.30, rx, ry);
           fxShake(9, 0.2);
+        } else if (desktop && d.f) {
+          fxFlash("#fde047", 0.34, 0.34, "edge", arenaFx);
+          fxRing(arenaFx, d.f.x, d.f.y, "#fde047", d.f.radius, 280, 0.34, 6);
+          fxSpeedBurst(arenaFx, "#fde047", 0.26, d.f.x, d.f.y);
         }
         break;
       case "miracle":
+        if (d.f) triggerCamFocus(d.f.x, d.f.y, 0.19, 0.44, -0.030);
+        triggerDramaSlow(0.28, 0.38);
         if (reel) {
+          const fx = d.f ? d.f.x : ARENA_SIZE * 0.5;
+          const fy = d.f ? d.f.y : ARENA_SIZE * 0.5;
+          const [rx, ry] = arenaToReel(fx, fy);
           fxFlash("#ffffff", 0.35, 0.25);
           fxFlash("#fde047", 0.45, 0.5, "edge");
+          fxRing(reelFx, rx, ry, "#fde047", 36, 620, 0.42, 10);
+          fxSpeedBurst(reelFx, "#fde047", 0.34, rx, ry);
           fxShake(12, 0.26);
+        } else if (desktop && d.f) {
+          fxFlash("#ffffff", 0.26, 0.20, "full", arenaFx);
+          fxFlash("#fde047", 0.38, 0.45, "edge", arenaFx);
+          fxRing(arenaFx, d.f.x, d.f.y, "#fde047", d.f.radius, 340, 0.38, 7);
         }
         break;
       case "clashStart":
+        triggerCamFocus(state.clash.midX, state.clash.midY, 0.12, 0.35, (Math.random() < 0.5 ? 1 : -1) * 0.020);
         if (reel) {
           fxFlash("#ffffff", 0.2, 0.15);
           fxShake(8, 0.2);
+        } else if (desktop) {
+          fxFlash("#fde047", 0.24, 0.22, "edge", arenaFx);
+          fxRing(arenaFx, state.clash.midX, state.clash.midY, "#fde047", 28, 280, 0.30, 6);
         }
         break;
       case "guardBreak":
+        triggerCamFocus(ax, ay, 0.22, 0.46, (Math.random() < 0.5 ? 1 : -1) * 0.038);
+        triggerDramaSlow(0.24, 0.42);
         if (reel) {
+          const [rx, ry] = arenaToReel(ax, ay);
           fxFlash("#ffffff", 0.4, 0.2);
+          fxRing(reelFx, rx, ry, "#fde047", 40, 620, 0.36, 11);
+          fxSpeedBurst(reelFx, "#fde047", 0.32, rx, ry);
           fxShake(15, 0.3);
-          fxPunch(0.05, 0.26, d.x, d.y);
+          fxPunch(0.05, 0.26, ax, ay);
+        } else if (desktop) {
+          fxFlash("#ffffff", 0.28, 0.16, "full", arenaFx);
+          fxFlash("#fde047", 0.40, 0.32, "edge", arenaFx);
+          fxRing(arenaFx, ax, ay, "#fde047", 26, 330, 0.34, 8);
+          fxSpeedBurst(arenaFx, "#fde047", 0.28, ax, ay);
+          pushPunch(arenaFx, 0.05, 0.24, ax, ay);
         }
         break;
       case "skill":
@@ -687,15 +870,25 @@
         break;
       case "ko": {
         const f = d.target;
-        if (!reel || !f) break;
-        fxFlash("#ffffff", 0.75, 0.3);
-        fxFlash(f.color, 0.5, 0.8, "edge");
-        fxShake(24, 0.45);
-        fxPunch(0.08, 0.4, f.x, f.y);
-        const [kx, ky] = arenaToReel(f.x, f.y);
-        fxShards(kx, ky, [f.color, "#ffffff", f.color], 18, [700, 1500], [14, 34], 1.3);
-        // The stamp takes the half of the arena away from the shattered core.
-        fxStamp("K.O.", "#f43f5e", 220, arenaY(f.y < ARENA_SIZE / 2 ? 0.74 : 0.26), 0.75);
+        if (!f) break;
+        triggerCamFocus(f.x, f.y, 0.18, 0.50, (f.slot === 0 ? 1 : -1) * 0.034);
+        if (reel) {
+          fxFlash("#ffffff", 0.75, 0.3);
+          fxFlash(f.color, 0.55, 0.8, "edge");
+          fxShake(24, 0.45);
+          fxPunch(0.08, 0.4, f.x, f.y);
+          const [kx, ky] = arenaToReel(f.x, f.y);
+          fxRing(reelFx, kx, ky, f.color, 36, 760, 0.50, 14);
+          fxShards(kx, ky, [f.color, "#ffffff", f.color], 18, [700, 1500], [14, 34], 1.3);
+          // The stamp takes the half of the arena away from the shattered core.
+          fxStamp("K.O.", "#f43f5e", 220, arenaY(f.y < ARENA_SIZE / 2 ? 0.74 : 0.26), 0.75);
+        } else if (desktop) {
+          fxFlash("#ffffff", 0.55, 0.24, "full", arenaFx);
+          fxFlash(f.color, 0.50, 0.65, "edge", arenaFx);
+          fxRing(arenaFx, f.x, f.y, f.color, f.radius, 390, 0.45, 9);
+          fxSpeedBurst(arenaFx, "#ffffff", 0.65, f.x, f.y);
+          pushPunch(arenaFx, 0.075, 0.38, f.x, f.y);
+        }
         break;
       }
       case "victory": {
@@ -886,11 +1079,12 @@
       scaleX: f.scaleX, scaleY: f.scaleY,
       weaponAngles: [...f.weaponAngles],
       weaponReach: f.weaponReach,
+      relicKind: f.relic ? f.relic.kind : null,
       id: f.id,
       alpha,
-      life: 0.15, maxLife: 0.15,
+      life: 0.17, maxLife: 0.17,
     });
-    if (state.afterimages.length > 20) state.afterimages.shift();
+    if (state.afterimages.length > 24) state.afterimages.shift();
   }
 
   function spawnText(x, y, text, color = "#ffffff", scale = 1) {
@@ -1259,7 +1453,8 @@
     state.duelAlertTimer = 0;
     state.lastHitSource = "melee";
     state.hudDirty = false;
-    state.cam = { x: ARENA_SIZE * 0.5, y: ARENA_SIZE * 0.5, zoom: 1 };
+    state.cam = { x: ARENA_SIZE * 0.5, y: ARENA_SIZE * 0.5, zoom: 1, tilt: 0, focusX: ARENA_SIZE * 0.5, focusY: ARENA_SIZE * 0.5, focusZoom: 0, focusTimer: 0, focusDur: 0.4, cinemaBars: 0, sengitPulse: 0 };
+    state.dramaSlow = { timer: 0, dur: 0.36, minScale: 0.3 };
     state.intro = {
       active: Boolean(autoStart),
       timer: 0,
@@ -1400,12 +1595,17 @@
     sound.playBlackFlash();
     fxMoment("blackFlash", { x, y });
 
-    spawnImpactBolts(x, y, 10);
+    spawnImpactBolts(x, y, 12);
 
-    spawnImpact(x, y, "#ef4444", 66, 12);
+    spawnImpact(x, y, "#ef4444", 74, 14);
     stampScar("scorch", x, y, 0, 0, "#ef4444", 54);
-    state.shockwaves.push({ x, y, r: 16, maxR: 150, color: "#dc2626", life: 0.34, maxLife: 0.34 });
-    spawnParticles(x, y, "#f43f5e", 18, 420, true);
+    if (!HEADLESS) {
+      state.shockwaves.push({ x, y, r: 14, maxR: 165, color: "#dc2626", life: 0.36, maxLife: 0.36 });
+      state.shockwaves.push({ x, y, r: 8, maxR: 110, color: "#ffffff", life: 0.24, maxLife: 0.24 });
+      state.slashes.push({ x, y, ang: Math.random() * Math.PI, color: "#ef4444", life: 0.24, maxLife: 0.24, heavy: true });
+    }
+    spawnParticles(x, y, "#f43f5e", 22, 460, true);
+    spawnParticles(x, y, "#ffffff", 8, 360, true);
     spawnText(x, y - 24, "BLACK FLASH!", "#fde047", 1.25);
     pushKillFeed(`⚡ ${attacker.name} landed BLACK FLASH!`);
 
@@ -1534,8 +1734,11 @@
         const cx2 = opp.x + Math.cos(a + 0.65) * 70, cy2 = opp.y + Math.sin(a + 0.65) * 70;
         const dx1 = opp.x - Math.cos(a - 0.65) * 70, dy1 = opp.y - Math.sin(a - 0.65) * 70;
         const dx2 = opp.x + Math.cos(a - 0.65) * 70, dy2 = opp.y + Math.sin(a - 0.65) * 70;
-        state.beams.push({ x1: cx1, y1: cy1, x2: cx2, y2: cy2, color: "#f43f5e", width: 5, life: 0.24, maxLife: 0.24 });
-        state.beams.push({ x1: dx1, y1: dy1, x2: dx2, y2: dy2, color: "#fda4af", width: 5, life: 0.24, maxLife: 0.24 });
+        if (!HEADLESS) {
+          state.beams.push({ kind: "cleave", x1: cx1, y1: cy1, x2: cx2, y2: cy2, color: "#f43f5e", width: 8, life: 0.26, maxLife: 0.26 });
+          state.beams.push({ kind: "cleave", x1: dx1, y1: dy1, x2: dx2, y2: dy2, color: "#fda4af", width: 8, life: 0.26, maxLife: 0.26 });
+          spawnImpact(opp.x, opp.y, "#f43f5e", 46, 8);
+        }
         stampScar("line", cx1, cy1, cx2, cy2, "#f43f5e", 22);
         stampScar("line", dx1, dy1, dx2, dy2, "#fda4af", 18);
         sound.playBeam();
@@ -1594,7 +1797,11 @@
         // Sweeping Plasma Beam
         const bx2 = f.x + Math.cos(ang) * 460;
         const by2 = f.y + Math.sin(ang) * 460;
-        state.beams.push({ x1: f.x, y1: f.y, x2: bx2, y2: by2, color: "#facc15", width: 9, life: 0.28, maxLife: 0.28 });
+        if (!HEADLESS) {
+          state.beams.push({ kind: "plasma", x1: f.x, y1: f.y, x2: bx2, y2: by2, color: "#facc15", width: 12, life: 0.32, maxLife: 0.32 });
+          spawnRipple(f.x, f.y, "#facc15", 48);
+          spawnParticles(f.x, f.y, "#fde047", 10, 320, true, ang, 0.45);
+        }
         stampScar("line", f.x, f.y, bx2, by2, "#facc15", 32);
         sound.playBeam();
         if (distPointToSeg(opp.x, opp.y, f.x, f.y, bx2, by2) <= opp.radius + 16) {
@@ -1668,6 +1875,7 @@
           };
           triggerSecretBanner("DOMAIN CLASH // DUAL AWAKENING!", "#fde047");
           pushKillFeed("🌀 DOMAIN CLASH ACTIVATED!");
+          fxMoment("domain", { color: "#fde047" });
         } else {
           state.domain = {
             active: true,
@@ -1681,6 +1889,7 @@
           };
           triggerSecretBanner(`DOMAIN SHIFT // ${target.name}`, target.color);
           pushKillFeed(`🌀 ${target.name} expanded AWAKENED DOMAIN!`);
+          fxMoment("domain", { color: target.color });
         }
       }
 
@@ -1943,6 +2152,9 @@
       if (isCrit) fxMoment("crit", { x: hitX, y: hitY });
       spawnRipple(hitX, hitY, cCol, isCrit ? 48 : 32);
       spawnImpact(hitX, hitY, cCol, isCrit ? 42 : 28, isCrit ? 9 : 6, kbAng);
+      if (!HEADLESS && (isCrit || heavyHit)) {
+        state.slashes.push({ x: hitX, y: hitY, ang: kbAng + (Math.random() - 0.5) * 0.6, color: cCol, life: 0.18, maxLife: 0.18, heavy: isCrit });
+      }
       spawnParticles(hitX, hitY, cCol, isCrit ? 12 : 7, isCrit ? 340 : 250, true, kbAng, 0.9);
       const dmgLabel = `${isCrit ? "CRIT " : ""}-${Math.max(1, Math.round(hpDmg))}`;
       spawnText(hitX, hitY - 10, dmgLabel, isCrit ? "#fde047" : "#ffffff", isCrit ? 1.18 : 0.96);
@@ -2195,7 +2407,9 @@
             const sx = cx + (Math.random() - 0.5) * 200;
             const sy = cy + (Math.random() - 0.5) * 200;
             const sa = Math.random() * Math.PI;
-            state.beams.push({ x1: sx - Math.cos(sa) * 58, y1: sy - Math.sin(sa) * 58, x2: sx + Math.cos(sa) * 58, y2: sy + Math.sin(sa) * 58, color: "#f43f5e", width: 3.2, life: 0.22, maxLife: 0.22 });
+            if (!HEADLESS) {
+              state.beams.push({ kind: "domain_cleave", x1: sx - Math.cos(sa) * 64, y1: sy - Math.sin(sa) * 64, x2: sx + Math.cos(sa) * 64, y2: sy + Math.sin(sa) * 64, color: "#f43f5e", width: 5.5, life: 0.24, maxLife: 0.24 });
+            }
             if (cOwner && cVic && domainOwnerAt(cVic.x, "crimson")) {
               applyDamage(cOwner, cVic, 6, cVic.x, cVic.y, cVic.x - cOwner.x, cVic.y - cOwner.y, false, 0.5, "domain");
             }
@@ -2448,6 +2662,8 @@
             f.moveState = "dash";
             f.moveTimer = 0.24 + rng() * 0.06;
             sound.playDash();
+            spawnRipple(f.x, f.y, f.color, 34);
+            spawnParticles(f.x, f.y, f.color, 5, 220, true, launchAng + Math.PI, 0.55);
             if (f.knockedTimer <= 0) {
               const burstSpd = f.baseSpeed * 2.15 * f.comebackMul * (f.overdriveTimer > 0 ? 1.12 : 1.0);
               f.vx = Math.cos(launchAng) * burstSpd;
@@ -2571,7 +2787,7 @@
       }
 
       f.trail.push({ x: f.x, y: f.y });
-      if (f.trail.length > 10) f.trail.shift();
+      if (f.trail.length > 14) f.trail.shift();
 
       // Map 2: Pinball Reactor Pillars (+8% Tension & 1.35x Ricochet Surge)
       for (const bmp of state.bumpers) {
@@ -2754,8 +2970,8 @@
               p2.tension = Math.min(100, p2.tension + 7 * p2.ultMul);
 
               sound.playParry(state.parryStreak);
-              spawnImpact(px, py, "#fde047", 36, 9);
-              state.slashes.push({ x: px, y: py, ang: 0, color: "#fde047", life: 0.2, maxLife: 0.2, parry: true });
+              spawnImpact(px, py, "#fde047", 38, 9);
+              if (!HEADLESS) state.slashes.push({ x: px, y: py, ang: Math.atan2(p2.y - p1.y, p2.x - p1.x) + (Math.random() - 0.5) * 0.7, color: "#fde047", life: 0.20, maxLife: 0.20, parry: true });
               spawnParticles(px, py, "#fde047", 10, 340, true);
               spawnText(px, py - 12, state.parryStreak >= 2 ? `PARRY x${state.parryStreak}!` : "PARRY!", "#fde047", 1.0);
               state.hitStop = Math.max(state.hitStop, 0.022);
@@ -2972,81 +3188,178 @@
       if (t.life <= 0) state.texts.splice(i, 1);
     }
 
-    // Exponential-smoothed dynamic zoom camera (1.08x close exchange, 1.18x Blade Storm Clash)
+    if (!HEADLESS) {
+      for (const pr of state.projectiles) {
+        if (!pr.trail) pr.trail = [];
+        pr.trail.push({ x: pr.x, y: pr.y });
+        if (pr.trail.length > 7) pr.trail.shift();
+      }
+    }
+
+    // Exponential-smoothed dynamic Sakuga tension camera (zoom + tilt + widescreen bars + climax aura)
     const [fp1, fp2] = state.fighters;
     let targetCamX = ARENA_SIZE * 0.5;
     let targetCamY = ARENA_SIZE * 0.5;
     let targetZoom = 1.0;
+    let targetTilt = 0;
+    let sengitTarget = 0;
+    let targetBars = 0;
+
+    const p1Low = fp1 && fp1.alive && fp1.hp / Math.max(1, fp1.maxHp) <= 0.45;
+    const p2Low = fp2 && fp2.alive && fp2.hp / Math.max(1, fp2.maxHp) <= 0.45;
+    const eitherOverdrive = Boolean((fp1 && fp1.overdriveTimer > 0) || (fp2 && fp2.overdriveTimer > 0));
+    const eitherDashing = Boolean((fp1 && fp1.moveState === "dash") || (fp2 && fp2.moveState === "dash"));
+    const distF = fp1 && fp2 && fp1.alive && fp2.alive ? Math.hypot(fp1.x - fp2.x, fp1.y - fp2.y) : 999;
+
     if (state.clash.active) {
+      const clashProg = clamp(state.clash.timer / Math.max(0.1, state.clash.duration), 0, 1);
       targetCamX = state.clash.midX;
       targetCamY = state.clash.midY;
-      targetZoom = 1.18;
+      targetZoom = 1.20 + 0.14 * clashProg;
+      targetTilt = Math.sin(animNow() * 0.024) * (0.012 + 0.012 * clashProg);
+      sengitTarget = 0.85;
+      targetBars = 26;
     } else if (fp1 && fp2 && fp1.alive && fp2.alive) {
-      const distF = Math.hypot(fp1.x - fp2.x, fp1.y - fp2.y);
-      if (distF < 160) {
-        targetCamX = (fp1.x + fp2.x) * 0.5;
-        targetCamY = (fp1.y + fp2.y) * 0.5;
-        targetZoom = 1.08;
+      targetCamX = (fp1.x + fp2.x) * 0.5;
+      targetCamY = (fp1.y + fp2.y) * 0.5;
+      if (state.finalShowdownTriggered && (p1Low || p2Low || distF < 250)) {
+        targetZoom = distF < 190 ? 1.26 : 1.21;
+        sengitTarget = p1Low || p2Low ? 0.90 : 0.65;
+        targetBars = p1Low || p2Low ? 24 : 14;
+      } else if (state.parryStreak >= 2 || (eitherDashing && distF < 225)) {
+        targetZoom = 1.19;
+        sengitTarget = 0.60;
+        targetBars = 14;
+      } else if (distF < 175) {
+        targetZoom = 1.13;
+      } else if (eitherOverdrive || state.domain.active) {
+        targetZoom = 1.07;
+        sengitTarget = 0.55;
+        targetBars = 12;
       }
     }
+
+    if (state.dramaSlow.timer > 0) {
+      sengitTarget = Math.max(sengitTarget, 0.95);
+      targetBars = Math.max(targetBars, 26);
+    }
+    if (state.koPending) {
+      sengitTarget = 1.0;
+      targetBars = 28;
+    } else if (state.intro.active && !state.preroll.active) {
+      targetBars = 24;
+    }
+    if (state.preroll.active) targetBars = 0;
+
     if (targetZoom > 1.001) {
       const halfSpan = (ARENA_SIZE * 0.5) / targetZoom;
       targetCamX = clamp(targetCamX, halfSpan, ARENA_SIZE - halfSpan);
       targetCamY = clamp(targetCamY, halfSpan, ARENA_SIZE - halfSpan);
     }
-    const camBlend = 1 - Math.exp(-8 * rawDt);
+    if (state.cam.focusTimer > 0) state.cam.focusTimer = Math.max(0, state.cam.focusTimer - rawDt);
+    const camBlend = 1 - Math.exp(-8.5 * rawDt);
+    const fastBlend = 1 - Math.exp(-11 * rawDt);
     state.cam.x += (targetCamX - state.cam.x) * camBlend;
     state.cam.y += (targetCamY - state.cam.y) * camBlend;
     state.cam.zoom += (targetZoom - state.cam.zoom) * camBlend;
+    state.cam.tilt += (targetTilt - state.cam.tilt) * fastBlend;
+    state.cam.cinemaBars += (targetBars - (state.cam.cinemaBars || 0)) * camBlend;
+    state.cam.sengitPulse += (sengitTarget - (state.cam.sengitPulse || 0)) * camBlend;
   }
 
   function renderDomainHalf(id, x0, w0, H, isLight) {
     if (!id) return;
     const now = animNow();
+    const cx = ARENA_SIZE * 0.5;
+    const cy = H * 0.5;
     ctx.save();
     ctx.beginPath();
     ctx.rect(x0, 0, w0, H);
     ctx.clip();
     if (id === "aether") {
-      ctx.strokeStyle = "rgba(56, 189, 248, 0.16)";
+      const pulse = 0.14 + 0.05 * Math.sin(now * 0.004);
+      ctx.strokeStyle = `rgba(56, 189, 248, ${pulse})`;
       ctx.lineWidth = 1.2;
       for (let g = 0; g <= ARENA_SIZE; g += 44) {
         ctx.beginPath(); ctx.moveTo(g, 0); ctx.lineTo(g, H); ctx.stroke();
         ctx.beginPath(); ctx.moveTo(0, g); ctx.lineTo(ARENA_SIZE, g); ctx.stroke();
       }
+      ctx.strokeStyle = "rgba(125, 211, 252, 0.22)";
+      ctx.lineWidth = 2;
+      const rRing = 120 + ((now * 0.06) % 160);
+      ctx.globalAlpha = clamp(1 - (rRing - 120) / 160, 0, 1) * 0.55;
+      ctx.beginPath();
+      ctx.arc(cx, cy, rRing, 0, TWO_PI);
+      ctx.stroke();
     } else if (id === "crimson") {
-      const rg = ctx.createRadialGradient(ARENA_SIZE * 0.5, H * 0.5, 60, ARENA_SIZE * 0.5, H * 0.5, 340);
-      rg.addColorStop(0, "rgba(244, 63, 94, 0.03)");
-      rg.addColorStop(1, "rgba(225, 29, 72, 0.18)");
+      const pulse = 0.16 + 0.05 * Math.sin(now * 0.006);
+      const rg = ctx.createRadialGradient(cx, cy, 55, cx, cy, 340);
+      rg.addColorStop(0, "rgba(244, 63, 94, 0.04)");
+      rg.addColorStop(1, `rgba(225, 29, 72, ${pulse})`);
       ctx.fillStyle = rg;
       ctx.fillRect(x0, 0, w0, H);
-    } else if (id === "tempest") {
-      ctx.strokeStyle = "rgba(34, 211, 238, 0.16)";
-      ctx.lineWidth = 3;
-      const rot = now * 0.0022;
-      for (let k = 0; k < 4; k++) {
+      // Drifting spectral slash marks inside Crimson domain
+      ctx.strokeStyle = "rgba(251, 113, 133, 0.22)";
+      ctx.lineWidth = 1.8;
+      ctx.lineCap = "round";
+      for (let k = 0; k < 6; k++) {
+        const ang = k * 1.05 + Math.sin(now * 0.001 + k) * 0.25;
+        const rad = 110 + (k % 3) * 72;
+        const sx = cx + Math.cos(ang + now * 0.0004) * rad;
+        const sy = cy + Math.sin(ang + now * 0.0004) * rad;
+        const sa = ang + 0.9;
         ctx.beginPath();
-        ctx.arc(ARENA_SIZE * 0.5, H * 0.5, 215 + (k % 2) * 24, rot + k * 1.57, rot + k * 1.57 + 0.85);
+        ctx.moveTo(sx - Math.cos(sa) * 18, sy - Math.sin(sa) * 18);
+        ctx.lineTo(sx + Math.cos(sa) * 18, sy + Math.sin(sa) * 18);
+        ctx.stroke();
+      }
+    } else if (id === "tempest") {
+      const rot = now * 0.0028;
+      for (let k = 0; k < 6; k++) {
+        ctx.strokeStyle = k % 2 === 0 ? "rgba(163, 230, 53, 0.20)" : "rgba(56, 189, 248, 0.15)";
+        ctx.lineWidth = k % 2 === 0 ? 3.2 : 2.0;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.arc(cx, cy, 155 + (k % 3) * 44, rot * (k % 2 === 0 ? 1 : -0.7) + k * 1.05, rot * (k % 2 === 0 ? 1 : -0.7) + k * 1.05 + 0.95);
         ctx.stroke();
       }
     } else if (id === "abyss") {
-      ctx.fillStyle = isLight ? "rgba(126, 34, 206, 0.10)" : "rgba(88, 28, 135, 0.17)";
+      ctx.fillStyle = isLight ? "rgba(126, 34, 206, 0.10)" : "rgba(88, 28, 135, 0.20)";
       ctx.fillRect(x0, 0, w0, H);
-      ctx.strokeStyle = "rgba(168, 85, 247, 0.17)";
+      ctx.strokeStyle = "rgba(192, 132, 252, 0.22)";
       ctx.lineWidth = 2;
-      const rPulse = ((now * 0.08) % 90);
-      ctx.beginPath();
-      ctx.arc(ARENA_SIZE * 0.5, H * 0.5, 160 - rPulse, 0, TWO_PI);
-      ctx.stroke();
+      for (let r = 0; r < 2; r++) {
+        const rPulse = ((now * 0.09 + r * 65) % 130);
+        ctx.globalAlpha = clamp(1 - rPulse / 130, 0.15, 0.85);
+        ctx.beginPath();
+        ctx.arc(cx, cy, 210 - rPulse, 0, TWO_PI);
+        ctx.stroke();
+      }
     } else if (id === "solar") {
-      const sg = ctx.createRadialGradient(ARENA_SIZE * 0.5, H * 0.5, 95, ARENA_SIZE * 0.5, H * 0.5, 330);
-      sg.addColorStop(0, "rgba(234, 179, 8, 0.02)");
-      sg.addColorStop(1, "rgba(245, 158, 11, 0.17)");
+      const sg = ctx.createRadialGradient(cx, cy, 85, cx, cy, 330);
+      sg.addColorStop(0, "rgba(250, 204, 21, 0.04)");
+      sg.addColorStop(1, "rgba(245, 158, 11, 0.20)");
       ctx.fillStyle = sg;
       ctx.fillRect(x0, 0, w0, H);
+      // Soft rotating sunbeams
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(now * 0.0005);
+      ctx.fillStyle = "rgba(253, 224, 71, 0.07)";
+      for (let k = 0; k < 6; k++) {
+        ctx.rotate(TWO_PI / 6);
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(360, -28);
+        ctx.lineTo(360, 28);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
     } else if (id === "aegis") {
-      ctx.strokeStyle = "rgba(251, 146, 60, 0.15)";
-      ctx.lineWidth = 1.3;
+      const pulse = 0.14 + 0.05 * Math.sin(now * 0.0045);
+      ctx.strokeStyle = `rgba(251, 146, 60, ${pulse})`;
+      ctx.lineWidth = 1.4;
       const step = 54;
       for (let gx = 27; gx < ARENA_SIZE; gx += step) {
         for (let gy = 27; gy < H; gy += step) {
@@ -3065,38 +3378,456 @@
     ctx.restore();
   }
 
+  function drawDomainClashSeam(g, W, H, p1, p2) {
+    const now = animNow();
+    const midX = W * 0.5;
+    g.save();
+    g.globalCompositeOperation = "lighter";
+    const grad = g.createLinearGradient(midX - 28, 0, midX + 28, 0);
+    grad.addColorStop(0, `rgba(${p1 ? p1.rgb.join(",") : "56,189,248"}, 0)`);
+    grad.addColorStop(0.5, "rgba(253, 224, 71, 0.24)");
+    grad.addColorStop(1, `rgba(${p2 ? p2.rgb.join(",") : "244,63,94"}, 0)`);
+    g.fillStyle = grad;
+    g.fillRect(midX - 28, WALL_PAD, 56, H - WALL_PAD * 2);
+
+    // Crackling jagged seam line
+    g.strokeStyle = "#fde047";
+    g.lineWidth = 3;
+    g.globalAlpha = 0.72;
+    g.beginPath();
+    const segs = 14;
+    for (let s = 0; s <= segs; s++) {
+      const y = lerp(WALL_PAD + 4, H - WALL_PAD - 4, s / segs);
+      const jitter = s === 0 || s === segs ? 0 : Math.sin(now * 0.025 + s * 2.7) * 7;
+      if (s === 0) g.moveTo(midX, y);
+      else g.lineTo(midX + jitter, y);
+    }
+    g.stroke();
+    g.strokeStyle = "#ffffff";
+    g.lineWidth = 1.2;
+    g.globalAlpha = 0.85;
+    g.stroke();
+    g.restore();
+  }
+
+  function drawVoidWell(g, w, now) {
+    const a = clamp(w.life / w.maxLife, 0, 1);
+    g.save();
+    g.globalAlpha = a * 0.92;
+    const vg = g.createRadialGradient(w.x, w.y, 4, w.x, w.y, w.r);
+    vg.addColorStop(0, "rgba(10, 4, 24, 0.88)");
+    vg.addColorStop(0.32, "rgba(88, 28, 135, 0.42)");
+    vg.addColorStop(0.75, "rgba(168, 85, 247, 0.16)");
+    vg.addColorStop(1, "rgba(168, 85, 247, 0)");
+    g.fillStyle = vg;
+    g.beginPath();
+    g.arc(w.x, w.y, w.r, 0, TWO_PI);
+    g.fill();
+
+    // 3 spinning vortex spiral arms
+    const spin = -now * 0.005;
+    g.strokeStyle = "#e879f9";
+    g.lineWidth = 2.0;
+    g.lineCap = "round";
+    for (let arm = 0; arm < 3; arm++) {
+      const baseA = spin + (arm * TWO_PI) / 3;
+      g.globalAlpha = a * 0.55;
+      g.beginPath();
+      for (let st = 0; st <= 10; st++) {
+        const f = st / 10;
+        const r = w.r * (0.14 + 0.78 * f);
+        const ang = baseA + f * 1.45;
+        const px = w.x + Math.cos(ang) * r;
+        const py = w.y + Math.sin(ang) * r;
+        if (st === 0) g.moveTo(px, py);
+        else g.lineTo(px, py);
+      }
+      g.stroke();
+    }
+
+    // Dark event-horizon core + outer pull boundary
+    g.globalAlpha = a * 0.9;
+    g.beginPath();
+    g.arc(w.x, w.y, Math.max(8, w.r * 0.16), 0, TWO_PI);
+    g.fillStyle = "#05020e";
+    g.fill();
+    g.lineWidth = 2;
+    g.strokeStyle = "#e879f9";
+    g.stroke();
+
+    g.strokeStyle = w.color;
+    g.lineWidth = 2.2;
+    g.setLineDash([6, 5]);
+    g.lineDashOffset = -now * 0.05;
+    g.beginPath();
+    g.arc(w.x, w.y, w.r, 0, TWO_PI);
+    g.stroke();
+    g.restore();
+  }
+
+  function drawProjectile(g, pr, isLight, isImpactFrame) {
+    const useGlow = !isLight || isImpactFrame;
+    const ang = Math.atan2(pr.vy, pr.vx);
+    const now = animNow();
+
+    // Tapered motion trail behind projectile
+    if (pr.trail && pr.trail.length > 1) {
+      g.save();
+      if (useGlow) g.globalCompositeOperation = "lighter";
+      g.lineCap = "round";
+      for (let i = 1; i < pr.trail.length; i++) {
+        const p0 = pr.trail[i - 1];
+        const p1 = pr.trail[i];
+        if (Math.hypot(p1.x - p0.x, p1.y - p0.y) > 85) continue;
+        const frac = i / (pr.trail.length - 1);
+        g.strokeStyle = pr.color;
+        g.globalAlpha = frac * frac * (useGlow ? 0.55 : 0.42);
+        g.lineWidth = Math.max(1.5, pr.r * 1.25 * frac);
+        g.beginPath();
+        g.moveTo(p0.x, p0.y);
+        g.lineTo(p1.x, p1.y);
+        g.stroke();
+      }
+      g.restore();
+    }
+
+    g.save();
+    g.translate(pr.x, pr.y);
+    if (pr.kind === "wind_slash") {
+      // Crescent Wind Blade oriented along travel velocity
+      g.rotate(ang);
+      if (useGlow) {
+        g.globalCompositeOperation = "lighter";
+        g.strokeStyle = pr.color;
+        g.globalAlpha = 0.45;
+        g.lineWidth = 8;
+        g.lineCap = "round";
+        g.beginPath();
+        g.arc(-4, 0, pr.r * 1.35, -1.15, 1.15);
+        g.stroke();
+        g.globalCompositeOperation = "source-over";
+        g.globalAlpha = 1;
+      }
+      g.beginPath();
+      g.arc(-3, 0, pr.r * 1.35, -1.25, 1.25);
+      g.quadraticCurveTo(pr.r * 0.2, 0, -3 + Math.cos(1.25) * pr.r * 1.35, Math.sin(1.25) * pr.r * 1.35);
+      g.closePath();
+      g.fillStyle = pr.color;
+      g.fill();
+      g.lineWidth = 2;
+      g.strokeStyle = useGlow ? "#ffffff" : "#0f172a";
+      g.stroke();
+    } else if (pr.kind === "flare") {
+      // Blazing Solar Comet Diamond + Corona
+      g.rotate(ang);
+      if (useGlow) {
+        g.globalCompositeOperation = "lighter";
+        const fg = g.createRadialGradient(0, 0, 2, 0, 0, pr.r * 2.3);
+        fg.addColorStop(0, "rgba(254, 240, 138, 0.7)");
+        fg.addColorStop(0.5, "rgba(251, 146, 60, 0.35)");
+        fg.addColorStop(1, "rgba(251, 146, 60, 0)");
+        g.fillStyle = fg;
+        g.beginPath();
+        g.arc(0, 0, pr.r * 2.3, 0, TWO_PI);
+        g.fill();
+        g.globalCompositeOperation = "source-over";
+      }
+      g.beginPath();
+      g.moveTo(pr.r * 1.45, 0);
+      g.lineTo(0, pr.r * 0.9);
+      g.lineTo(-pr.r * 1.6, 0);
+      g.lineTo(0, -pr.r * 0.9);
+      g.closePath();
+      g.fillStyle = pr.color;
+      g.fill();
+      g.lineWidth = 1.8;
+      g.strokeStyle = "#fef08a";
+      g.stroke();
+      g.beginPath();
+      g.arc(0, 0, pr.r * 0.42, 0, TWO_PI);
+      g.fillStyle = "#ffffff";
+      g.fill();
+    } else if (pr.kind === "blue_orb" || pr.kind === "red_orb") {
+      // Polarity Energy Sphere with orbiting halo ring & bright white core
+      if (useGlow) {
+        g.globalCompositeOperation = "lighter";
+        const og = g.createRadialGradient(0, 0, 2, 0, 0, pr.r * 2.2);
+        og.addColorStop(0, "#ffffff");
+        og.addColorStop(0.45, pr.color);
+        og.addColorStop(1, "rgba(0,0,0,0)");
+        g.fillStyle = og;
+        g.globalAlpha = 0.55;
+        g.beginPath();
+        g.arc(0, 0, pr.r * 2.2, 0, TWO_PI);
+        g.fill();
+        g.globalCompositeOperation = "source-over";
+        g.globalAlpha = 1;
+      }
+      g.save();
+      g.rotate(now * (pr.kind === "blue_orb" ? 0.008 : -0.008));
+      g.strokeStyle = pr.color;
+      g.lineWidth = 2;
+      g.setLineDash([6, 4]);
+      g.beginPath();
+      g.arc(0, 0, pr.r + 4, 0, TWO_PI);
+      g.stroke();
+      g.restore();
+
+      g.beginPath();
+      g.arc(0, 0, pr.r, 0, TWO_PI);
+      g.fillStyle = pr.color;
+      g.fill();
+      g.lineWidth = 2;
+      g.strokeStyle = useGlow ? "#ffffff" : "#0f172a";
+      g.stroke();
+
+      g.beginPath();
+      g.arc(0, 0, pr.r * 0.45, 0, TWO_PI);
+      g.fillStyle = "#ffffff";
+      g.fill();
+    } else {
+      g.fillStyle = pr.color;
+      g.strokeStyle = useGlow ? "#ffffff" : "#0f172a";
+      g.lineWidth = 2;
+      g.beginPath();
+      g.arc(0, 0, pr.r, 0, TWO_PI);
+      g.fill();
+      g.stroke();
+    }
+    g.restore();
+  }
+
+  function drawBeamVfx(g, bm, useGlow) {
+    const a = clamp(bm.life / bm.maxLife, 0, 1);
+    const dx = bm.x2 - bm.x1;
+    const dy = bm.y2 - bm.y1;
+    const len = Math.hypot(dx, dy);
+    if (len < 1) return;
+    const ang = Math.atan2(dy, dx);
+    g.save();
+    if (useGlow) g.globalCompositeOperation = "lighter";
+    g.translate(bm.x1, bm.y1);
+    g.rotate(ang);
+    g.globalAlpha = a;
+
+    if (bm.kind === "cleave" || bm.kind === "domain_cleave") {
+      // Tapered razor anime slash lens
+      const halfW = (bm.width * 0.9 + 2) * (0.4 + 0.6 * a);
+      g.fillStyle = bm.color;
+      g.beginPath();
+      g.moveTo(0, 0);
+      g.quadraticCurveTo(len * 0.5, -halfW * 1.4, len, 0);
+      g.quadraticCurveTo(len * 0.5, halfW * 1.4, 0, 0);
+      g.closePath();
+      g.fill();
+
+      g.fillStyle = "#ffffff";
+      g.beginPath();
+      g.moveTo(len * 0.08, 0);
+      g.quadraticCurveTo(len * 0.5, -halfW * 0.55, len * 0.92, 0);
+      g.quadraticCurveTo(len * 0.5, halfW * 0.55, len * 0.08, 0);
+      g.closePath();
+      g.fill();
+    } else if (bm.kind === "plasma") {
+      // Multi-layered Solar Plasma Beam + shock collars
+      const w = bm.width * (0.45 + 0.75 * a);
+      g.lineCap = "round";
+      g.strokeStyle = "#fb923c";
+      g.globalAlpha = a * 0.42;
+      g.lineWidth = w * 2.2;
+      g.beginPath();
+      g.moveTo(0, 0);
+      g.lineTo(len, 0);
+      g.stroke();
+
+      g.globalAlpha = a;
+      g.strokeStyle = bm.color;
+      g.lineWidth = w;
+      g.stroke();
+
+      g.strokeStyle = "#ffffff";
+      g.lineWidth = Math.max(2, w * 0.38);
+      g.stroke();
+
+      // Traveling plasma rings along the beam
+      const tProg = 1 - a;
+      for (let k = 0; k < 3; k++) {
+        const rx = ((tProg * 1.4 + k * 0.28) % 1) * len;
+        g.strokeStyle = "#fef08a";
+        g.globalAlpha = a * 0.75;
+        g.lineWidth = 2.4;
+        g.beginPath();
+        g.ellipse(rx, 0, 4, w * 0.95, 0, 0, TWO_PI);
+        g.stroke();
+      }
+    } else {
+      g.lineCap = "round";
+      g.strokeStyle = bm.color;
+      g.lineWidth = bm.width * a + 1.5;
+      g.beginPath();
+      g.moveTo(0, 0);
+      g.lineTo(len, 0);
+      g.stroke();
+      g.strokeStyle = "#ffffff";
+      g.lineWidth = Math.max(1.5, bm.width * 0.35);
+      g.stroke();
+    }
+    g.restore();
+  }
+
+  function drawSlashVfx(g, sl, useGlow) {
+    const a = clamp(sl.life / sl.maxLife, 0, 1);
+    const t = 1 - a;
+    const len = (sl.heavy ? 28 : 19) + t * 14;
+    const thick = (sl.heavy ? 5.5 : 3.8) * a;
+    g.save();
+    if (useGlow) g.globalCompositeOperation = "lighter";
+    g.globalAlpha = a;
+    g.translate(sl.x, sl.y);
+    g.rotate(sl.ang || 0);
+    const cuts = sl.parry ? [-0.68, 0.68] : [0, 1.38];
+    for (const cAng of cuts) {
+      g.save();
+      g.rotate(cAng);
+      g.fillStyle = sl.color;
+      g.beginPath();
+      g.moveTo(-len, 0);
+      g.quadraticCurveTo(0, -thick * 1.3, len, 0);
+      g.quadraticCurveTo(0, thick * 1.3, -len, 0);
+      g.closePath();
+      g.fill();
+      g.fillStyle = "#ffffff";
+      g.beginPath();
+      g.moveTo(-len * 0.75, 0);
+      g.quadraticCurveTo(0, -thick * 0.45, len * 0.75, 0);
+      g.quadraticCurveTo(0, thick * 0.45, -len * 0.75, 0);
+      g.closePath();
+      g.fill();
+      g.restore();
+    }
+    g.restore();
+  }
+
+  function drawRadialSpeedLines(g, fx, fy, strength, color, outer, innerBase, innerSpan) {
+    if (strength <= 0) return;
+    let seed = (Math.floor(animNow() / 45) * 7919) % 233280;
+    const rnd = () => {
+      seed = (seed * 9301 + 49297) % 233280;
+      return seed / 233280;
+    };
+    g.save();
+    g.fillStyle = color || "#ffffff";
+    const n = 44;
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * TWO_PI + rnd() * 0.12;
+      const inner = innerBase + rnd() * innerSpan;
+      const w = 2.5 + rnd() * (outer > 700 ? 9 : 5.5);
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      g.beginPath();
+      g.moveTo(fx + ca * inner, fy + sa * inner);
+      g.lineTo(fx + ca * outer - sa * w, fy + sa * outer + ca * w);
+      g.lineTo(fx + ca * outer + sa * w, fy + sa * outer - ca * w);
+      g.closePath();
+      g.globalAlpha = strength * (0.14 + rnd() * 0.24);
+      g.fill();
+    }
+    g.restore();
+  }
+
+  function drawFxRings(g, targetFx, now, useGlow = true) {
+    targetFx.rings = targetFx.rings.filter((rg) => now - rg.at < rg.dur * 1000);
+    for (const rg of targetFx.rings) {
+      const p = clamp((now - rg.at) / (rg.dur * 1000), 0, 1);
+      const ep = easeOutCubic(p);
+      const r = lerp(rg.r0, rg.r1, ep);
+      g.save();
+      if (useGlow) g.globalCompositeOperation = "lighter";
+      g.globalAlpha = (1 - p) * 0.85;
+      g.strokeStyle = rg.color;
+      g.lineWidth = Math.max(1.5, rg.width * (1 - p));
+      g.beginPath();
+      g.arc(rg.x, rg.y, r, 0, TWO_PI);
+      g.stroke();
+
+      if (useGlow) {
+        g.strokeStyle = "#ffffff";
+        g.globalAlpha = (1 - p) * 0.6;
+        g.lineWidth = Math.max(1, rg.width * 0.35 * (1 - p));
+        g.stroke();
+      }
+      g.restore();
+    }
+  }
+
+  function drawFxFlashes(g, targetFx, now, W, H, rIn, rOut, useGlow = true) {
+    targetFx.flashes = targetFx.flashes.filter((fl) => now - fl.at < fl.dur * 1000);
+    for (const fl of targetFx.flashes) {
+      const p = (now - fl.at) / (fl.dur * 1000);
+      if (p < 0 || p >= 1) continue;
+      g.save();
+      if (useGlow && fl.color !== "#000000" && fl.mode === "edge") g.globalCompositeOperation = "lighter";
+      g.globalAlpha = fl.peak * (1 - p) * (1 - p);
+      if (fl.mode === "edge") {
+        const rgb = hexToRgb(fl.color).join(",");
+        const grad = g.createRadialGradient(W / 2, H / 2, rIn, W / 2, H / 2, rOut);
+        grad.addColorStop(0, `rgba(${rgb}, 0)`);
+        grad.addColorStop(1, `rgba(${rgb}, 1)`);
+        g.fillStyle = grad;
+      } else {
+        g.fillStyle = fl.color;
+      }
+      g.fillRect(0, 0, W, H);
+      g.restore();
+    }
+  }
+
   function render() {
     const W = ARENA_SIZE;
     const H = ARENA_SIZE;
     const cx = W / 2;
     const cy = H / 2;
+    const now = animNow();
     const isLight = !state.darkTheme;
     const isImpactFrame = state.impactFrameTimer > 0;
+    const useGlow = !isLight || isImpactFrame;
+    const desktopMode = !reelFxOn();
 
     ctx.save();
     if (typeof ctx.setTransform === "function") ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
 
     // High-Contrast Dark Impact Frame (60fps video compression safe!) vs Normal Arena
-    ctx.fillStyle = isImpactFrame ? "#030408" : isLight ? "#ffffff" : "#070b14";
-    ctx.fillRect(0, 0, W, H);
+    if (isImpactFrame) {
+      ctx.fillStyle = "#020206";
+      ctx.fillRect(0, 0, W, H);
+    } else if (isLight) {
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, W, H);
+    } else {
+      const bgGrad = ctx.createRadialGradient(cx, cy, 40, cx, cy, W * 0.72);
+      bgGrad.addColorStop(0, "#0b1326");
+      bgGrad.addColorStop(1, "#050912");
+      ctx.fillStyle = bgGrad;
+      ctx.fillRect(0, 0, W, H);
+    }
 
-    // Subtle Camera Shake + KO Slow-Mo Focus Zoom + Dynamic Midpoint Clash Zoom
-    if (state.koPending) {
-      const prog = 1 - clamp(state.koTimer / (state.koDuration || 2.0), 0, 1);
-      const zoomCurve = Math.sin(prog * Math.PI);
-      const zoom = 1 + 0.14 * zoomCurve;
-      const fx = clamp(state.koFocus.x, W * 0.25, W * 0.75);
-      const fy = clamp(state.koFocus.y, H * 0.25, H * 0.75);
+    // Sakuga Camera: KO Focus Zoom, Climax Focus Snap, Tilt & Dynamic Midpoint Zoom
+    const cam = getArenaCamera();
+    if (cam.zoom > 1.001 || Math.abs(cam.tilt) > 0.0005) {
       ctx.translate(cx, cy);
-      ctx.scale(zoom, zoom);
-      ctx.translate(-cx - (fx - cx) * 0.25 * zoomCurve, -cy - (fy - cy) * 0.25 * zoomCurve);
-    } else if (state.cam.zoom > 1.002) {
-      const curHalf = (W * 0.5) / state.cam.zoom;
-      const camX = clamp(state.cam.x, curHalf, W - curHalf);
-      const camY = clamp(state.cam.y, curHalf, H - curHalf);
-      ctx.translate(cx, cy);
-      ctx.scale(state.cam.zoom, state.cam.zoom);
-      ctx.translate(-camX, -camY);
+      if (Math.abs(cam.tilt) > 0.0005) ctx.rotate(cam.tilt);
+      ctx.scale(cam.zoom, cam.zoom);
+      ctx.translate(-cam.camX, -cam.camY);
+    }
+    if (desktopMode) {
+      const pu = arenaFx.punch;
+      const pl = fxLeft(pu, now);
+      const pz = 1 + pu.amt * pl * pl;
+      if (pz > 1.0005) {
+        ctx.translate(pu.x, pu.y);
+        ctx.scale(pz, pz);
+        ctx.translate(-pu.x, -pu.y);
+      }
     }
 
     // shakeTime only decays in updateVisuals, which does not run while paused,
@@ -3106,26 +3837,24 @@
     }
 
     if (!isImpactFrame) {
-      // Subtle Arena Blueprint Dot Grid + Awakened Domain Overlay (<= 0.18 alpha) + Persistent Battle Scars
+      // Subtle Arena Blueprint Dot Grid + Center Ring + Awakened Domain Overlay + Persistent Battle Scars
       ctx.fillStyle = isLight ? "rgba(15, 23, 42, 0.12)" : "rgba(148, 163, 184, 0.12)";
       for (let x = 32; x <= W - 32; x += 32) {
         for (let y = 32; y <= H - 32; y += 32) {
           ctx.fillRect(x - 1, y - 1, 2, 2);
         }
       }
+      ctx.strokeStyle = isLight ? "rgba(15, 23, 42, 0.06)" : "rgba(56, 189, 248, 0.08)";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 130, 0, TWO_PI);
+      ctx.stroke();
+
       if (state.domain.active) {
         if (state.domain.clash) {
           renderDomainHalf(state.domain.p1Id, 0, W * 0.5, H, isLight);
           renderDomainHalf(state.domain.p2Id, W * 0.5, W * 0.5, H, isLight);
-          ctx.save();
-          ctx.strokeStyle = "rgba(253, 224, 71, 0.55)";
-          ctx.lineWidth = 2.2;
-          ctx.setLineDash([8, 6]);
-          ctx.beginPath();
-          ctx.moveTo(W * 0.5, WALL_PAD);
-          ctx.lineTo(W * 0.5, H - WALL_PAD);
-          ctx.stroke();
-          ctx.restore();
+          drawDomainClashSeam(ctx, W, H, state.fighters[0], state.fighters[1]);
         } else {
           renderDomainHalf(state.domain.p1Id || state.domain.p2Id, 0, W, H, isLight);
         }
@@ -3135,45 +3864,67 @@
       ctx.drawImage(scarCanvas, 0, 0);
       ctx.restore();
     } else {
-      // Branching Black-Flash Jagged Crimson/White Lightning!
+      // High-Contrast Anime Black Flash Frame: Crimson Distortion + Multi-Fork Lightning!
+      const seed0 = state.impactBoltSeeds[0];
+      const bx = seed0 ? seed0.cx : cx;
+      const by = seed0 ? seed0.cy : cy;
       ctx.save();
-      for (const b of state.impactBoltSeeds) {
-        ctx.strokeStyle = (state.paused ? b.len % 2 < 1 : Math.random() < 0.5) ? "#ef4444" : "#ffffff";
-        ctx.lineWidth = 3.2;
+      const bGrad = ctx.createRadialGradient(bx, by, 8, bx, by, 230);
+      bGrad.addColorStop(0, "rgba(239, 68, 68, 0.42)");
+      bGrad.addColorStop(0.35, "rgba(127, 29, 29, 0.25)");
+      bGrad.addColorStop(1, "rgba(2, 2, 6, 0)");
+      ctx.fillStyle = bGrad;
+      ctx.fillRect(0, 0, W, H);
+
+      ctx.globalCompositeOperation = "lighter";
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.55)";
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.arc(bx, by, 42 + (0.105 - state.impactFrameTimer) * 520, 0, TWO_PI);
+      ctx.stroke();
+
+      for (let idx = 0; idx < state.impactBoltSeeds.length; idx++) {
+        const b = state.impactBoltSeeds[idx];
+        const isRed = state.paused ? idx % 2 === 0 : Math.random() < 0.55;
+        ctx.strokeStyle = isRed ? "#ef4444" : "#ffffff";
+        ctx.lineWidth = isRed ? 4.2 : 2.6;
+        ctx.lineCap = "round";
         ctx.beginPath();
         ctx.moveTo(b.cx, b.cy);
         let lx = b.cx; let ly = b.cy;
-        for (let s = 1; s <= 4; s++) {
-          const jag = (s % 2 === 0 ? 1 : -1) * 18;
-          lx = b.cx + Math.cos(b.ang) * (b.len * s * 0.25) - Math.sin(b.ang) * jag;
-          ly = b.cy + Math.sin(b.ang) * (b.len * s * 0.25) + Math.cos(b.ang) * jag;
+        for (let s = 1; s <= 5; s++) {
+          const jag = (s % 2 === 0 ? 1 : -1) * (14 + (idx % 3) * 5);
+          lx = b.cx + Math.cos(b.ang) * (b.len * s * 0.22) - Math.sin(b.ang) * jag;
+          ly = b.cy + Math.sin(b.ang) * (b.len * s * 0.22) + Math.cos(b.ang) * jag;
           ctx.lineTo(lx, ly);
+          if (s === 3) {
+            const forkAng = b.ang + (idx % 2 === 0 ? 0.42 : -0.42);
+            ctx.moveTo(lx, ly);
+            ctx.lineTo(lx + Math.cos(forkAng) * 34, ly + Math.sin(forkAng) * 34);
+            ctx.moveTo(lx, ly);
+          }
         }
         ctx.stroke();
       }
       ctx.restore();
     }
 
-    // Void Wells
+    // Void Wells (Animated Gravitational Vortex)
     for (const w of state.wells) {
-      const a = clamp(w.life / w.maxLife, 0, 1);
-      ctx.save();
-      ctx.globalAlpha = a * 0.85;
-      ctx.fillStyle = "rgba(168, 85, 247, 0.14)";
-      ctx.beginPath();
-      ctx.arc(w.x, w.y, w.r, 0, TWO_PI);
-      ctx.fill();
-      ctx.strokeStyle = w.color;
-      ctx.lineWidth = 2.4;
-      ctx.setLineDash([6, 5]);
-      ctx.lineDashOffset = -animNow() * 0.04;
-      ctx.stroke();
-      ctx.restore();
+      drawVoidWell(ctx, w, now);
     }
 
     // Map 2: Pinball Reactor Pillars
     for (const bmp of state.bumpers) {
       ctx.save();
+      if (bmp.flash > 0 && useGlow) {
+        ctx.globalCompositeOperation = "lighter";
+        ctx.fillStyle = "rgba(253, 224, 71, 0.35)";
+        ctx.beginPath();
+        ctx.arc(bmp.x, bmp.y, bmp.r * 1.9, 0, TWO_PI);
+        ctx.fill();
+        ctx.globalCompositeOperation = "source-over";
+      }
       ctx.beginPath();
       ctx.arc(bmp.x, bmp.y, bmp.r, 0, TWO_PI);
       ctx.fillStyle = bmp.flash > 0 ? "#fde047" : isLight ? "#f1f5f9" : "#1e293b";
@@ -3194,7 +3945,16 @@
       ctx.save();
       ctx.translate(cr.x, cr.y);
       if (cr.active) {
-        ctx.rotate(animNow() * 0.0014);
+        if (useGlow) {
+          const cg = ctx.createRadialGradient(0, 0, 4, 0, 0, cr.r * 2.1);
+          cg.addColorStop(0, cr.hp <= 1 ? "rgba(253, 224, 71, 0.35)" : "rgba(56, 189, 248, 0.30)");
+          cg.addColorStop(1, "rgba(56, 189, 248, 0)");
+          ctx.fillStyle = cg;
+          ctx.beginPath();
+          ctx.arc(0, 0, cr.r * 2.1, 0, TWO_PI);
+          ctx.fill();
+        }
+        ctx.rotate(now * 0.0014);
         ctx.beginPath();
         for (let s = 0; s < 4; s++) {
           const ang = (s * Math.PI) / 2;
@@ -3208,7 +3968,7 @@
         ctx.lineWidth = 3;
         ctx.strokeStyle = cr.hp <= 1 ? "#fde047" : "#bae6fd";
         ctx.stroke();
-        ctx.rotate(-animNow() * 0.0014);
+        ctx.rotate(-now * 0.0014);
         ctx.fillStyle = "#ffffff";
         ctx.font = "900 10px 'Segoe UI', sans-serif";
         ctx.textAlign = "center";
@@ -3229,12 +3989,22 @@
     for (const o of state.orbs) {
       const rr = o.r + Math.sin(o.pulse) * 2;
       ctx.save();
+      if (useGlow) {
+        const og = ctx.createRadialGradient(o.x, o.y, 2, o.x, o.y, rr * 2.1);
+        og.addColorStop(0, `rgba(${hexToRgb(o.color).join(",")}, 0.34)`);
+        og.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = og;
+        ctx.beginPath();
+        ctx.arc(o.x, o.y, rr * 2.1, 0, TWO_PI);
+        ctx.fill();
+      }
       if (o.kind === "relic") {
         ctx.beginPath();
         ctx.arc(o.x, o.y, rr + 5, 0, TWO_PI);
         ctx.strokeStyle = "#fde047";
         ctx.lineWidth = 2;
         ctx.setLineDash([5, 4]);
+        ctx.lineDashOffset = -now * 0.04;
         ctx.stroke();
         ctx.setLineDash([]);
       }
@@ -3263,41 +4033,73 @@
       ctx.restore();
     }
 
-    // In-Place Blade Storm Clash!
+    // In-Place Blade Storm Clash! (Tug-of-war balance ring + crackling electric bridge)
     if (state.clash.active) {
       const [p1, p2] = state.fighters;
       const cl = state.clash;
       const lockX = (p1.x + p2.x) * 0.5;
       const lockY = (p1.y + p2.y) * 0.5;
-      const flare = 20 + Math.sin(animNow() * 0.055) * 6;
+      const flare = 20 + Math.sin(now * 0.055) * 6;
       const perp = cl.axisAng + Math.PI * 0.5;
 
       ctx.save();
+      if (useGlow) ctx.globalCompositeOperation = "lighter";
+
+      // Tug-of-war balance arc around the lock zone
+      const balFrac = clamp(0.5 + cl.balance * 0.45, 0.1, 0.9);
+      const splitAng = cl.axisAng + (balFrac - 0.5) * Math.PI * 1.4;
+      ctx.lineWidth = 4.2;
+      ctx.globalAlpha = 0.72;
+      ctx.strokeStyle = p1.color;
+      ctx.beginPath();
+      ctx.arc(lockX, lockY, 64, cl.axisAng - Math.PI * 0.5, splitAng);
+      ctx.stroke();
+      ctx.strokeStyle = p2.color;
+      ctx.beginPath();
+      ctx.arc(lockX, lockY, 64, splitAng, cl.axisAng + Math.PI * 1.5);
+      ctx.stroke();
+
       for (let rIdx = 0; rIdx < 2; rIdx++) {
         ctx.beginPath();
-        ctx.arc(lockX, lockY, 34 + rIdx * 18 + Math.sin(animNow() * 0.03 + rIdx) * 4, 0, TWO_PI);
+        ctx.arc(lockX, lockY, 34 + rIdx * 18 + Math.sin(now * 0.03 + rIdx) * 4, 0, TWO_PI);
         ctx.strokeStyle = rIdx === 0 ? p1.color : p2.color;
-        ctx.globalAlpha = 0.42;
+        ctx.globalAlpha = 0.48;
         ctx.lineWidth = 2.6;
         ctx.setLineDash([12, 8]);
-        ctx.lineDashOffset = (rIdx === 0 ? 1 : -1) * animNow() * 0.14;
+        ctx.lineDashOffset = (rIdx === 0 ? 1 : -1) * now * 0.14;
         ctx.stroke();
       }
       ctx.setLineDash([]);
-      ctx.globalAlpha = 0.90;
 
+      // Crackling energy bolts bridging between P1 & P2
+      ctx.globalAlpha = 0.85;
+      for (let b = 0; b < 2; b++) {
+        ctx.strokeStyle = b === 0 ? "#fde047" : "#ffffff";
+        ctx.lineWidth = b === 0 ? 2.8 : 1.4;
+        ctx.beginPath();
+        ctx.moveTo(p1.x, p1.y);
+        for (let st = 1; st <= 4; st++) {
+          const f = st / 5;
+          const j = Math.sin(now * 0.06 + st * 2.1 + b * 1.7) * 14;
+          ctx.lineTo(lerp(p1.x, p2.x, f) + Math.cos(perp) * j, lerp(p1.y, p2.y, f) + Math.sin(perp) * j);
+        }
+        ctx.lineTo(p2.x, p2.y);
+        ctx.stroke();
+      }
+
+      ctx.globalAlpha = 0.92;
       for (let k = -1; k <= 1; k += 2) {
-        const arcA = perp + k * 0.36 + Math.sin(animNow() * 0.04) * 0.14;
-        const reachArc = 44 + Math.sin(animNow() * 0.06 + k) * 10;
+        const arcA = perp + k * 0.36 + Math.sin(now * 0.04) * 0.14;
+        const reachArc = 46 + Math.sin(now * 0.06 + k) * 10;
         ctx.strokeStyle = k < 0 ? p1.color : p2.color;
-        ctx.lineWidth = 6.5;
+        ctx.lineWidth = 7.5;
         ctx.lineCap = "round";
         ctx.beginPath();
         ctx.moveTo(lockX - Math.cos(arcA) * reachArc, lockY - Math.sin(arcA) * reachArc);
         ctx.lineTo(lockX + Math.cos(arcA) * reachArc, lockY + Math.sin(arcA) * reachArc);
         ctx.stroke();
         ctx.strokeStyle = "#ffffff";
-        ctx.lineWidth = 2.4;
+        ctx.lineWidth = 2.6;
         ctx.stroke();
       }
 
@@ -3305,16 +4107,16 @@
       ctx.arc(lockX, lockY, flare, 0, TWO_PI);
       ctx.fillStyle = "#ffffff";
       ctx.fill();
-      ctx.lineWidth = 3.5;
+      ctx.lineWidth = 3.8;
       ctx.strokeStyle = "#fde047";
       ctx.stroke();
       ctx.restore();
     }
 
-    // Ripples & Shockwaves & Beams
+    // Ripples & Double-Ring Shockwaves & Beams
     for (const rp of state.ripples) {
       ctx.save();
-      ctx.globalAlpha = clamp(rp.life / rp.maxLife, 0, 1) * 0.75;
+      ctx.globalAlpha = clamp(rp.life / rp.maxLife, 0, 1) * 0.78;
       ctx.strokeStyle = rp.color;
       ctx.lineWidth = 2.4;
       ctx.beginPath();
@@ -3323,62 +4125,88 @@
       ctx.restore();
     }
     for (const sw of state.shockwaves) {
+      const a = clamp(sw.life / sw.maxLife, 0, 1);
       ctx.save();
-      ctx.globalAlpha = clamp(sw.life / sw.maxLife, 0, 1);
+      if (useGlow) ctx.globalCompositeOperation = "lighter";
+      ctx.globalAlpha = a * 0.9;
       ctx.strokeStyle = sw.color;
-      ctx.lineWidth = 3.8;
+      ctx.lineWidth = 2 + 4.5 * a;
       ctx.beginPath();
       ctx.arc(sw.x, sw.y, sw.r, 0, TWO_PI);
+      ctx.stroke();
+
+      ctx.globalAlpha = a * 0.55;
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(sw.x, sw.y, Math.max(4, sw.r * 0.84), 0, TWO_PI);
       ctx.stroke();
       ctx.restore();
     }
     for (const bm of state.beams) {
-      const a = clamp(bm.life / bm.maxLife, 0, 1);
+      drawBeamVfx(ctx, bm, useGlow);
+    }
+
+    // Afterimage Echoes (full weapon + core silhouette!)
+    if (state.afterimages.length > 0) {
       ctx.save();
-      ctx.globalAlpha = a;
-      ctx.strokeStyle = bm.color;
-      ctx.lineWidth = bm.width * a + 1.5;
-      ctx.lineCap = "round";
-      ctx.beginPath();
-      ctx.moveTo(bm.x1, bm.y1);
-      ctx.lineTo(bm.x2, bm.y2);
-      ctx.stroke();
-      ctx.strokeStyle = "#ffffff";
-      ctx.lineWidth = Math.max(1.5, bm.width * 0.35);
-      ctx.stroke();
+      if (useGlow) ctx.globalCompositeOperation = "lighter";
+      for (const ag of state.afterimages) {
+        drawAfterimageGhost(ctx, ag, isLight && !isImpactFrame);
+      }
       ctx.restore();
     }
 
-    // Afterimage Echoes
-    for (const ag of state.afterimages) {
-      ctx.save();
-      ctx.globalAlpha = ag.alpha * clamp(ag.life / ag.maxLife, 0, 1);
-      ctx.translate(ag.x, ag.y);
-      ctx.scale(ag.scaleX, ag.scaleY);
-      ctx.beginPath();
-      ctx.arc(0, 0, ag.radius, 0, TWO_PI);
-      ctx.fillStyle = ag.color;
-      ctx.fill();
-      ctx.restore();
-    }
-
-    // Tapered Aura Ribbons + Fighters
+    // Tapered Dual-Layer Aura Ribbons + Dash Speed Wake + Fighters
     for (const f of state.fighters) {
       if (!f.alive) continue;
       if (f.trail.length > 1) {
         const rgb = f.overdriveTimer > 0 ? "253, 224, 71" : f.rgb.join(", ");
         ctx.save();
+        if (useGlow) ctx.globalCompositeOperation = "lighter";
         ctx.lineCap = "round";
         for (let i = 1; i < f.trail.length; i++) {
           const frac = i / (f.trail.length - 1);
-          ctx.strokeStyle = `rgba(${rgb}, ${(0.42 * frac * frac).toFixed(3)})`;
-          ctx.lineWidth = 1.5 + 7.5 * frac;
+          const p0 = f.trail[i - 1];
+          const p1 = f.trail[i];
+          ctx.strokeStyle = `rgba(${rgb}, ${(0.44 * frac * frac).toFixed(3)})`;
+          ctx.lineWidth = 2 + (f.radius * 0.48) * frac;
           ctx.beginPath();
-          ctx.moveTo(f.trail[i - 1].x, f.trail[i - 1].y);
-          ctx.lineTo(f.trail[i].x, f.trail[i].y);
+          ctx.moveTo(p0.x, p0.y);
+          ctx.lineTo(p1.x, p1.y);
+          ctx.stroke();
+          if (f.moveState === "dash" || f.overdriveTimer > 0) {
+            ctx.strokeStyle = `rgba(255, 255, 255, ${(0.34 * frac * frac).toFixed(3)})`;
+            ctx.lineWidth = 1 + 3.5 * frac;
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+      }
+      // Directional Dash Speed Wake Chevrons
+      if (f.moveState === "dash" && f.dashAngle !== undefined) {
+        ctx.save();
+        if (useGlow) ctx.globalCompositeOperation = "lighter";
+        ctx.translate(f.x, f.y);
+        ctx.rotate(f.dashAngle);
+        ctx.strokeStyle = f.color;
+        ctx.lineWidth = 2.4;
+        ctx.lineCap = "round";
+        for (let c = 0; c < 2; c++) {
+          const off = -f.radius - 10 - c * 11;
+          ctx.globalAlpha = 0.55 - c * 0.22;
+          ctx.beginPath();
+          ctx.moveTo(off - 9, -11 + c * 2);
+          ctx.lineTo(off, 0);
+          ctx.lineTo(off - 9, 11 - c * 2);
           ctx.stroke();
         }
         ctx.restore();
+      }
+
+      if (isImpactFrame) {
+        drawAfterimageGhost(ctx, { ...f, x: f.x - 5, y: f.y - 2, color: "#38bdf8", alpha: 0.48, life: 1, maxLife: 1 }, false);
+        drawAfterimageGhost(ctx, { ...f, x: f.x + 5, y: f.y + 2, color: "#f43f5e", alpha: 0.48, life: 1, maxLife: 1 }, false);
       }
       drawCoreFighter(ctx, f, isLight && !isImpactFrame);
       drawSkillPips(ctx, f);
@@ -3397,34 +4225,45 @@
       ctx.restore();
     }
 
-    // Projectiles (Orbs, Wind Slashes, Solar Flares)
+    // Phase 3 AETHER Blue + Red Singularity Magnetic Attraction Arc
     for (const pr of state.projectiles) {
-      ctx.save();
-      ctx.fillStyle = pr.color;
-      ctx.strokeStyle = isLight && !isImpactFrame ? "#0f172a" : "#ffffff";
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(pr.x, pr.y, pr.r, 0, TWO_PI);
-      ctx.fill();
-      ctx.stroke();
-      ctx.restore();
+      if (pr.kind === "blue_orb" && pr.owner && pr.owner.phaseStage >= 3) {
+        const red = state.projectiles.find((o) => o !== pr && o.owner === pr.owner && o.kind === "red_orb");
+        if (red) {
+          const dist = Math.hypot(red.x - pr.x, red.y - pr.y);
+          if (dist < 280) {
+            ctx.save();
+            if (useGlow) ctx.globalCompositeOperation = "lighter";
+            ctx.globalAlpha = clamp(1 - dist / 280, 0.25, 0.9);
+            ctx.strokeStyle = "#c084fc";
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.moveTo(pr.x, pr.y);
+            const perpA = Math.atan2(red.y - pr.y, red.x - pr.x) + Math.PI * 0.5;
+            for (let s = 1; s <= 3; s++) {
+              const f = s / 4;
+              const j = Math.sin(now * 0.05 + s * 2.5) * 9;
+              ctx.lineTo(lerp(pr.x, red.x, f) + Math.cos(perpA) * j, lerp(pr.y, red.y, f) + Math.sin(perpA) * j);
+            }
+            ctx.lineTo(red.x, red.y);
+            ctx.stroke();
+            ctx.strokeStyle = "#ffffff";
+            ctx.lineWidth = 1.2;
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
+      }
     }
 
-    // Crossed Parry Slashes
+    // Projectiles (Wind Slash Crescents, Polarity Orbs, Solar Flares)
+    for (const pr of state.projectiles) {
+      drawProjectile(ctx, pr, isLight, isImpactFrame);
+    }
+
+    // Angled Razor Slashes
     for (const sl of state.slashes) {
-      const a = clamp(sl.life / sl.maxLife, 0, 1);
-      ctx.save();
-      ctx.globalAlpha = a;
-      ctx.translate(sl.x, sl.y);
-      ctx.strokeStyle = sl.color;
-      ctx.lineWidth = 3.6;
-      ctx.lineCap = "round";
-      const r = 15 + (1 - a) * 10;
-      ctx.beginPath();
-      ctx.moveTo(-r, -r); ctx.lineTo(r, r);
-      ctx.moveTo(r, -r); ctx.lineTo(-r, r);
-      ctx.stroke();
-      ctx.restore();
+      drawSlashVfx(ctx, sl, useGlow);
     }
 
     // Geometric Starbursts
@@ -3434,12 +4273,13 @@
       const rOut = im.radius * (0.48 + 0.72 * t);
       const rCore = Math.max(4, im.radius * 0.34 * lr);
       ctx.save();
+      if (useGlow) ctx.globalCompositeOperation = "lighter";
       ctx.translate(im.x, im.y);
       ctx.globalAlpha = Math.min(1, lr * 1.45);
       for (let k = 0; k < im.rays; k++) {
         const ang = im.rot + (im.directional ? ((k / Math.max(1, im.rays - 1)) - 0.5) * 1.75 : (k * TWO_PI) / im.rays);
         const rLen = rOut * (k % 2 === 0 ? 1.0 : 0.72);
-        const w = 3.4 * lr;
+        const w = 3.6 * lr;
         ctx.save();
         ctx.rotate(ang);
         ctx.fillStyle = k % 2 === 0 ? im.color : "#ffffff";
@@ -3496,12 +4336,13 @@
     for (const p of state.particles) {
       const a = clamp(p.life / p.maxLife, 0, 1);
       ctx.save();
+      if (useGlow) ctx.globalCompositeOperation = "lighter";
       ctx.globalAlpha = a;
       if (p.streak) {
         const spd = Math.hypot(p.vx, p.vy);
         if (spd > 28) {
           const ux = p.vx / spd; const uy = p.vy / spd;
-          const tail = Math.min(20, Math.max(6, spd * 0.048)) * a;
+          const tail = Math.min(22, Math.max(7, spd * 0.052)) * a;
           ctx.strokeStyle = p.color;
           ctx.lineWidth = p.size;
           ctx.lineCap = "round";
@@ -3510,7 +4351,7 @@
           ctx.lineTo(p.x - ux * tail, p.y - uy * tail);
           ctx.stroke();
           ctx.strokeStyle = "#ffffff";
-          ctx.lineWidth = Math.max(1, p.size * 0.42);
+          ctx.lineWidth = Math.max(1, p.size * 0.45);
           ctx.beginPath();
           ctx.moveTo(p.x, p.y);
           ctx.lineTo(p.x - ux * tail * 0.45, p.y - uy * tail * 0.45);
@@ -3584,12 +4425,86 @@
 
     ctx.restore();
 
-    // Screen-Space Outer Arena Bezel (always crisp & uncropped during dynamic camera zoom)
+    // Screen-Space Outer Arena Bezel, Waktu Sengit Climax FX, Cinema Letterbox & Ring FX
     ctx.save();
     if (typeof ctx.setTransform === "function") ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    const barH = clamp(state.cam.cinemaBars || 0, 0, 32);
+    const spPulse = clamp(state.cam.sengitPulse || 0, 0, 1);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(WALL_PAD, WALL_PAD, W - WALL_PAD * 2, H - WALL_PAD * 2);
+    ctx.clip();
+
+    if (spPulse > 0.08 && !isImpactFrame && !state.intro.active) {
+      const beat = 0.6 + 0.4 * Math.sin(now * 0.015);
+      drawRadialSpeedLines(ctx, cx, cy, spPulse * 0.34 * beat, isLight ? "#0f172a" : state.clash.active ? "#fde047" : "#f43f5e", 520, 195, 70);
+      if (useGlow) {
+        const eGrad = ctx.createRadialGradient(cx, cy, W * 0.33, cx, cy, W * 0.62);
+        const eCol = state.clash.active || state.finalShowdownTriggered ? "250, 204, 21" : "244, 63, 94";
+        eGrad.addColorStop(0, `rgba(${eCol}, 0)`);
+        eGrad.addColorStop(1, `rgba(${eCol}, ${(0.18 * spPulse * beat).toFixed(3)})`);
+        ctx.fillStyle = eGrad;
+        ctx.fillRect(WALL_PAD, WALL_PAD, W - WALL_PAD * 2, H - WALL_PAD * 2);
+      }
+    }
+
+    if (desktopMode) {
+      const sbLeft = fxLeft(arenaFx.speedBurst, now);
+      let sStr = sbLeft * 0.72;
+      let sCol = arenaFx.speedBurst.color;
+      let sX = arenaFx.speedBurst.x;
+      let sY = arenaFx.speedBurst.y;
+      if (state.koPending) {
+        const age = (state.koDuration || 2) - state.koTimer;
+        const koStr = clamp(1 - age / 1.5, 0, 1);
+        if (koStr > sStr) { sStr = koStr; sCol = "#ffffff"; sX = state.koFocus.x; sY = state.koFocus.y; }
+      } else if (state.clash.active && 0.55 > sStr) {
+        sStr = 0.55; sCol = "#ffffff"; sX = state.clash.midX; sY = state.clash.midY;
+      }
+      if (sStr > 0) {
+        drawRadialSpeedLines(ctx, sX, sY, sStr, isLight && sCol === "#ffffff" ? "#0f172a" : sCol, 520, 130, 100);
+      }
+      drawFxRings(ctx, arenaFx, now, useGlow);
+      drawFxFlashes(ctx, arenaFx, now, W, H, 140, 410, useGlow);
+    }
+
+    if (barH > 0.8) {
+      const barAlpha = clamp((barH / 26) * 0.90, 0, 0.92);
+      ctx.fillStyle = `rgba(2, 6, 23, ${barAlpha.toFixed(3)})`;
+      ctx.fillRect(WALL_PAD, WALL_PAD, W - WALL_PAD * 2, barH);
+      ctx.fillRect(WALL_PAD, H - WALL_PAD - barH, W - WALL_PAD * 2, barH);
+      ctx.fillStyle = `rgba(253, 224, 71, ${(barAlpha * 0.38).toFixed(3)})`;
+      ctx.fillRect(WALL_PAD, WALL_PAD + barH - 1.5, W - WALL_PAD * 2, 1.5);
+      ctx.fillRect(WALL_PAD, H - WALL_PAD - barH, W - WALL_PAD * 2, 1.5);
+    }
+    ctx.restore();
+
+    if (state.wallFlash > 0 && useGlow) {
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      ctx.strokeStyle = `rgba(253, 224, 71, ${(state.wallFlash * 0.45).toFixed(3)})`;
+      ctx.lineWidth = 10;
+      ctx.strokeRect(WALL_PAD + 2, WALL_PAD + 2, W - WALL_PAD * 2 - 4, H - WALL_PAD * 2 - 4);
+      ctx.restore();
+    }
+
     ctx.strokeStyle = state.wallFlash > 0 ? "#fde047" : pad > WALL_PAD + 1 ? "#ef4444" : isLight ? "#0f172a" : "#38bdf8";
     ctx.lineWidth = 3.5;
     ctx.strokeRect(WALL_PAD, WALL_PAD, W - WALL_PAD * 2, H - WALL_PAD * 2);
+
+    // Subtle Arena Corner Tech Brackets
+    ctx.strokeStyle = state.wallFlash > 0 ? "#fde047" : isLight ? "rgba(15,23,42,0.45)" : "rgba(148,163,184,0.45)";
+    ctx.lineWidth = 2;
+    const bLen = 14;
+    const bIn = WALL_PAD + 7;
+    const bOut = W - WALL_PAD - 7;
+    ctx.beginPath();
+    ctx.moveTo(bIn, bIn + bLen); ctx.lineTo(bIn, bIn); ctx.lineTo(bIn + bLen, bIn);
+    ctx.moveTo(bOut - bLen, bIn); ctx.lineTo(bOut, bIn); ctx.lineTo(bOut, bIn + bLen);
+    ctx.moveTo(bIn, bOut - bLen); ctx.lineTo(bIn, bOut); ctx.lineTo(bIn + bLen, bOut);
+    ctx.moveTo(bOut - bLen, bOut); ctx.lineTo(bOut, bOut); ctx.lineTo(bOut, bOut - bLen);
+    ctx.stroke();
 
     // Tilted Corner Combo Streak Badges (comboCount >= 4)
     for (const f of state.fighters) {
@@ -3870,6 +4785,7 @@
           <div class="f-tension-fill" style="width:0%"></div>
         </div>
         <div class="f-skill-line">${f.kit.skillShort}</div>
+        <div class="f-secret-line"><span class="f-secret-tag">SECRET</span> ${f.kit.secretShort || f.kit.awakeDesc}</div>
         <div class="f-card-foot">
           <div class="f-foot-left">
             <span class="f-dmg">DMG: 0</span>
@@ -3903,6 +4819,7 @@
         tens: card.querySelector(".f-tension-fill"),
         dmg: card.querySelector(".f-dmg"),
         scaleMini: card.querySelector(".f-scale-mini"),
+        secretLine: card.querySelector(".f-secret-line"),
         buff: card.querySelector(".f-buff-pill"),
       });
     });
@@ -3945,6 +4862,7 @@
       n.card.classList.toggle("dead", !f.alive);
       n.card.classList.toggle("overdrive", f.overdriveTimer > 0);
       n.card.classList.toggle("picked", state.pickedSide === i);
+      if (n.secretLine) n.secretLine.classList.toggle("is-awake", f.phaseStage >= 3 || f.overdriveTimer > 0);
       n.stage.textContent = String(f.phaseStage);
       n.hpBig.textContent = f.alive ? Math.ceil(f.hp) : "KO";
       if (n.hpMax) n.hpMax.textContent = `/ ${f.maxHp} HP`;
@@ -4034,6 +4952,7 @@
             </div>
           </div>
           <div class="roster-skill">${a.skillDesc}</div>
+          <div class="roster-secret"><span class="secret-chip">SECRET</span> ${a.awakeDesc}</div>
           <div class="roster-foot">
             <span class="roster-scale">${a.skillName}</span>
             <span style="font-size:11px;font-weight:800;color:var(--muted)">${isP1 && isP2 ? "P1 & P2" : isP1 ? "SLOT P1" : isP2 ? "SLOT P2" : "Tap -> P1"}</span>
@@ -4455,8 +5374,8 @@
   }
 
   // Skill intro screen (before the face-off): two cards slide in one after the
-  // other, then the screen fades into the usual face-off animation.
-  const PREROLL_CARD = { x: 140, w: 800, h: 290, cy: [715, 1055] };
+  // other, then morph smoothly into the ribbon slots with clean breathing room.
+  const PREROLL_CARD = { x: 140, w: 800, h: 293, cy: [692, 1084] };
   const PREROLL_IN = [[0, 0.3], [0.25, 0.55]];
   const portraitCanvas = document.createElement("canvas");
   portraitCanvas.width = 360;
@@ -4595,15 +5514,29 @@
       }
     }
 
-    // Name, title, skill name, then the one-sentence description.
+    // Name, title, skill name, active description & secret skill with balanced padding.
     const tx = portraitLeft ? x + 300 : x + 30;
     const tw = w - 330;
-    reelText(g, f.name, tx, top + 46, reelFitSize(g, f.name, tw, 58), f.color, "left");
-    reelText(g, String(f.kit.title || "").toUpperCase(), tx, top + 92, 24, "#94a3b8", "left", 800);
+    reelText(g, f.name, tx, top + 40, reelFitSize(g, f.name, tw, 52), f.color, "left");
+    reelText(g, String(f.kit.title || "").toUpperCase(), tx, top + 80, 22, "#94a3b8", "left", 800);
     const skill = skillTitle(f.kit);
-    reelText(g, skill, tx, top + 136, reelFitSize(g, skill, tw, 40), "#ffffff", "left");
-    const { lines, size } = wrapReelText(g, skillBlurb(f.kit), tw, 28, 3);
-    lines.forEach((ln, i) => reelText(g, ln, tx, top + 182 + i * (size + 8), size, "#e2e8f0", "left", 700));
+    reelText(g, skill, tx, top + 118, reelFitSize(g, skill, tw, 34), "#ffffff", "left");
+    const { lines, size } = wrapReelText(g, skillBlurb(f.kit), tw, 24, 2);
+    lines.forEach((ln, i) => reelText(g, ln, tx, top + 156 + i * (size + 3), size, "#f1f5f9", "left", 700));
+    const secBaseY = top + 156 + lines.length * (size + 3) + 12;
+    const badgeW = 92;
+    const badgeH = 24;
+    reelRoundRect(g, tx, secBaseY - badgeH * 0.5, badgeW, badgeH, 6);
+    g.fillStyle = "#fde047";
+    g.fill();
+    g.font = `900 15px ${REEL_FONT}`;
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.fillStyle = "#020617";
+    g.fillText("SECRET", tx + badgeW * 0.5, secBaseY + 1);
+    const secText = String(f.kit.secretShort || f.kit.awakeDesc || "");
+    const sec = wrapReelText(g, secText, tw - badgeW - 14, 22, 2, 700);
+    sec.lines.forEach((ln, i) => reelText(g, ln, tx + badgeW + 12, secBaseY + i * (sec.size + 3), sec.size, "#fef08a", "left", 800));
     g.restore();
   }
 
@@ -4635,13 +5568,13 @@
       g.save();
       g.globalAlpha = vsAlpha;
       g.beginPath();
-      g.arc(REEL_W / 2, 885, 44, 0, TWO_PI);
+      g.arc(REEL_W / 2, 888, 34, 0, TWO_PI);
       g.fillStyle = "#0f172a";
       g.fill();
-      g.lineWidth = 5;
+      g.lineWidth = 4;
       g.strokeStyle = "#fde047";
       g.stroke();
-      reelText(g, "VS", REEL_W / 2, 886, 38, "#fde047");
+      reelText(g, "VS", REEL_W / 2, 889, 32, "#fde047");
       g.restore();
     }
   }
@@ -4942,8 +5875,8 @@
   }
 
   // Live numbers under each skill card (crits, heals, damage) plus the skill's
-  // one-sentence description, so a viewer who missed the intro can still read it.
-  const REEL_STATS = { top: 1484, h: 176 };
+  // active + secret descriptions, so viewers clearly see both kits.
+  const REEL_STATS = { top: 1484, h: 278 };
 
   function drawStatsPanel(g, f, slot, o = {}) {
     const w = REEL_SLOT.w;
@@ -4951,10 +5884,11 @@
     const y = REEL_STATS.top;
     const h = REEL_STATS.h;
     const grey = Boolean(o.grey);
+    const isAwake = (f.phaseStage || 1) >= 3 || (f.overdriveTimer || 0) > 0;
     g.save();
     g.globalAlpha = clamp(o.alpha ?? 1, 0, 1);
     reelRoundRect(g, x, y, w, h, 18);
-    g.fillStyle = "rgba(2, 6, 23, 0.8)";
+    g.fillStyle = "rgba(2, 6, 23, 0.84)";
     g.fill();
     g.lineWidth = 2;
     g.strokeStyle = grey ? "rgba(148, 163, 184, 0.35)" : `rgba(${f.rgb.join(",")}, 0.55)`;
@@ -4975,18 +5909,47 @@
     stats.forEach(([label, value, at], i) => {
       const sx = x + colW * (i + 0.5);
       const hot = !grey && now - at < 450;
-      reelText(g, value, sx, y + 40, hot ? 38 : 34, grey ? "#94a3b8" : hot ? f.color : "#ffffff");
-      reelText(g, label, sx, y + 74, 18, "#94a3b8", "center", 800);
+      reelText(g, value, sx, y + 38, hot ? 38 : 34, grey ? "#94a3b8" : hot ? f.color : "#ffffff");
+      reelText(g, label, sx, y + 70, 18, "#94a3b8", "center", 800);
     });
 
     g.beginPath();
-    g.moveTo(x + 22, y + 96);
-    g.lineTo(x + w - 22, y + 96);
+    g.moveTo(x + 22, y + 90);
+    g.lineTo(x + w - 22, y + 90);
     g.lineWidth = 2;
     g.strokeStyle = "rgba(148, 163, 184, 0.25)";
     g.stroke();
-    const { lines, size } = wrapReelText(g, skillBlurb(f.kit), w - 44, 24, 2);
-    lines.forEach((ln, i) => reelText(g, ln, x + w / 2, y + 126 + i * (size + 6), size, grey ? "#64748b" : "#cbd5e1", "center", 700));
+    const { lines, size } = wrapReelText(g, skillBlurb(f.kit), w - 40, 24, 2);
+    lines.forEach((ln, i) => reelText(g, ln, x + w / 2, y + 116 + i * (size + 5), size, grey ? "#94a3b8" : "#f1f5f9", "center", 700));
+
+    // Secret Skill section directly below active skill blurb
+    g.beginPath();
+    g.moveTo(x + 22, y + 174);
+    g.lineTo(x + w - 22, y + 174);
+    g.lineWidth = 1.5;
+    g.strokeStyle = grey ? "rgba(148, 163, 184, 0.2)" : "rgba(253, 224, 71, 0.28)";
+    g.stroke();
+
+    const pillW = 140;
+    const pillH = 24;
+    const pillY = y + 183;
+    reelRoundRect(g, x + w / 2 - pillW / 2, pillY, pillW, pillH, 6);
+    g.fillStyle = grey ? "rgba(148, 163, 184, 0.25)" : isAwake ? "#fde047" : "rgba(250, 204, 21, 0.22)";
+    g.fill();
+    if (!grey && !isAwake) {
+      g.lineWidth = 1.5;
+      g.strokeStyle = "rgba(253, 224, 71, 0.55)";
+      g.stroke();
+    }
+    g.font = `900 15px ${REEL_FONT}`;
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.fillStyle = grey ? "#cbd5e1" : isAwake ? "#020617" : "#fde047";
+    g.fillText("SECRET SKILL", x + w / 2, pillY + pillH * 0.5 + 1);
+
+    const secBlur = String(f.kit.secretShort || f.kit.awakeDesc || "");
+    const sec = wrapReelText(g, secBlur, w - 36, 23, 2);
+    sec.lines.forEach((ln, i) => reelText(g, ln, x + w / 2, pillY + 42 + i * (sec.size + 4), sec.size, grey ? "#94a3b8" : isAwake ? "#fde047" : "#fef9c3", "center", 700));
     g.restore();
   }
 
@@ -5005,6 +5968,17 @@
 
     fs.forEach((f, slot) => {
       const cx = REEL_SLOT.cx[slot];
+      if (state.preroll.active) {
+        // Keep only the resting target frames visible below until preroll hands off to morph.
+        g.save();
+        g.globalAlpha = 0.3;
+        reelRoundRect(g, cx - REEL_SLOT.w / 2, REEL_SLOT.top, REEL_SLOT.w, REEL_SLOT.h, 20);
+        g.lineWidth = 3;
+        g.strokeStyle = f.color;
+        g.stroke();
+        g.restore();
+        return;
+      }
       if (t !== null && t >= land) drawStatsPanel(g, f, slot, { alpha: clamp((t - land) / 0.15, 0, 1) });
       if (t !== null && morph) {
         if (t < land) {
@@ -5097,6 +6071,18 @@
       }
       drawStatsPanel(g, f, slot, { grey: o.grey, alpha: o.alpha });
       drawSkillCard(g, f, cx, REEL_SLOT_CY, o);
+      if (firing) {
+        const rp = clamp(since / 0.28, 0, 1);
+        const pad = 28 * easeOutCubic(rp);
+        g.save();
+        g.globalCompositeOperation = "lighter";
+        g.globalAlpha = (1 - rp) * 0.85;
+        reelRoundRect(g, cx - REEL_SLOT.w / 2 - pad * 0.5, REEL_SLOT.top - pad * 0.5, REEL_SLOT.w + pad, REEL_SLOT.h + pad, 20 + pad * 0.3);
+        g.lineWidth = Math.max(2, 7 * (1 - rp));
+        g.strokeStyle = f.color;
+        g.stroke();
+        g.restore();
+      }
     });
   }
 
@@ -5115,24 +6101,27 @@
       const x1 = REEL_SLOT.cx[slot];
       const y1 = REEL_SLOT.top + 8;
       const head = p * p;
-      const tail = Math.max(0, head - 0.4);
+      const tail = Math.max(0, head - 0.45);
       const hx = lerp(x0, x1, head);
       const hy = lerp(y0, y1, head);
       g.save();
+      g.globalCompositeOperation = "lighter";
       g.lineCap = "round";
-      g.shadowColor = f.color;
-      g.shadowBlur = 24;
       g.beginPath();
       g.moveTo(lerp(x0, x1, tail), lerp(y0, y1, tail));
       g.lineTo(hx, hy);
-      g.lineWidth = 12;
+      g.lineWidth = 18;
+      g.globalAlpha = 0.45;
       g.strokeStyle = f.color;
+      g.stroke();
+      g.lineWidth = 10;
+      g.globalAlpha = 0.95;
       g.stroke();
       g.lineWidth = 4;
       g.strokeStyle = "#ffffff";
       g.stroke();
       g.beginPath();
-      g.arc(hx, hy, 13, 0, TWO_PI);
+      g.arc(hx, hy, 14, 0, TWO_PI);
       g.fillStyle = "#ffffff";
       g.fill();
       g.restore();
@@ -5144,9 +6133,9 @@
     return {
       x: Math.random() * REEL_W,
       y: scatter ? Math.random() * REEL_H : REEL_H + 10,
-      vy: 26 + Math.random() * 46,
-      r: 2.2 + Math.random() * 2.8,
-      alpha: 0.2 + Math.random() * 0.22,
+      vy: 28 + Math.random() * 52,
+      r: 2.2 + Math.random() * 3.0,
+      alpha: 0.22 + Math.random() * 0.25,
       sway: 0.6 + Math.random() * 1.2,
       phase: Math.random() * TWO_PI,
       life,
@@ -5159,9 +6148,9 @@
     const now = animNow();
     const dt = clamp((now - reelFx.last) / 1000, 0, 0.05);
     reelFx.last = now;
-    if (!reelFx.embers.length) for (let i = 0; i < 40; i++) reelFx.embers.push(newEmber(true));
+    if (!reelFx.embers.length) for (let i = 0; i < 46; i++) reelFx.embers.push(newEmber(true));
     if (dt <= 0) return;
-    const hot = state.finalShowdownTriggered && !state.finished ? 1.8 : 1;
+    const hot = state.finalShowdownTriggered && !state.finished ? 1.85 : state.domain.active && !state.finished ? 1.35 : 1;
     for (const e of reelFx.embers) {
       e.y -= e.vy * hot * dt;
       e.x += Math.sin((now / 1000) * e.sway + e.phase) * 14 * dt;
@@ -5195,6 +6184,7 @@
       if (c.life <= 0 || c.y > REEL_H + 40) reelFx.confetti.splice(i, 1);
     }
     reelFx.flashes = reelFx.flashes.filter((fl) => now - fl.at < fl.dur * 1000);
+    reelFx.rings = reelFx.rings.filter((rg) => now - rg.at < rg.dur * 1000);
     if (reelFx.stamp && now - reelFx.stamp.at >= reelFx.stamp.dur * 1000) reelFx.stamp = null;
   }
 
@@ -5202,66 +6192,64 @@
   // the arena, so they only show in the bands and margins around it.
   function drawEmbers(g) {
     const fs = state.fighters;
-    const hot = state.finalShowdownTriggered && !state.finished ? 1.5 : 1;
+    const hot = state.finalShowdownTriggered && !state.finished ? 1.55 : state.domain.active && !state.finished ? 1.25 : 1;
     g.save();
+    g.globalCompositeOperation = "lighter";
+    g.lineCap = "round";
     for (const e of reelFx.embers) {
       const f = fs[e.x < REEL_W / 2 ? 0 : 1];
       const fade = clamp(e.life / 1.2, 0, 1) * clamp((e.maxLife - e.life) / 0.8, 0, 1);
       const a = clamp(e.alpha * fade * hot, 0, 1);
-      g.fillStyle = f ? f.color : "#94a3b8";
-      g.globalAlpha = a * 0.22; // soft halo
+      const col = f ? f.color : "#94a3b8";
+      g.fillStyle = col;
+      g.globalAlpha = a * 0.25;
       g.beginPath();
-      g.arc(e.x, e.y, e.r * 2.6, 0, TWO_PI);
+      g.arc(e.x, e.y, e.r * 2.8, 0, TWO_PI);
       g.fill();
+
+      g.strokeStyle = col;
+      g.lineWidth = e.r * 1.4;
       g.globalAlpha = a;
       g.beginPath();
-      g.arc(e.x, e.y, e.r, 0, TWO_PI);
+      g.moveTo(e.x, e.y);
+      g.lineTo(e.x, e.y + e.vy * 0.14 * hot);
+      g.stroke();
+
+      g.fillStyle = "#ffffff";
+      g.globalAlpha = a * 0.7;
+      g.beginPath();
+      g.arc(e.x, e.y, e.r * 0.6, 0, TWO_PI);
       g.fill();
     }
     g.restore();
   }
 
-  // Manga speed lines converging on the action, clipped to the arena: the KO slow
-  // motion and the Force Clash. A small hash on the render clock picks the lines,
-  // so a paused frame stays still.
+  // Manga speed lines converging on the action, clipped to the arena: KO slow-mo,
+  // Force Clash, Black Flash, Guard Break, Phase Break, Overdrive, and Miracle.
   function drawSpeedLines(g) {
-    let strength = 0;
-    let fx = 0;
-    let fy = 0;
+    const now = animNow();
+    let strength = fxLeft(reelFx.speedBurst, now) * 0.82;
+    let color = reelFx.speedBurst.color || "#ffffff";
+    let fx = reelFx.speedBurst.x;
+    let fy = reelFx.speedBurst.y;
     if (state.koPending) {
       const age = (state.koDuration || 2) - state.koTimer;
-      strength = clamp(1 - age / 1.5, 0, 1);
-      [fx, fy] = arenaToReel(state.koFocus.x, state.koFocus.y);
-    } else if (state.clash.active) {
+      const koStr = clamp(1 - age / 1.5, 0, 1);
+      if (koStr >= strength) {
+        strength = koStr;
+        color = "#ffffff";
+        [fx, fy] = arenaToReel(state.koFocus.x, state.koFocus.y);
+      }
+    } else if (state.clash.active && 0.6 >= strength) {
       strength = 0.6;
+      color = "#ffffff";
       [fx, fy] = arenaToReel(state.clash.midX, state.clash.midY);
     }
     if (strength <= 0) return;
-    let seed = (Math.floor(animNow() / 45) * 7919) % 233280;
-    const rnd = () => {
-      seed = (seed * 9301 + 49297) % 233280;
-      return seed / 233280;
-    };
     g.save();
     reelRoundRect(g, REEL_ARENA.x, REEL_ARENA.y, REEL_ARENA.size, REEL_ARENA.size, 24);
     g.clip();
-    g.fillStyle = "#ffffff";
-    const n = 44;
-    const outer = 1000;
-    for (let i = 0; i < n; i++) {
-      const a = (i / n) * TWO_PI + rnd() * 0.12;
-      const inner = 250 + rnd() * 170;
-      const w = 3 + rnd() * 9;
-      const ca = Math.cos(a);
-      const sa = Math.sin(a);
-      g.beginPath();
-      g.moveTo(fx + ca * inner, fy + sa * inner);
-      g.lineTo(fx + ca * outer - sa * w, fy + sa * outer + ca * w);
-      g.lineTo(fx + ca * outer + sa * w, fy + sa * outer - ca * w);
-      g.closePath();
-      g.globalAlpha = strength * (0.12 + rnd() * 0.22);
-      g.fill();
-    }
+    drawRadialSpeedLines(g, fx, fy, strength, color, 1000, 240, 170);
     g.restore();
   }
 
@@ -5362,24 +6350,7 @@
 
   // Full-frame flashes (white pop, dark impact frame) and coloured edge glows.
   function drawFlashes(g) {
-    const now = animNow();
-    for (const fl of reelFx.flashes) {
-      const p = (now - fl.at) / (fl.dur * 1000);
-      if (p < 0 || p >= 1) continue;
-      g.save();
-      g.globalAlpha = fl.peak * (1 - p) * (1 - p);
-      if (fl.mode === "edge") {
-        const rgb = hexToRgb(fl.color).join(",");
-        const grad = g.createRadialGradient(REEL_W / 2, REEL_H / 2, 360, REEL_W / 2, REEL_H / 2, 1150);
-        grad.addColorStop(0, `rgba(${rgb}, 0)`);
-        grad.addColorStop(1, `rgba(${rgb}, 1)`);
-        g.fillStyle = grad;
-      } else {
-        g.fillStyle = fl.color;
-      }
-      g.fillRect(0, 0, REEL_W, REEL_H);
-      g.restore();
-    }
+    drawFxFlashes(g, reelFx, animNow(), REEL_W, REEL_H, 360, 1150);
   }
 
   // Colour and light for the bands nobody can read through the app UI: the top
@@ -5447,7 +6418,7 @@
     g.font = `900 ${s}px ${REEL_FONT}`;
     const w = Math.min(maxW, g.measureText(text).width + 60);
     const x = REEL_W / 2 - w / 2;
-    const y = REEL_ARENA.y + 26;
+    const y = REEL_ARENA.y + 18;
     if (scale !== 1) {
       const cy = y + (s + 34) / 2;
       g.translate(REEL_W / 2, cy);
@@ -5562,17 +6533,25 @@
     g.restore();
     drawSpeedLines(g);
 
-    // Final Showdown: the arena rim burns in both fighters' colours until the KO.
-    if (p1 && p2 && state.finalShowdownTriggered && p1.alive && p2.alive && !state.finished) {
+    // Arena rim burns during Final Showdown or Awakened Domain / Domain Clash.
+    if (p1 && p2 && !state.finished && ((state.finalShowdownTriggered && p1.alive && p2.alive) || state.domain.active)) {
       g.save();
       const rim = g.createLinearGradient(REEL_ARENA.x, 0, REEL_ARENA.x + REEL_ARENA.size, 0);
-      rim.addColorStop(0, p1.color);
-      rim.addColorStop(1, p2.color);
+      if (state.finalShowdownTriggered || state.domain.clash) {
+        rim.addColorStop(0, p1.color);
+        rim.addColorStop(1, p2.color);
+      } else {
+        const dCol = state.domain.p1Id ? p1.color : p2.color;
+        rim.addColorStop(0, dCol);
+        rim.addColorStop(1, dCol);
+      }
       reelRoundRect(g, REEL_ARENA.x - 6, REEL_ARENA.y - 6, REEL_ARENA.size + 12, REEL_ARENA.size + 12, 28);
-      g.lineWidth = 6;
+      g.lineWidth = state.finalShowdownTriggered ? 6 : 4.5;
       g.strokeStyle = rim;
-      g.shadowColor = Math.floor(animNow() / 400) % 2 === 0 ? p1.color : p2.color;
-      g.shadowBlur = 24;
+      g.shadowColor = state.finalShowdownTriggered
+        ? (Math.floor(animNow() / 400) % 2 === 0 ? p1.color : p2.color)
+        : (state.domain.p1Id ? p1.color : p2.color);
+      g.shadowBlur = state.finalShowdownTriggered ? 24 : 16;
       g.stroke();
       g.restore();
     }
@@ -5605,13 +6584,13 @@
     const preFight = !state.running && !state.finished;
     let calloutActive = false;
     if (pre) {
-      drawReelCallout(g, "WHO WINS?", "#fde047", 1, 72);
+      drawReelCallout(g, "WHO WINS?", "#fde047", 1, 64);
       calloutActive = true;
     } else if (t !== null || preFight) {
       const growIn = t !== null && !state.preroll.used;
       const scale = growIn ? 0.9 + 0.1 * easeOutCubic(clamp(t / 0.2, 0, 1)) : 1;
       const alpha = t !== null ? clamp(1 - (t - INTRO_HOOK_FADE[0]) / (INTRO_HOOK_FADE[1] - INTRO_HOOK_FADE[0]), 0, 1) : 1;
-      drawReelCallout(g, "WHO WINS?", "#fde047", alpha, 72, scale);
+      drawReelCallout(g, "WHO WINS?", "#fde047", alpha, 64, scale);
       calloutActive = true;
     } else if (!state.finished && state.secretBanner) {
       const sb = state.secretBanner;
@@ -5626,6 +6605,7 @@
     drawSkillLinks(g);
     drawSkillRibbon(g);
     drawReelPrompt(g, calloutActive);
+    drawFxRings(g, reelFx, now);
     drawConfetti(g);
     if (state.finished) drawReelResultCard(g);
     drawStamp(g);
@@ -6924,7 +7904,10 @@
         }
         if (state.koTimer <= 0) finalizeVictory();
       } else {
-        const dt = rawDt * state.simSpeed;
+        if (state.dramaSlow.timer > 0) state.dramaSlow.timer = Math.max(0, state.dramaSlow.timer - rawDt);
+        const slowFrac = state.dramaSlow.timer > 0 ? clamp(1 - state.dramaSlow.timer / Math.max(0.01, state.dramaSlow.dur), 0, 1) : 1;
+        const slowMul = state.dramaSlow.timer > 0 ? lerp(state.dramaSlow.minScale, 1.0, slowFrac * slowFrac) : 1.0;
+        const dt = rawDt * state.simSpeed * slowMul;
         if (state.hitStop > 0) {
           state.hitStop = Math.max(0, state.hitStop - rawDt);
         } else {

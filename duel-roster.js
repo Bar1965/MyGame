@@ -7,7 +7,8 @@
       skillName: "Reverse Pulse",
       skillShort: "4 Blocks: 10% Heal + Repel Orbs",
       skillDesc: "Every 4 Repel Barrier blocks: heals 10% HP (max 2x/phase) & fires Convergence + Divergence Orbs.",
-      awakeDesc: "Phase 3: Blue & Red Orbs collide into a Singularity blast.",
+      awakeDesc: "Phase 3: Blue & Red orbs collide into a Void blast, and Infinity Domain slows enemy projectiles -35%.",
+      secretShort: "Phase 3: orbs fuse into a Void blast & Domain slows enemy shots.",
       color: "#38bdf8",
       secondary: "#f43f5e",
       iconSvg: `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5" fill="currentColor"/><path d="M5 12h2M17 12h2"/></svg>`,
@@ -29,7 +30,8 @@
       skillName: "Cross Cleave",
       skillShort: "4 Strikes: Cross Cleave + Pierce",
       skillDesc: "Every 4 hits (even blocked): slashes Cross Cleave & permanently gains +8% Barrier Pierce (max 64%).",
-      awakeDesc: "Phase 3: Cleaves bypass full barriers & inflict Bleed.",
+      awakeDesc: "Phase 3: Cleaves pierce 100% of shields & inflict Bleed, and Blood Domain slices the arena every 1.8s.",
+      secretShort: "Phase 3: cleaves pierce all shields, bleed & slash the arena.",
       color: "#f43f5e",
       secondary: "#fda4af",
       iconSvg: `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 4l16 16M20 4L4 20"/></svg>`,
@@ -51,7 +53,8 @@
       skillName: "Gale Tempo",
       skillShort: "2+ Parries: Wind Slash & +5% Crit (4s CD)",
       skillDesc: "On 2+ Parry Streak: releases Wind Shock Slashes & +5% Crit Chance for 3.5s, at most once every 4s (accelerates on Parry).",
-      awakeDesc: "Phase 3: Evolves 4 Gale Blades to farm 3x Crit Overdrive.",
+      awakeDesc: "Phase 3: Evolves 4 Gale Blades to trigger 3x Crit Overdrive (+35% DMG), and Gale Domain boosts speed +15%.",
+      secretShort: "Phase 3: gains 4 blades for +15% speed & 3x Crit Overdrive.",
       // Lime, not cyan: cyan sat right next to AETHER's sky blue in every HUD element.
       color: "#a3e635",
       secondary: "#fde047",
@@ -74,7 +77,8 @@
       skillName: "Void Well",
       skillShort: "3 Hits Taken: Void Well + 40% Drain",
       skillDesc: "Every 3 hits taken: drops a pulling Void Well & empowers next Warp Strike with 40% Lifesteal.",
-      awakeDesc: "Phase 3: Void Well devours enemy projectiles before imploding.",
+      awakeDesc: "Phase 3: Void Well devours enemy projectiles before exploding, and Eclipse Domain pulls rivals inward.",
+      secretShort: "Phase 3: void well eats enemy shots & pulls rivals inward.",
       color: "#a855f7",
       secondary: "#e879f9",
       iconSvg: `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="8" stroke-dasharray="3 2"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg>`,
@@ -96,7 +100,8 @@
       skillName: "Thermal Release",
       skillShort: "6 Heat: Flares + Plasma Beam (4s CD)",
       skillDesc: "Every 6 hits, parries or body clashes: fires ricochet Solar Flares & sweeps a Heavy Plasma Beam (recharges for 4s after firing).",
-      awakeDesc: "Phase 3: Thermal builds 2x faster; Beams leave burn hazards.",
+      awakeDesc: "Phase 3: Thermal charges 2x faster, Beams inflict Burn, and Flare Domain ignites enemy wall bounces.",
+      secretShort: "Phase 3: 2x heat gain, burning beams & scorching wall bounces.",
       color: "#eab308",
       secondary: "#fb923c",
       iconSvg: `<svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor"><path d="M13 2 4 14h7l-1 8 10-12h-7Z"/></svg>`,
@@ -118,7 +123,8 @@
       skillName: "Bastion Nova",
       skillShort: "38 Blocked DMG: Bastion Nova + 12% Heal",
       skillDesc: "Heavy non-reversing core. After blocking 38 DMG: erupts Bastion Nova + heals 12% HP (max 2x/phase).",
-      awakeDesc: "Phase 3: Shields widen per clash & resist light knockback.",
+      awakeDesc: "Phase 3: Shields widen, resist light knockback, and Hex Domain negates Wall Slam while granting +6 shield.",
+      secretShort: "Phase 3: wider shields, wall-slam immunity & +6 shield.",
       color: "#fb923c",
       secondary: "#fed7aa",
       iconSvg: `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 3 5 6v6c0 4.5 3 7.8 7 9 4-1.2 7-4.5 7-9V6l-7-3Z"/></svg>`,
@@ -155,6 +161,382 @@
     { id: "thorns", name: "Thorns (18% Melee Reflect)", desc: "Reflects 18% of incoming melee damage back at attacker." },
   ];
 
+  const WEAPON_ASSET_PATHS = {
+    aether: "assets/duel/orbital.svg",
+    crimson: "assets/duel/katana.svg",
+    tempest: "assets/duel/wind-shuriken.svg",
+    abyss: "assets/duel/void-scythe.svg",
+    solar: "assets/duel/solar-trident.svg",
+    aegis: "assets/duel/energy-shield.svg",
+  };
+  const WEAPON_ASSETS = {};
+  if (typeof Image !== "undefined") {
+    Object.entries(WEAPON_ASSET_PATHS).forEach(([key, src]) => {
+      const img = new Image();
+      const entry = { el: img, ready: false };
+      img.onload = () => {
+        entry.ready = true;
+      };
+      img.src = src;
+      WEAPON_ASSETS[key] = entry;
+    });
+  }
+
+  const SPRITE_CACHE = new Map();
+
+  function getWeaponSprite(id, col, strokeCol, lightBg, ghost, boldRim = false) {
+    const asset = WEAPON_ASSETS[id];
+    if (!asset || !asset.ready || typeof document === "undefined") return null;
+    const cacheKey = `${id}|${col}|${strokeCol}|${lightBg ? 1 : 0}|${ghost ? 1 : 0}|${boldRim ? 1 : 0}`;
+    if (SPRITE_CACHE.has(cacheKey)) return SPRITE_CACHE.get(cacheKey);
+
+    const sz = 192;
+    const pad = 18;
+    const drawSz = sz - pad * 2;
+
+    const fillCan = document.createElement("canvas");
+    fillCan.width = sz;
+    fillCan.height = sz;
+    const fctx = fillCan.getContext("2d");
+    if (!fctx) return null;
+
+    fctx.drawImage(asset.el, pad, pad, drawSz, drawSz);
+    fctx.globalCompositeOperation = "source-in";
+    if (ghost) {
+      fctx.fillStyle = col;
+    } else {
+      const g = fctx.createLinearGradient(0, sz, sz, 0);
+      g.addColorStop(0, col);
+      g.addColorStop(0.62, col);
+      g.addColorStop(1, lightBg || col === "#ffffff" ? col : "#ffffff");
+      fctx.fillStyle = g;
+    }
+    fctx.fillRect(0, 0, sz, sz);
+
+    if (ghost) {
+      if (SPRITE_CACHE.size >= 96) SPRITE_CACHE.clear();
+      SPRITE_CACHE.set(cacheKey, fillCan);
+      return fillCan;
+    }
+
+    const rimCan = document.createElement("canvas");
+    rimCan.width = sz;
+    rimCan.height = sz;
+    const rctx = rimCan.getContext("2d");
+    rctx.drawImage(asset.el, pad, pad, drawSz, drawSz);
+    rctx.globalCompositeOperation = "source-in";
+    rctx.fillStyle = col === "#ffffff" ? "#38bdf8" : strokeCol;
+    rctx.fillRect(0, 0, sz, sz);
+
+    const outCan = document.createElement("canvas");
+    outCan.width = sz;
+    outCan.height = sz;
+    const octx = outCan.getContext("2d");
+    const dil = lightBg ? (boldRim ? 2.4 : 2.0) : (boldRim ? 1.7 : 1.6);
+    for (let a = 0; a < 8; a++) {
+      const ra = (a * Math.PI) / 4;
+      octx.drawImage(rimCan, Math.cos(ra) * dil, Math.sin(ra) * dil);
+    }
+    if (!lightBg) {
+      octx.shadowColor = col;
+      octx.shadowBlur = 10;
+    }
+    octx.drawImage(fillCan, 0, 0);
+    octx.shadowBlur = 0;
+    octx.drawImage(fillCan, 0, 0);
+
+    if (SPRITE_CACHE.size >= 96) SPRITE_CACHE.clear();
+    SPRITE_CACHE.set(cacheKey, outCan);
+    return outCan;
+  }
+
+  /** Draw a single archetype weapon at angle `ang` (shared between live cores and dash afterimages). */
+  function drawFighterWeapon(ctx, f, ang, opts = {}) {
+    const lightBg = Boolean(opts.lightBg);
+    const strokeCol = opts.strokeCol || "#ffffff";
+    const col = opts.col || f.color;
+    const ghost = Boolean(opts.ghost);
+    const r = f.radius;
+    const relicKind = f.relic ? f.relic.kind : f.relicKind;
+    const relicReachMul = relicKind === "giant_blade" ? 1.40 : 1.0;
+    const reach = (f.weaponReach || 48) * relicReachMul;
+    const isAwakeBlades = (f.phaseStage || 1) >= 3;
+    const isDashing = f.moveState === "dash";
+    const sweepDir = f.spinDir || 1;
+    const flash = !ghost && (f.flashTimer || 0) > 0;
+    const weaponCol = flash ? "#ffffff" : (f.overdriveTimer || 0) > 0 && !ghost ? "#fde047" : col;
+
+    ctx.save();
+    ctx.rotate(ang);
+
+    if (!ghost) {
+      // Motion slash arc behind orbiting weapons (outer glow + crisp sweep edge)
+      const arcCol = (f.overdriveTimer || 0) > 0 ? "#fde047" : col;
+      const arcR = r + reach * 0.72;
+      const arcSpan = isDashing ? 0.78 : isAwakeBlades ? 0.54 : 0.36;
+      ctx.strokeStyle = arcCol;
+      ctx.globalAlpha = isDashing ? 0.30 : isAwakeBlades ? 0.22 : 0.14;
+      ctx.lineWidth = isDashing ? 13 : isAwakeBlades ? 10 : 7;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.arc(0, 0, arcR, -sweepDir * arcSpan, 0, sweepDir < 0);
+      ctx.stroke();
+
+      ctx.globalAlpha = isDashing ? 0.65 : isAwakeBlades ? 0.48 : 0.28;
+      ctx.lineWidth = isDashing ? 5.2 : isAwakeBlades ? 3.8 : 2.5;
+      ctx.strokeStyle = isDashing ? "#ffffff" : arcCol;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+
+    if (f.id === "aether") {
+      const slot0Col = flash ? "#ffffff" : (f.overdriveTimer || 0) > 0 && !ghost ? "#fde047" : col;
+      const orbCol = ghost ? col : (opts.weaponIdx || 0) % 2 === 0 ? slot0Col : "#f43f5e";
+      const orbDist = r + reach * 0.72;
+      const orbSize = 36 * (reach / 47);
+      const sp = getWeaponSprite("aether", orbCol, strokeCol, lightBg, ghost, false);
+      if (!ghost) {
+        ctx.beginPath();
+        ctx.moveTo(r + 2, 0);
+        ctx.lineTo(orbDist - orbSize * 0.32, 0);
+        ctx.strokeStyle = strokeCol;
+        ctx.globalAlpha = 0.62;
+        ctx.lineWidth = 2.0;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(r + 4, 0);
+        ctx.lineTo(orbDist - orbSize * 0.34, 0);
+        ctx.strokeStyle = orbCol;
+        ctx.globalAlpha = 0.85;
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+      if (sp) {
+        const orbSpin = ghost ? 0 : performance.now() * 0.003 * sweepDir;
+        ctx.save();
+        ctx.translate(orbDist, 0);
+        ctx.rotate(orbSpin);
+        ctx.drawImage(sp, -orbSize * 0.5, -orbSize * 0.5, orbSize, orbSize);
+        ctx.restore();
+        if (!ghost) {
+          ctx.beginPath();
+          ctx.arc(orbDist, 0, 5.4 * (reach / 47), 0, Math.PI * 2);
+          ctx.fillStyle = "#ffffff";
+          ctx.fill();
+          ctx.lineWidth = 1.6;
+          ctx.strokeStyle = orbCol;
+          ctx.stroke();
+        }
+      } else {
+        const orbR = 9.5;
+        ctx.beginPath();
+        ctx.arc(orbDist, 0, orbR, 0, Math.PI * 2);
+        ctx.fillStyle = orbCol;
+        ctx.fill();
+        if (!ghost) {
+          ctx.lineWidth = 2;
+          ctx.strokeStyle = strokeCol;
+          ctx.stroke();
+        }
+      }
+    } else if (f.id === "crimson") {
+      const sp = getWeaponSprite("crimson", weaponCol, strokeCol, lightBg, ghost, true);
+      if (sp) {
+        const span = reach + 20;
+        const sz = span / Math.SQRT2;
+        ctx.save();
+        ctx.scale(1, sweepDir);
+        ctx.translate(r - 9, 0);
+        ctx.rotate(Math.PI / 4);
+        ctx.drawImage(sp, -sz * 0.04, -sz * 1.04, sz * 1.08, sz * 1.08);
+        ctx.restore();
+        if (!ghost) {
+          ctx.beginPath();
+          ctx.moveTo(r + 14, 0);
+          ctx.lineTo(r + reach, 0);
+          ctx.strokeStyle = isAwakeBlades ? "#fef08a" : "#ffffff";
+          ctx.globalAlpha = 0.48;
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+        }
+      } else {
+        const tipX = r + reach;
+        const baseX = r;
+        ctx.beginPath();
+        ctx.moveTo(baseX, -3);
+        ctx.quadraticCurveTo(baseX + reach * 0.55, -13, tipX, -2);
+        ctx.quadraticCurveTo(baseX + reach * 0.62, -1.5, baseX + 4, 3);
+        ctx.closePath();
+        ctx.fillStyle = weaponCol;
+        ctx.fill();
+        if (!ghost) {
+          ctx.lineWidth = 2;
+          ctx.strokeStyle = strokeCol;
+          ctx.stroke();
+        }
+      }
+    } else if (f.id === "tempest") {
+      const bloom = Math.min(7, (f.parryLocalStreak || 0) * 2.2);
+      const sp = getWeaponSprite("tempest", weaponCol, strokeCol, lightBg, ghost, true);
+      if (sp) {
+        const len = reach + 15 + bloom;
+        const h = 44 * (reach / 44);
+        ctx.save();
+        ctx.scale(1, sweepDir);
+        ctx.translate(r - 4, 0);
+        ctx.rotate(-0.22);
+        ctx.drawImage(sp, -3, -h * 0.52, len, h);
+        ctx.restore();
+      } else {
+        const cx = r + reach * 0.62 + bloom;
+        ctx.beginPath();
+        ctx.arc(cx, 0, 12, -1.35, 1.35);
+        ctx.quadraticCurveTo(cx + 2, 0, cx + Math.cos(1.35) * 12, Math.sin(1.35) * 12);
+        ctx.closePath();
+        ctx.fillStyle = weaponCol;
+        ctx.fill();
+        if (!ghost) {
+          ctx.lineWidth = 1.9;
+          ctx.strokeStyle = strokeCol;
+          ctx.stroke();
+        }
+      }
+    } else if (f.id === "abyss") {
+      const abyssCol = flash ? "#ffffff" : f.warpReady && !ghost ? "#e879f9" : weaponCol;
+      const sp = getWeaponSprite("abyss", abyssCol, strokeCol, lightBg, ghost, true);
+      if (sp) {
+        const sc = reach / 49;
+        const sz = 72 * sc;
+        ctx.save();
+        ctx.scale(1, sweepDir);
+        ctx.translate(r + reach * 0.40, 0);
+        ctx.rotate(Math.PI * 0.62);
+        ctx.drawImage(sp, -sz * 0.48, -sz * 0.51, sz, sz);
+        ctx.restore();
+      } else {
+        const tipX = r + reach;
+        const baseX = r - 1;
+        ctx.beginPath();
+        ctx.moveTo(baseX, -5);
+        ctx.lineTo(baseX + reach * 0.35, -8.5);
+        ctx.lineTo(baseX + reach * 0.45, -3.5);
+        ctx.lineTo(baseX + reach * 0.72, -6.5);
+        ctx.lineTo(tipX, 0);
+        ctx.lineTo(baseX + reach * 0.68, 5.5);
+        ctx.lineTo(baseX + reach * 0.40, 3);
+        ctx.lineTo(baseX + reach * 0.25, 7);
+        ctx.lineTo(baseX, 3);
+        ctx.closePath();
+        ctx.fillStyle = flash ? "#ffffff" : ghost ? col : "#4c1d95";
+        ctx.fill();
+        if (!ghost) {
+          ctx.lineWidth = 2.1;
+          ctx.strokeStyle = f.warpReady ? "#e879f9" : col;
+          ctx.stroke();
+        }
+      }
+    } else if (f.id === "solar") {
+      const sp = getWeaponSprite("solar", weaponCol, strokeCol, lightBg, ghost, true);
+      if (sp) {
+        const span = reach + 20;
+        const sz = span / Math.SQRT2;
+        ctx.save();
+        ctx.translate(r - 9, 0);
+        ctx.rotate(Math.PI / 4);
+        ctx.drawImage(sp, 0, -sz, sz, sz);
+        ctx.restore();
+        if (!ghost && (f.condCount || 0) > 0) {
+          const heatPct = Math.min(1, f.condCount / 6);
+          ctx.beginPath();
+          ctx.arc(r + reach * 0.44, 0, 3.2 + heatPct * 2.4, 0, Math.PI * 2);
+          ctx.fillStyle = "#fef08a";
+          ctx.globalAlpha = 0.55 + heatPct * 0.45;
+          ctx.fill();
+          ctx.globalAlpha = 1;
+        }
+      } else {
+        const tipX = r + reach + 4;
+        const baseX = r - 2;
+        ctx.beginPath();
+        ctx.moveTo(baseX, -3);
+        ctx.lineTo(baseX + reach * 0.58, -3);
+        ctx.lineTo(baseX + reach * 0.66, -7);
+        ctx.lineTo(tipX, 0);
+        ctx.lineTo(baseX + reach * 0.66, 7);
+        ctx.lineTo(baseX + reach * 0.58, 3);
+        ctx.lineTo(baseX, 3);
+        ctx.closePath();
+        ctx.fillStyle = weaponCol;
+        ctx.fill();
+        if (!ghost) {
+          ctx.lineWidth = 2;
+          ctx.strokeStyle = strokeCol;
+          ctx.stroke();
+        }
+      }
+    } else {
+      const wid = isAwakeBlades ? 0.62 : 0.44;
+      const chargePct = Math.min(1, (f.condCount || 0) / 38);
+      const shieldCol = flash ? "#ffffff" : chargePct > 0.65 && !ghost ? "#fde047" : weaponCol;
+      const arcR = r + reach * 0.52;
+      ctx.beginPath();
+      ctx.arc(0, 0, arcR, -wid, wid);
+      if (ghost) {
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 7.2;
+        ctx.lineCap = "round";
+        ctx.stroke();
+      } else {
+        ctx.strokeStyle = strokeCol;
+        ctx.lineWidth = 9.5;
+        ctx.lineCap = "round";
+        ctx.stroke();
+        ctx.strokeStyle = shieldCol;
+        ctx.lineWidth = 5.4;
+        ctx.stroke();
+      }
+      const sp = getWeaponSprite("aegis", shieldCol, strokeCol, lightBg, ghost, false);
+      if (sp) {
+        const sc = reach / 46;
+        const w = 40 * sc;
+        const h = 30 * sc;
+        ctx.save();
+        ctx.translate(arcR + 1, 0);
+        ctx.rotate(-Math.PI / 2);
+        ctx.drawImage(sp, -w * 0.5, -h * 0.5, w, h);
+        ctx.restore();
+      }
+    }
+    ctx.restore();
+  }
+
+  /** Render translucent core + blade silhouette for dash / Phantom Echo afterimages. */
+  function drawAfterimageGhost(ctx, ag, lightBg = false) {
+    const lr = Math.max(0, Math.min(1, ag.life / (ag.maxLife || 0.15)));
+    const strokeCol = lightBg ? "#0f172a" : "#ffffff";
+    ctx.save();
+    ctx.globalAlpha = ag.alpha * lr * lr;
+    ctx.translate(ag.x, ag.y);
+    ctx.scale(ag.scaleX || 1, ag.scaleY || 1);
+
+    const angles = ag.weaponAngles || [];
+    for (let w = 0; w < angles.length; w++) {
+      drawFighterWeapon(ctx, ag, angles[w], { strokeCol, col: ag.color, ghost: true, weaponIdx: w });
+    }
+
+    ctx.beginPath();
+    ctx.arc(0, 0, ag.radius * 0.94, 0, Math.PI * 2);
+    ctx.fillStyle = ag.color;
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = strokeCol;
+    ctx.globalAlpha *= 0.65;
+    ctx.stroke();
+    ctx.restore();
+  }
+
   function drawCoreFighter(ctx, f, lightBg = false) {
     const strokeCol = lightBg ? "#0f172a" : "#ffffff";
     const col = f.flashTimer > 0 ? "#ffffff" : f.color;
@@ -165,6 +547,19 @@
 
     ctx.save();
     ctx.translate(f.x + (f.renderOffsetX || 0), f.y + (f.renderOffsetY || 0));
+
+    // Soft outer ambient aura on dark canvas (lightweight radial gradient, zero shadowBlur cost)
+    if (!lightBg) {
+      const auraR = r * (isAwake ? 2.15 : 1.75);
+      const auraGrad = ctx.createRadialGradient(0, 0, r * 0.4, 0, 0, auraR);
+      const rgb = Array.isArray(f.rgb) ? f.rgb.join(",") : "148,163,184";
+      auraGrad.addColorStop(0, `rgba(${rgb}, ${f.overdriveTimer > 0 ? 0.34 : isAwake ? 0.25 : 0.16})`);
+      auraGrad.addColorStop(1, `rgba(${rgb}, 0)`);
+      ctx.fillStyle = auraGrad;
+      ctx.beginPath();
+      ctx.arc(0, 0, auraR, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
     // Overclock Relic: Phantom Echo Ghost Shadow directly behind movement vector
     if (f.relic && f.relic.kind === "phantom_echo") {
@@ -189,36 +584,53 @@
       ctx.save();
       ctx.rotate(f.dashAngle);
       ctx.strokeStyle = "#ffffff";
-      ctx.globalAlpha = 0.85;
-      ctx.lineWidth = 2.4;
+      ctx.globalAlpha = 0.90;
+      ctx.lineWidth = 2.6;
       ctx.beginPath();
-      ctx.moveTo(r + 12, -8);
-      ctx.lineTo(r + 24, 0);
-      ctx.lineTo(r + 12, 8);
+      ctx.moveTo(r + 12, -9);
+      ctx.lineTo(r + 26, 0);
+      ctx.lineTo(r + 12, 9);
       ctx.stroke();
       ctx.strokeStyle = f.color;
-      ctx.lineWidth = 1.6;
+      ctx.lineWidth = 2.0;
+      ctx.setLineDash([7, 5]);
       ctx.beginPath();
-      ctx.moveTo(r + 22, 0);
-      ctx.lineTo(r + 65, 0);
+      ctx.moveTo(r + 24, 0);
+      ctx.lineTo(r + 74, 0);
       ctx.stroke();
       ctx.restore();
     }
 
     ctx.scale(f.scaleX || 1, f.scaleY || 1);
 
-    // Awakened / Overdrive Aura Halo
+    // Awakened / Overdrive Aura Halo (+ crackling lightning spokes during 3x Crit Overdrive)
     if (isAwake || f.overcharged) {
       ctx.save();
-      const pulse = 1 + 0.08 * Math.sin(performance.now() * 0.014);
+      const pulse = 1 + 0.08 * Math.sin(now * 0.014);
       ctx.strokeStyle = f.overdriveTimer > 0 ? "#fde047" : f.phaseStage >= 3 && f.id === "aether" ? "#a855f7" : f.color;
-      ctx.globalAlpha = f.overdriveTimer > 0 ? 0.65 : 0.42;
+      ctx.globalAlpha = f.overdriveTimer > 0 ? 0.72 : 0.45;
       ctx.lineWidth = f.overdriveTimer > 0 ? 4 : 2.6;
       ctx.setLineDash([7, 5]);
       ctx.rotate((f.auraSpin || 0) * 0.7);
       ctx.beginPath();
       ctx.arc(0, 0, (r + 16) * pulse, 0, Math.PI * 2);
       ctx.stroke();
+      if ((f.overdriveTimer || 0) > 0) {
+        ctx.setLineDash([]);
+        ctx.lineWidth = 2.2;
+        ctx.strokeStyle = "#fef08a";
+        ctx.globalAlpha = 0.85;
+        for (let k = 0; k < 6; k++) {
+          const sa = (k / 6) * Math.PI * 2 + now * 0.008;
+          const r0 = r + 10;
+          const r1 = r + 24 + 5 * Math.sin(now * 0.03 + k * 2.1);
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(sa) * r0, Math.sin(sa) * r0);
+          ctx.lineTo(Math.cos(sa + 0.14) * ((r0 + r1) * 0.5), Math.sin(sa + 0.14) * ((r0 + r1) * 0.5));
+          ctx.lineTo(Math.cos(sa - 0.06) * r1, Math.sin(sa - 0.06) * r1);
+          ctx.stroke();
+        }
+      }
       ctx.restore();
     }
 
@@ -276,6 +688,65 @@
       ctx.restore();
     }
 
+    // Active Status Visuals: Crit Tempo, Knockback Resist, Bleed & Burn
+    if ((f.galeCritTimer || 0) > 0 || (f.critBuffTimer || 0) > 0) {
+      ctx.save();
+      ctx.rotate(now * 0.0085);
+      ctx.strokeStyle = (f.critBuffTimer || 0) > 0 ? "#fde047" : "#a3e635";
+      ctx.lineWidth = 2.2;
+      ctx.globalAlpha = 0.72;
+      for (let k = 0; k < 2; k++) {
+        const a0 = k * Math.PI;
+        ctx.beginPath();
+        ctx.arc(0, 0, r + 14.5, a0, a0 + 0.95);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+    if ((f.knockbackResistTimer || 0) > 0) {
+      ctx.save();
+      ctx.strokeStyle = "#e2e8f0";
+      ctx.lineWidth = 2.6;
+      ctx.globalAlpha = 0.75;
+      for (let k = 0; k < 4; k++) {
+        const a = (k * Math.PI) / 2 + Math.PI / 4;
+        ctx.beginPath();
+        ctx.arc(0, 0, r + 11.5, a - 0.18, a + 0.18);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+    if ((f.bleedTimer || 0) > 0) {
+      ctx.save();
+      const pulse = 0.55 + 0.35 * Math.sin(now * 0.018);
+      ctx.strokeStyle = "#f43f5e";
+      ctx.globalAlpha = pulse;
+      ctx.lineWidth = 2.2;
+      for (let k = 0; k < 4; k++) {
+        const a = (k * Math.PI) / 2 + now * 0.0025;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * (r + 2), Math.sin(a) * (r + 2));
+        ctx.lineTo(Math.cos(a + 0.12) * (r + 11), Math.sin(a + 0.12) * (r + 11));
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+    if ((f.burnTimer || 0) > 0) {
+      ctx.save();
+      for (let k = 0; k < 5; k++) {
+        const a = (k / 5) * Math.PI * 2 + now * 0.004;
+        const flick = ((now * 0.014 + k * 0.7) % 1);
+        const fx = Math.cos(a) * (r + 3);
+        const fy = Math.sin(a) * (r + 3) - flick * 11;
+        ctx.globalAlpha = (1 - flick) * 0.85;
+        ctx.fillStyle = k % 2 === 0 ? "#fb923c" : "#fde047";
+        ctx.beginPath();
+        ctx.arc(fx, fy, 3.6 * (1 - flick * 0.5), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
     // SOLAR Thermal Corona Gauge Ring around Core
     if (f.id === "solar" && f.condCount > 0) {
       const heatPct = Math.min(1, f.condCount / 6);
@@ -291,142 +762,8 @@
 
     // Orbiting Energy Weapons — 6 Distinct Weapon Silhouettes! (Giant Blade scales +40%)
     const angles = f.weaponAngles || [f.spinAngle || 0];
-    const relicReachMul = f.relic && f.relic.kind === "giant_blade" ? 1.40 : 1.0;
-    const reach = (f.weaponReach || 48) * relicReachMul;
-    const isAwakeBlades = f.phaseStage >= 3;
-    const isDashing = f.moveState === "dash";
-    const sweepDir = f.spinDir || 1;
-
     for (let w = 0; w < angles.length; w++) {
-      const ang = angles[w];
-      ctx.save();
-      ctx.rotate(ang);
-
-      // Motion slash arc behind orbiting weapons
-      ctx.strokeStyle = f.overdriveTimer > 0 ? "#fde047" : col;
-      ctx.globalAlpha = isDashing ? 0.52 : isAwakeBlades ? 0.40 : 0.22;
-      ctx.lineWidth = isDashing ? 8.5 : isAwakeBlades ? 6.5 : 4.5;
-      ctx.lineCap = "round";
-      ctx.beginPath();
-      ctx.arc(0, 0, r + reach * 0.72, -sweepDir * (isDashing ? 0.65 : 0.44), 0, sweepDir < 0);
-      ctx.stroke();
-      ctx.globalAlpha = 1;
-
-      if (f.id === "aether") {
-        // 1. AETHER: Twin Polarity Orbs (Blue Convergence + Red Divergence on thin orbital rails)
-        const orbCol = w % 2 === 0 ? "#38bdf8" : "#f43f5e";
-        const orbR = 9.5;
-        const orbDist = r + reach * 0.72;
-        ctx.beginPath();
-        ctx.moveTo(r + 2, 0);
-        ctx.lineTo(orbDist - orbR, 0);
-        ctx.strokeStyle = strokeCol;
-        ctx.globalAlpha = 0.55;
-        ctx.lineWidth = 1.8;
-        ctx.stroke();
-        ctx.globalAlpha = 1;
-
-        ctx.beginPath();
-        ctx.arc(orbDist, 0, orbR + 3, 0, Math.PI * 2);
-        ctx.strokeStyle = orbCol;
-        ctx.globalAlpha = 0.45;
-        ctx.lineWidth = 2;
-        ctx.stroke();
-        ctx.globalAlpha = 1;
-
-        ctx.beginPath();
-        ctx.arc(orbDist, 0, orbR, 0, Math.PI * 2);
-        ctx.fillStyle = f.flashTimer > 0 ? "#ffffff" : orbCol;
-        ctx.fill();
-        ctx.lineWidth = 2;
-        ctx.strokeStyle = strokeCol;
-        ctx.stroke();
-      } else if (f.id === "crimson") {
-        // 2. CRIMSON: Curved Twin Katana / Scythe Blades
-        const tipX = r + reach;
-        const baseX = r;
-        ctx.beginPath();
-        ctx.moveTo(baseX, -3);
-        ctx.quadraticCurveTo(baseX + reach * 0.55, -13, tipX, -2);
-        ctx.quadraticCurveTo(baseX + reach * 0.62, -1.5, baseX + 4, 3);
-        ctx.closePath();
-        ctx.fillStyle = f.flashTimer > 0 ? "#ffffff" : col;
-        ctx.fill();
-        ctx.lineWidth = 2;
-        ctx.strokeStyle = strokeCol;
-        ctx.stroke();
-      } else if (f.id === "tempest") {
-        // 3. TEMPEST: 3–4 Blooming Gale Crescent Moon Blades
-        const bloom = Math.min(8, (f.parryLocalStreak || 0) * 2.5);
-        const cx = r + reach * 0.62 + bloom;
-        ctx.beginPath();
-        ctx.arc(cx, 0, 12, -1.35, 1.35);
-        ctx.quadraticCurveTo(cx + 2, 0, cx + Math.cos(1.35) * 12, Math.sin(1.35) * 12);
-        ctx.closePath();
-        ctx.fillStyle = f.flashTimer > 0 ? "#ffffff" : col;
-        ctx.fill();
-        ctx.lineWidth = 1.9;
-        ctx.strokeStyle = strokeCol;
-        ctx.stroke();
-      } else if (f.id === "abyss") {
-        // 4. ABYSS: Jagged Void Claws / Serrated Fangs
-        const tipX = r + reach;
-        const baseX = r - 1;
-        ctx.beginPath();
-        ctx.moveTo(baseX, -5);
-        ctx.lineTo(baseX + reach * 0.35, -8.5);
-        ctx.lineTo(baseX + reach * 0.45, -3.5);
-        ctx.lineTo(baseX + reach * 0.72, -6.5);
-        ctx.lineTo(tipX, 0);
-        ctx.lineTo(baseX + reach * 0.68, 5.5);
-        ctx.lineTo(baseX + reach * 0.40, 3);
-        ctx.lineTo(baseX + reach * 0.25, 7);
-        ctx.lineTo(baseX, 3);
-        ctx.closePath();
-        ctx.fillStyle = f.flashTimer > 0 ? "#ffffff" : "#4c1d95";
-        ctx.fill();
-        ctx.lineWidth = 2.1;
-        ctx.strokeStyle = f.warpReady ? "#e879f9" : col;
-        ctx.stroke();
-      } else if (f.id === "solar") {
-        // 5. SOLAR: Radiant Plasma Spear + Bright Inner Lance Core
-        const tipX = r + reach + 4;
-        const baseX = r - 2;
-        ctx.beginPath();
-        ctx.moveTo(baseX, -3);
-        ctx.lineTo(baseX + reach * 0.58, -3);
-        ctx.lineTo(baseX + reach * 0.66, -7);
-        ctx.lineTo(tipX, 0);
-        ctx.lineTo(baseX + reach * 0.66, 7);
-        ctx.lineTo(baseX + reach * 0.58, 3);
-        ctx.lineTo(baseX, 3);
-        ctx.closePath();
-        ctx.fillStyle = f.flashTimer > 0 ? "#ffffff" : col;
-        ctx.fill();
-        ctx.lineWidth = 2;
-        ctx.strokeStyle = strokeCol;
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.moveTo(baseX + 6, 0);
-        ctx.lineTo(tipX - 6, 0);
-        ctx.strokeStyle = "#fef08a";
-        ctx.lineWidth = 2;
-        ctx.stroke();
-      } else {
-        // 6. AEGIS: Twin Heavy Bastion Arc Paddles (brighter orange-gold near 38 Nova charge!)
-        const wid = f.phaseStage >= 3 ? 0.62 : 0.44;
-        const chargePct = Math.min(1, (f.condCount || 0) / 38);
-        ctx.beginPath();
-        ctx.arc(0, 0, r + reach * 0.52, -wid, wid);
-        ctx.strokeStyle = strokeCol;
-        ctx.lineWidth = 11;
-        ctx.lineCap = "round";
-        ctx.stroke();
-        ctx.strokeStyle = chargePct > 0.65 ? "#fde047" : col;
-        ctx.lineWidth = 6.8;
-        ctx.stroke();
-      }
-      ctx.restore();
+      drawFighterWeapon(ctx, f, angles[w], { strokeCol, col, lightBg, weaponIdx: w });
     }
 
     // Core Sphere Silhouette (Final Phase / Critical HP Tremor Flicker)
@@ -932,6 +1269,7 @@
     TRAITS,
     findRivalry,
     drawCoreFighter,
+    drawAfterimageGhost,
     DuelSoundEngine,
   };
 })();
