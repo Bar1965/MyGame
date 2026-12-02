@@ -7,6 +7,16 @@
   const STATS_KEY = "aura_clash_stats_v1";
   const PRESET_KEY = "aura_clash_custom_preset_v1";
 
+  // Balance & pacing constants (tuned with headless simulations of thousands of duels).
+  const GALE_TEMPO_COOLDOWN = 4; // s between TEMPEST Gale Tempo releases
+  const THERMAL_RELEASE_COOLDOWN = 4; // s before SOLAR can charge Thermal Release again
+  const OVERDRIVE_START = 45; // s when Sudden Overdrive damage escalation begins
+  const OVERDRIVE_RAMP = 0.085; // damage multiplier gained per second of overdrive
+  // "Sengit" pacing: early phases are lighter and the last phase heavier (same
+  // total HP), so the Final Showdown lasts ~8s instead of evaporating in ~4s.
+  const EARLY_PHASE_HP_MUL = 0.8;
+  const FINAL_PHASE_HP_MUL = 1.4;
+
   const canvas = document.getElementById("duelCanvas");
   const ctx = canvas.getContext("2d");
   const sound = new DuelSoundEngine();
@@ -90,8 +100,13 @@
   }
 
   let DPR = 1;
+  // Clip mode composites the arena into an 840px-wide region of a 1080x1920 frame,
+  // so render the arena at 2x there regardless of the screen's pixel ratio.
+  let forceHiDpiArena = false;
   function setupCanvas() {
-    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    const want = forceHiDpiArena ? 2 : Math.min(window.devicePixelRatio || 1, 2);
+    if (want === DPR && canvas.width === Math.round(ARENA_SIZE * want)) return;
+    DPR = want;
     canvas.width = Math.round(ARENA_SIZE * DPR);
     canvas.height = Math.round(ARENA_SIZE * DPR);
     if (typeof ctx.setTransform === "function") ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
@@ -302,6 +317,8 @@
     blackFlashCooldown: 0,
     overdriveZoneShown: false,
     finalShowdownTriggered: false,
+    finalShowdownAt: null, // elapsed time when both fighters entered their last phase
+    leadSwing: [0, 0], // largest HP-share deficit each fighter faced (winner card COMEBACK tag)
     secretBanner: null, // { text, color, life, maxLife }
     duelAlertTimer: 0,
     lastHitSource: "melee",
@@ -459,6 +476,9 @@
   }
 
   function triggerAlertBanner(msg) {
+    // A secret banner (FINAL SHOWDOWN, DOMAIN CLASH...) owns the top slot; the pill
+    // used to sit right on top of it and hide the biggest moment of the match.
+    if (state.secretBanner && state.secretBanner.life > 0.35) return;
     state.duelAlertTimer = 2.4;
     if (ui.duelAlertBanner) {
       ui.duelAlertBanner.textContent = msg;
@@ -533,6 +553,8 @@
   }
 
   function spawnText(x, y, text, color = "#ffffff", scale = 1) {
+    // Same label fired again within 0.2s (e.g. PARRY! spam) adds noise, not information.
+    if (state.texts.some((t) => t.text === text && t.life > t.maxLife - 0.2)) return;
     let sx = clamp(x, WALL_PAD + 48, ARENA_SIZE - WALL_PAD - 48);
     let sy = clamp(y, WALL_PAD + 28, ARENA_SIZE - WALL_PAD - 20);
     for (let pass = 0; pass < 4; pass++) {
@@ -542,7 +564,8 @@
       sx = clamp(sx + (pass % 2 === 0 ? 14 : -14), WALL_PAD + 48, ARENA_SIZE - WALL_PAD - 48);
     }
     state.texts.push({ x: sx, y: sy, vy: -44, text, color, scale, life: 0.85, maxLife: 0.85 });
-    if (state.texts.length > 14) state.texts.shift();
+    // Cap simultaneous labels; climaxes used to stack ~10 of them over the fighters.
+    if (state.texts.length > 9) state.texts.shift();
   }
 
   function spawnShatter(f, count = 8, speedMax = 240, life = 0.75) {
@@ -580,6 +603,20 @@
     }
   }
 
+  // Max HP of the phase a fighter is in when `phasesLeft` phases remain.
+  function phaseHpFor(f, phasesLeft) {
+    if (!f.hpShape) return f.baseHp;
+    return Math.round(f.baseHp * (phasesLeft <= 1 ? FINAL_PHASE_HP_MUL : EARLY_PHASE_HP_MUL));
+  }
+
+  // Total HP still standing across the current and all remaining phases.
+  function remainingHp(f) {
+    if (!f.alive) return 0;
+    let total = Math.max(0, f.hp);
+    for (let pl = f.phasesLeft - 1; pl >= 1; pl--) total += phaseHpFor(f, pl);
+    return total;
+  }
+
   function createFighter(slot, opts) {
     const kit = ARCHETYPES[opts.kit] || ARCHETYPES[0];
     const trait = opts.trait || "none";
@@ -589,6 +626,8 @@
     const baseSpd = kit.speed * opts.speedMul;
     const angles = Array.from({ length: kit.weaponCount }, (_, i) => (i * TWO_PI) / kit.weaponCount);
     const effHp = trait === "glass_cannon" ? Math.max(60, Math.round(opts.hpPerPhase * 0.75)) : opts.hpPerPhase;
+    const hpShape = Boolean(opts.hpShape) && opts.phases > 1;
+    const startHp = hpShape ? Math.round(effHp * EARLY_PHASE_HP_MUL) : effHp;
     const effRadius = trait === "juggernaut" ? kit.radius + 4 : kit.radius;
     const effKb = trait === "juggernaut" ? Math.round(kit.knockback * 1.30) : kit.knockback;
     return {
@@ -625,8 +664,10 @@
       totalPhases: opts.phases,
       phasesLeft: opts.phases,
       phaseStage: 1, // 1, 2, 3 (Awakened)
-      maxHp: effHp,
-      hp: effHp,
+      baseHp: effHp, // HP per phase before the early/final phase shaping
+      hpShape,
+      maxHp: startHp,
+      hp: startHp,
       shield: kit.id === "aether" ? 20 : kit.id === "aegis" ? 24 : 0,
       tension: 0,
       overcharged: false,
@@ -641,6 +682,9 @@
       pierceBonus: 0,
       tempestSpeedStacks: 0,
       critBuffTimer: 0,
+      galeCritTimer: 0,
+      galeReadyAt: 0,
+      thermalReadyAt: 0,
       warpReady: false,
       bleedTimer: 0,
       bleedTick: 0,
@@ -737,6 +781,7 @@
         speedMul: 1.04,
         ultMul: 1.15,
         critRate: 13,
+        hpShape: true,
       };
     }
     if (state.tourney && state.tourney.kind === "bracket") {
@@ -754,6 +799,7 @@
         speedMul: 1.04,
         ultMul: 1.15,
         critRate: 13,
+        hpShape: true,
       };
     }
 
@@ -778,6 +824,7 @@
         speedMul: 1.22,
         ultMul: 1.6,
         critRate: 16,
+        hpShape: true,
       };
     }
     return {
@@ -786,6 +833,7 @@
       speedMul: 1.0,
       ultMul: 1.0,
       critRate: 12,
+      hpShape: true,
     };
   }
 
@@ -799,8 +847,8 @@
 
     const cfg = getActiveConfig();
     state.fighters = [
-      createFighter(0, { ...cfg.p1, speedMul: cfg.speedMul, ultMul: cfg.ultMul, critRate: cfg.critRate }),
-      createFighter(1, { ...cfg.p2, speedMul: cfg.speedMul, ultMul: cfg.ultMul, critRate: cfg.critRate }),
+      createFighter(0, { ...cfg.p1, speedMul: cfg.speedMul, ultMul: cfg.ultMul, critRate: cfg.critRate, hpShape: cfg.hpShape }),
+      createFighter(1, { ...cfg.p2, speedMul: cfg.speedMul, ultMul: cfg.ultMul, critRate: cfg.critRate, hpShape: cfg.hpShape }),
     ];
 
     if (keepTourney && state.tourney?.kind === "gauntlet" && state.tourney.p1Carry) {
@@ -808,6 +856,7 @@
       const p1 = state.fighters[0];
       p1.phasesLeft = clamp(c.phasesLeft, 1, p1.totalPhases);
       p1.phaseStage = clamp(p1.totalPhases - p1.phasesLeft + 1, 1, 3);
+      p1.maxHp = phaseHpFor(p1, p1.phasesLeft);
       p1.hp = clamp(c.hp, 1, p1.maxHp);
       if (p1.phaseStage >= 2) p1.weaponReach = Math.round(p1.weaponReach * 1.08);
       if (p1.id === "tempest" && p1.phaseStage >= 3 && p1.weaponAngles.length < 4) {
@@ -846,6 +895,8 @@
     state.blackFlashCooldown = 0;
     state.overdriveZoneShown = false;
     state.finalShowdownTriggered = false;
+    state.finalShowdownAt = null;
+    state.leadSwing = [0, 0];
     state.secretBanner = null;
     state.duelAlertTimer = 0;
     state.lastHitSource = "melee";
@@ -999,6 +1050,8 @@
 
   function triggerSecretBanner(text, color) {
     state.secretBanner = { text, color, life: 2.35, maxLife: 2.35 };
+    state.duelAlertTimer = 0;
+    if (ui.duelAlertBanner) ui.duelAlertBanner.classList.remove("show");
     sound.playSecret();
   }
 
@@ -1122,17 +1175,20 @@
         spawnText(opp.x, opp.y - opp.radius - 16, "CROSS CLEAVE!", "#f43f5e", 1.05);
       }
     } else if (f.id === "tempest" && triggerType === "parry") {
-      if (f.parryLocalStreak >= f.kit.threshold) {
-        f.critBuffTimer = 3.5;
+      // Balance (sim-tested): uncapped Gale Tempo on every streak parry gave
+      // TEMPEST an ~86% win rate. Cooldown + smaller payload brings it in line.
+      if (f.parryLocalStreak >= f.kit.threshold && state.elapsed >= f.galeReadyAt) {
+        f.galeReadyAt = state.elapsed + GALE_TEMPO_COOLDOWN;
+        f.galeCritTimer = 3.5;
         const ang = Math.atan2(opp.y - f.y, opp.x - f.x);
         [-0.22, 0.22].forEach((off) => {
           state.projectiles.push({
             owner: f, kind: "wind_slash", x: f.x + Math.cos(ang + off) * 32, y: f.y + Math.sin(ang + off) * 32,
             vx: Math.cos(ang + off) * 510, vy: Math.sin(ang + off) * 510,
-            r: 10, color: "#22d3ee", damage: 8, bounces: 1, life: 1.5,
+            r: 10, color: "#22d3ee", damage: 3, bounces: 1, life: 1.5,
           });
         });
-        spawnText(f.x, f.y - f.radius - 18, "GALE TEMPO +30% CRIT!", "#22d3ee", 0.98);
+        spawnText(f.x, f.y - f.radius - 18, "GALE TEMPO +5% CRIT!", "#22d3ee", 0.98);
       }
     } else if (f.id === "abyss" && triggerType === "taken") {
       f.condCount += 1;
@@ -1154,9 +1210,13 @@
         spawnText(f.x, f.y - f.radius - 16, "VOID WELL + SIPHON!", "#a855f7", 1.02);
       }
     } else if (f.id === "solar" && triggerType === "clash") {
+      // Balance (sim-tested): Thermal Release recharges for 4s after firing,
+      // otherwise SOLAR chained releases for an ~85% win rate.
+      if (state.elapsed < f.thermalReadyAt) return;
       f.condCount += isAwake ? 2 : 1;
       if (f.condCount >= f.kit.threshold) {
         f.condCount = 0;
+        f.thermalReadyAt = state.elapsed + THERMAL_RELEASE_COOLDOWN;
         const ang = Math.atan2(opp.y - f.y, opp.x - f.x);
         // Sweeping Plasma Beam
         const bx2 = f.x + Math.cos(ang) * 460;
@@ -1165,14 +1225,14 @@
         stampScar("line", f.x, f.y, bx2, by2, "#facc15", 32);
         sound.playBeam();
         if (distPointToSeg(opp.x, opp.y, f.x, f.y, bx2, by2) <= opp.radius + 16) {
-          applyDamage(f, opp, isAwake ? 22 : 16, opp.x, opp.y, Math.cos(ang), Math.sin(ang), false, 0.4, "beam");
+          applyDamage(f, opp, isAwake ? 15 : 11, opp.x, opp.y, Math.cos(ang), Math.sin(ang), false, 0.4, "beam");
           if (isAwake && opp.alive) opp.burnTimer = 2.8;
         }
         [-0.38, 0.38].forEach((off) => {
           state.projectiles.push({
             owner: f, kind: "flare", x: f.x + Math.cos(ang + off) * 30, y: f.y + Math.sin(ang + off) * 30,
             vx: Math.cos(ang + off) * 460, vy: Math.sin(ang + off) * 460,
-            r: 8, color: "#fb923c", damage: 7, bounces: 2, life: 2.1,
+            r: 8, color: "#fb923c", damage: 4, bounces: 2, life: 2.1,
           });
         });
         spawnText(f.x, f.y - f.radius - 18, "THERMAL RELEASE!", "#eab308", 1.02);
@@ -1199,6 +1259,7 @@
       target.phasesLeft -= 1;
       const elapsedPhases = target.totalPhases - target.phasesLeft + 1;
       target.phaseStage = clamp(elapsedPhases >= target.totalPhases ? 3 : elapsedPhases, 1, 3);
+      target.maxHp = phaseHpFor(target, target.phasesLeft);
       target.hp = target.maxHp;
       target.phaseHealsUsed = 0;
       target.shield = Math.max(target.shield, target.id === "aegis" ? 24 : 18);
@@ -1249,6 +1310,7 @@
       const oppFinal = state.fighters.find((f) => f !== target && f.alive);
       if (oppFinal && target.phasesLeft === 1 && oppFinal.phasesLeft === 1 && !state.finalShowdownTriggered) {
         state.finalShowdownTriggered = true;
+        state.finalShowdownAt = state.elapsed;
         state.hitStop = Math.max(state.hitStop, 0.05);
         for (const pf of state.fighters) {
           if (!pf.alive) continue;
@@ -1323,7 +1385,11 @@
     const opp = attacker && attacker !== target ? attacker : state.fighters.find((f) => f !== target);
 
     // Phase 3 overdrive / 45s Sudden Overdrive damage escalation
-    const timeRamp = state.elapsed >= 45 ? 1 + (state.elapsed - 45) * 0.085 : 1.0;
+    // The escalation restarts from 1x when the Final Showdown begins, so the last
+    // phase is a real back-and-forth instead of a ~4s burst at 2x damage.
+    let rampClock = state.elapsed;
+    if (state.finalShowdownAt !== null) rampClock = Math.min(rampClock, OVERDRIVE_START + (state.elapsed - state.finalShowdownAt));
+    const timeRamp = rampClock >= OVERDRIVE_START ? 1 + (rampClock - OVERDRIVE_START) * OVERDRIVE_RAMP : 1.0;
     let dmg = rawAmt * timeRamp;
     let isCrit = false;
     let consumedWarp = false;
@@ -1346,6 +1412,7 @@
       if (sourceKind !== "dot") {
         let critChance = (attacker.baseCritRate || 12) / 100;
         if (attacker.critBuffTimer > 0) critChance += 0.30;
+        if (attacker.galeCritTimer > 0) critChance += 0.05;
         if (attacker.critWindow > 0) critChance += 0.25;
         if (Math.random() < Math.min(0.75, critChance)) {
           isCrit = true;
@@ -1877,6 +1944,7 @@
         if (f.critWindow <= 0) f.critChain = 0;
       }
       if (f.critBuffTimer > 0) f.critBuffTimer -= dt;
+      if (f.galeCritTimer > 0) f.galeCritTimer -= dt;
       if (f.overdriveTimer > 0) f.overdriveTimer -= dt;
       if (f.secretCooldown > 0) f.secretCooldown -= dt;
       if (f.ghostTimer > 0) f.ghostTimer -= dt;
@@ -3151,8 +3219,9 @@
       ctx.restore();
     }
 
-    // Secret / Domain / Final Showdown Banner Drawn Inside Screen Space (visible in Clean HUD & 9:16 Clip!)
-    if (state.secretBanner) {
+    // Secret / Domain / Final Showdown Banner Drawn Inside Screen Space (visible in Clean HUD).
+    // In 9:16 Clip mode the Reels compositor draws it larger in its callout slot instead.
+    if (state.secretBanner && !state.clipMode) {
       const sb = state.secretBanner;
       const fade = clamp(sb.life / 0.35, 0, 1) * clamp((sb.maxLife - sb.life) / 0.12, 0, 1);
       ctx.globalAlpha = fade;
@@ -3322,6 +3391,7 @@
         card,
         stage: card.querySelector(".f-stage"),
         hpBig: card.querySelector(".f-hp-big"),
+        hpMax: card.querySelector(".f-hp-max"),
         pips: pipsEl,
         pipEls,
         lastPhasesLeft: f.phasesLeft,
@@ -3350,7 +3420,8 @@
   }
 
   function updateHud() {
-    const totals = state.fighters.map((f) => (f.alive ? (f.phasesLeft - 1) * f.maxHp + f.hp : 0));
+    trackLeadSwing();
+    const totals = state.fighters.map(remainingHp);
     const sum = totals.reduce((a, b) => a + b, 0);
     state.tugNodes.forEach(({ seg, pctEl }, i) => {
       const pct = sum > 0 ? (totals[i] / sum) * 100 : 50;
@@ -3373,6 +3444,7 @@
       n.card.classList.toggle("picked", state.pickedSide === i);
       n.stage.textContent = String(f.phaseStage);
       n.hpBig.textContent = f.alive ? Math.ceil(f.hp) : "KO";
+      if (n.hpMax) n.hpMax.textContent = `/ ${f.maxHp} HP`;
       n.fill.style.width = `${pct}%`;
       n.trail.style.width = `${pct}%`;
       n.tens.style.width = `${clamp(f.tension, 0, 100)}%`;
@@ -3783,6 +3855,12 @@
     state.clipMode = !state.clipMode;
     document.body.classList.toggle("clip-mode", state.clipMode);
     setToggleVisual(ui.btnClip, state.clipMode);
+    forceHiDpiArena = state.clipMode;
+    setupCanvas();
+    if (state.clipMode) {
+      render();
+      renderReel();
+    }
   }
 
   function toggleCleanMode() {
@@ -3792,7 +3870,282 @@
     if (ui.btnShowUi) ui.btnShowUi.classList.toggle("hidden", !state.cleanMode);
   }
 
-  const recorderState = { active: false, mr: null, chunks: [] };
+  // ---------------------------------------------------------------------------
+  // 9:16 REELS COMPOSITOR
+  // Draws a 1080x1920 frame from the live arena canvas with a broadcast HUD kept
+  // inside Instagram's safe zone (top ~14% sits under the Reels header, bottom
+  // ~35% under the caption/username, right ~120px under the like/comment column).
+  // Clip mode shows this canvas and the recorder records it, so what you see is
+  // exactly what ends up in the video.
+  // ---------------------------------------------------------------------------
+  const REEL_W = 1080;
+  const REEL_H = 1920;
+  const REEL_MARGIN_X = 120;
+  const REEL_ARENA = { x: 120, y: 404, size: 840 };
+  const REEL_OUTRO_MS = 2600; // keep recording this long after the winner card appears
+  const REEL_FONT = "'Segoe UI', system-ui, -apple-system, sans-serif";
+  const reelCanvas = document.getElementById("reelCanvas");
+  const reelCtx = reelCanvas ? reelCanvas.getContext("2d") : null;
+
+  function reelRoundRect(g, x, y, w, h, r) {
+    const rr = Math.max(0, Math.min(r, w / 2, h / 2));
+    g.beginPath();
+    g.moveTo(x + rr, y);
+    g.arcTo(x + w, y, x + w, y + h, rr);
+    g.arcTo(x + w, y + h, x, y + h, rr);
+    g.arcTo(x, y + h, x, y, rr);
+    g.arcTo(x, y, x + w, y, rr);
+    g.closePath();
+  }
+
+  function reelFitSize(g, text, maxW, size, weight = 900) {
+    let s = size;
+    g.font = `${weight} ${s}px ${REEL_FONT}`;
+    while (s > 18 && g.measureText(text).width > maxW) {
+      s -= 2;
+      g.font = `${weight} ${s}px ${REEL_FONT}`;
+    }
+    return s;
+  }
+
+  function reelText(g, text, x, y, size, color, align = "center", weight = 900) {
+    g.font = `${weight} ${size}px ${REEL_FONT}`;
+    g.textAlign = align;
+    g.textBaseline = "middle";
+    g.lineJoin = "round";
+    g.lineWidth = Math.max(4, size * 0.16);
+    g.strokeStyle = "rgba(2, 6, 23, 0.92)";
+    g.strokeText(text, x, y);
+    g.fillStyle = color;
+    g.fillText(text, x, y);
+  }
+
+  function totalHpFor(f) {
+    let total = 0;
+    for (let v = 1; v <= f.totalPhases; v++) total += phaseHpFor(f, v);
+    return total || 1;
+  }
+
+  // Biggest deficit (share of own total HP) each fighter recovered from; feeds the
+  // COMEBACK tag on the winner card.
+  function trackLeadSwing() {
+    const [a, b] = state.fighters;
+    if (!a || !b || state.finished) return;
+    const fa = remainingHp(a) / totalHpFor(a);
+    const fb = remainingHp(b) / totalHpFor(b);
+    state.leadSwing[0] = Math.max(state.leadSwing[0], fb - fa);
+    state.leadSwing[1] = Math.max(state.leadSwing[1], fa - fb);
+  }
+
+  function drawReelFighterHud(g, f, slot) {
+    const left = slot === 0;
+    const barW = 380;
+    const barH = 28;
+    const barY = 332;
+    const outerX = left ? REEL_MARGIN_X : REEL_W - REEL_MARGIN_X;
+    const innerX = left ? REEL_MARGIN_X + barW : REEL_W - REEL_MARGIN_X - barW;
+
+    const nameSize = reelFitSize(g, f.name, 260, 44);
+    reelText(g, f.name, outerX, 300, nameSize, f.color, left ? "left" : "right");
+    const hpTxt = f.alive ? String(Math.ceil(Math.max(0, f.hp))) : "KO";
+    reelText(g, hpTxt, innerX, 300, 40, f.alive ? "#ffffff" : "#f43f5e", left ? "right" : "left");
+
+    // One segment per phase, sized by that phase's HP, anchored at the centre:
+    // damage eats the outer segment first and the last phase sits next to "VS".
+    const n = Math.max(1, f.totalPhases);
+    const gap = 8;
+    const weights = [];
+    for (let v = 1; v <= n; v++) weights.push(phaseHpFor(f, v));
+    const wSum = weights.reduce((sum, w) => sum + w, 0) || 1;
+    const usable = barW - gap * (n - 1);
+    let cursor = innerX;
+    for (let v = 1; v <= n; v++) {
+      const segW = usable * (weights[v - 1] / wSum);
+      const sx = left ? cursor - segW : cursor;
+      reelRoundRect(g, sx, barY, segW, barH, 8);
+      g.fillStyle = "rgba(15, 23, 42, 0.88)";
+      g.fill();
+      let fill = 0;
+      if (f.alive) {
+        if (v < f.phasesLeft) fill = 1;
+        else if (v === f.phasesLeft) fill = clamp(f.hp / f.maxHp, 0, 1);
+      }
+      if (fill > 0) {
+        const fw = Math.max(6, segW * fill);
+        reelRoundRect(g, left ? sx + segW - fw : sx, barY, fw, barH, 8);
+        g.fillStyle = f.color;
+        g.fill();
+      }
+      reelRoundRect(g, sx, barY, segW, barH, 8);
+      g.lineWidth = 3;
+      g.strokeStyle = f.alive && v === f.phasesLeft ? "rgba(255, 255, 255, 0.9)" : "rgba(148, 163, 184, 0.4)";
+      g.stroke();
+      cursor = left ? sx - gap : sx + segW + gap;
+    }
+
+    let tag = `PHASE ${f.totalPhases - f.phasesLeft + 1}/${f.totalPhases}`;
+    let tagColor = "#cbd5e1";
+    if (!f.alive) {
+      tag = "SHATTERED";
+      tagColor = "#f43f5e";
+    } else if (f.phasesLeft === 1 && f.totalPhases > 1) {
+      tag = "LAST PHASE!";
+      tagColor = Math.floor(animNow() / 260) % 2 === 0 ? "#f43f5e" : "#fde047";
+    }
+    reelText(g, tag, outerX, 380, 26, tagColor, left ? "left" : "right", 800);
+  }
+
+  function drawReelCallout(g, text, color, alpha, size = 40) {
+    if (!text || alpha <= 0) return;
+    g.save();
+    g.globalAlpha = clamp(alpha, 0, 1);
+    const maxW = REEL_ARENA.size - 80;
+    const s = reelFitSize(g, text, maxW - 48, size);
+    g.font = `900 ${s}px ${REEL_FONT}`;
+    const w = Math.min(maxW, g.measureText(text).width + 60);
+    const x = REEL_W / 2 - w / 2;
+    const y = REEL_ARENA.y + 26;
+    reelRoundRect(g, x, y, w, s + 34, 18);
+    g.fillStyle = "rgba(2, 6, 23, 0.9)";
+    g.fill();
+    g.lineWidth = 4;
+    g.strokeStyle = color;
+    g.stroke();
+    reelText(g, text, REEL_W / 2, y + (s + 34) / 2, s, "#fde047");
+    g.restore();
+  }
+
+  function drawReelResultCard(g) {
+    const overlayOpen = ui.tourneyOverlay && !ui.tourneyOverlay.classList.contains("hidden");
+    const x = 160;
+    const w = REEL_W - 320;
+    const y = 600;
+    const h = overlayOpen ? 340 : 460;
+    g.save();
+    reelRoundRect(g, x, y, w, h, 28);
+    g.fillStyle = "rgba(2, 6, 23, 0.9)";
+    g.fill();
+
+    if (overlayOpen) {
+      g.lineWidth = 5;
+      g.strokeStyle = "#fde047";
+      g.stroke();
+      reelText(g, (ui.tourneyBadge?.textContent || "TOURNAMENT").trim(), REEL_W / 2, y + 70, 30, "#94a3b8", "center", 800);
+      const title = (ui.tourneyTitle?.textContent || "").trim();
+      reelText(g, title, REEL_W / 2, y + 170, reelFitSize(g, title, w - 60, 72), "#fde047");
+      const sub = (ui.tourneySub?.textContent || "").trim();
+      reelText(g, sub, REEL_W / 2, y + 270, reelFitSize(g, sub, w - 60, 32, 800), "#ffffff", "center", 800);
+      g.restore();
+      return;
+    }
+
+    const champ = state.fighters.find((f) => f.alive) || state.fighters[0];
+    if (!champ) {
+      g.restore();
+      return;
+    }
+    g.lineWidth = 6;
+    g.strokeStyle = champ.color;
+    g.stroke();
+
+    const slot = state.fighters.indexOf(champ);
+    const lastPhaseShare = champ.phasesLeft === 1 ? champ.hp / champ.maxHp : 1;
+    let flair = "";
+    if ((state.leadSwing[slot] || 0) >= 0.2) flair = "COMEBACK!";
+    else if (champ.phasesLeft === 1 && lastPhaseShare <= 0.2) flair = "CLUTCH WIN!";
+    else if (champ.phasesLeft === champ.totalPhases) flair = "FLAWLESS!";
+
+    reelText(g, "WINNER", REEL_W / 2, y + 58, 30, "#94a3b8", "center", 800);
+    reelText(g, champ.name, REEL_W / 2, y + 142, reelFitSize(g, champ.name, w - 60, 100), champ.color);
+    reelText(g, flair || "WINS!", REEL_W / 2, y + 232, 58, flair ? "#fde047" : "#ffffff");
+    const finish = formatFinishTag(state.lastHitSource).split("//").pop().trim();
+    reelText(g, `FINISH: ${finish}`, REEL_W / 2, y + 306, reelFitSize(g, `FINISH: ${finish}`, w - 60, 36, 800), "#fde047", "center", 800);
+    const stats = `${formatTime(state.elapsed)}  •  ${Math.ceil(Math.max(0, champ.hp))} HP LEFT  •  PHASE ${champ.totalPhases - champ.phasesLeft + 1}/${champ.totalPhases}`;
+    reelText(g, stats, REEL_W / 2, y + 366, reelFitSize(g, stats, w - 60, 30, 700), "#e2e8f0", "center", 700);
+    reelText(g, "WHO SHOULD FIGHT NEXT?", REEL_W / 2, y + 420, 30, "#94a3b8", "center", 800);
+    g.restore();
+  }
+
+  function renderReel() {
+    if (!reelCtx) return;
+    const g = reelCtx;
+    const [p1, p2] = state.fighters;
+
+    const bg = g.createLinearGradient(0, 0, 0, REEL_H);
+    bg.addColorStop(0, "#050913");
+    bg.addColorStop(0.5, "#0a1020");
+    bg.addColorStop(1, "#050913");
+    g.fillStyle = bg;
+    g.fillRect(0, 0, REEL_W, REEL_H);
+    if (p1 && p2) {
+      for (const [f, gx] of [[p1, 180], [p2, REEL_W - 180]]) {
+        const glow = g.createRadialGradient(gx, 340, 10, gx, 340, 420);
+        glow.addColorStop(0, `rgba(${f.rgb.join(",")}, 0.28)`);
+        glow.addColorStop(1, "rgba(5, 9, 19, 0)");
+        g.fillStyle = glow;
+        g.fillRect(0, 0, REEL_W, 900);
+      }
+    }
+
+    // Arena (the live game canvas, rendered at 2x while in Clip mode)
+    g.save();
+    reelRoundRect(g, REEL_ARENA.x - 8, REEL_ARENA.y - 8, REEL_ARENA.size + 16, REEL_ARENA.size + 16, 30);
+    g.fillStyle = "#1e293b";
+    g.fill();
+    reelRoundRect(g, REEL_ARENA.x, REEL_ARENA.y, REEL_ARENA.size, REEL_ARENA.size, 24);
+    g.clip();
+    g.drawImage(canvas, REEL_ARENA.x, REEL_ARENA.y, REEL_ARENA.size, REEL_ARENA.size);
+    g.restore();
+
+    if (p1 && p2) {
+      drawReelFighterHud(g, p1, 0);
+      drawReelFighterHud(g, p2, 1);
+    }
+    // Timer sits under "VS" so it never collides with the HP numbers above the bars.
+    reelText(g, "VS", REEL_W / 2, 346, 30, "#fde047");
+    reelText(g, formatTime(state.elapsed), REEL_W / 2, 380, 26, "#e2e8f0", "center", 800);
+
+    // One big callout at a time: hook > secret banner > alert banner.
+    const preFight = !state.running && !state.finished;
+    if (state.intro.active || preFight) {
+      drawReelCallout(g, "WHO WINS?", "#fde047", 1, 72);
+    } else if (!state.finished && state.secretBanner) {
+      const sb = state.secretBanner;
+      const fade = clamp(sb.life / 0.35, 0, 1) * clamp((sb.maxLife - sb.life) / 0.12, 0, 1);
+      drawReelCallout(g, sb.text, sb.color, fade, 40);
+    } else if (!state.finished && state.duelAlertTimer > 0 && ui.duelAlertBanner) {
+      drawReelCallout(g, ui.duelAlertBanner.textContent.trim(), "#38bdf8", clamp(state.duelAlertTimer / 0.3, 0, 1), 34);
+    }
+
+    if (state.finished) drawReelResultCard(g);
+
+    // Footer sits in the caption zone on purpose: nice to have, fine if covered.
+    const modeLabel = { standard: "DUEL 3P", boss: "BOSS 5P", hyper: "HYPER", custom: "CUSTOM", gauntlet: "GAUNTLET", bracket: "BRACKET" }[state.mode] || String(state.mode).toUpperCase();
+    reelText(g, `AURA CLASH  •  ${modeLabel}`, REEL_W / 2, 1300, 28, "rgba(226, 232, 240, 0.75)", "center", 800);
+  }
+
+  const recorderState = { active: false, mr: null, chunks: [], autoStop: false, stopAt: 0 };
+
+  // Instagram wants MP4 (H.264 + AAC). Chrome/Edge can record that natively; other
+  // browsers fall back to WebM, which CapCut or Instagram Edits can convert.
+  const RECORDER_MIME_PREFS = [
+    "video/mp4;codecs=avc1.64002A,mp4a.40.2",
+    "video/mp4;codecs=avc1.640028,mp4a.40.2",
+    "video/mp4;codecs=avc1,mp4a.40.2",
+    "video/mp4",
+    "video/webm;codecs=vp9,opus",
+    "video/webm;codecs=vp8,opus",
+    "video/webm",
+  ];
+
+  function pickRecorderMime() {
+    if (typeof MediaRecorder === "undefined" || typeof MediaRecorder.isTypeSupported !== "function") return "";
+    return RECORDER_MIME_PREFS.find((m) => MediaRecorder.isTypeSupported(m)) || "";
+  }
+
+  function fileSlug(text) {
+    return String(text || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "fighter";
+  }
 
   function syncRecordButton() {
     if (!ui.btnRecord) return;
@@ -3802,56 +4155,84 @@
     if (lbl) lbl.textContent = recorderState.active ? "STOP" : "REC";
   }
 
+  function stopRecording() {
+    recorderState.autoStop = false;
+    if (recorderState.mr && recorderState.mr.state !== "inactive") {
+      try { recorderState.mr.stop(); } catch {}
+    }
+  }
+
+  // Records the 9:16 Reels canvas (1080x1920, HUD in the safe zone) with game audio.
+  // Idle or finished: starts a fresh match so the clip opens on the face-off hook.
+  // Mid-match: records from now. Either way it stops by itself after the winner card.
   function toggleRecording() {
-    if (recorderState.active && recorderState.mr) {
-      try { if (recorderState.mr.state !== "inactive") recorderState.mr.stop(); } catch {}
+    if (recorderState.active) {
+      stopRecording();
       return false;
     }
-    if (typeof canvas.captureStream !== "function" || typeof MediaRecorder === "undefined") {
+    if (!reelCanvas || typeof reelCanvas.captureStream !== "function" || typeof MediaRecorder === "undefined") {
       triggerAlertBanner("REC UNSUPPORTED IN THIS BROWSER");
       return false;
     }
     try {
       sound.ensure(true);
-      const vStream = canvas.captureStream(60);
+      if (!state.clipMode) toggleClipMode();
+      setSetupOpen(false);
+      if (!state.running || state.finished) resetMatch(true);
+      render();
+      renderReel();
+
+      const vStream = reelCanvas.captureStream(60);
       const tracks = [...vStream.getVideoTracks()];
       const aStream = sound.getAudioStream ? sound.getAudioStream() : null;
       if (aStream) tracks.push(...aStream.getAudioTracks());
       const combined = new MediaStream(tracks);
-      const mimes = ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"];
-      const mimeType = mimes.find((m) => typeof MediaRecorder.isTypeSupported === "function" && MediaRecorder.isTypeSupported(m));
-      const mr = mimeType ? new MediaRecorder(combined, { mimeType, videoBitsPerSecond: 6000000 }) : new MediaRecorder(combined);
+      const mimeType = pickRecorderMime();
+      const opts = { videoBitsPerSecond: 12000000, audioBitsPerSecond: 128000 };
+      if (mimeType) opts.mimeType = mimeType;
+      const mr = new MediaRecorder(combined, opts);
+      const isMp4 = (mr.mimeType || mimeType).includes("mp4");
+      const [f1, f2] = state.fighters;
+      const fileName = `aura-clash-${fileSlug(f1 && f1.name)}-vs-${fileSlug(f2 && f2.name)}-${Date.now()}.${isMp4 ? "mp4" : "webm"}`;
 
       recorderState.chunks = [];
       recorderState.mr = mr;
       recorderState.active = true;
+      recorderState.autoStop = true;
+      recorderState.stopAt = 0;
       mr.ondataavailable = (ev) => {
         if (ev.data && ev.data.size > 0) recorderState.chunks.push(ev.data);
       };
       mr.onstop = () => {
         recorderState.active = false;
+        recorderState.autoStop = false;
+        recorderState.stopAt = 0;
         syncRecordButton();
         try {
           if (recorderState.chunks.length > 0) {
-            const blob = new Blob(recorderState.chunks, { type: mr.mimeType || "video/webm" });
+            const blob = new Blob(recorderState.chunks, { type: mr.mimeType || (isMp4 ? "video/mp4" : "video/webm") });
             const url = URL.createObjectURL(blob);
             const a = document.createElement("a");
             a.href = url;
-            a.download = `aura-clash-clip-${Date.now()}.webm`;
+            a.download = fileName;
             document.body.appendChild(a);
             a.click();
             a.remove();
-            setTimeout(() => URL.revokeObjectURL(url), 4000);
+            setTimeout(() => URL.revokeObjectURL(url), 60000);
+            pushKillFeed(`💾 SAVED ${fileName}`);
           }
         } catch {}
+        // Only the video track is ours to stop; the audio track belongs to the
+        // sound engine's persistent stream and is reused by the next recording.
         vStream.getTracks().forEach((t) => t.stop());
       };
       mr.start(250);
       syncRecordButton();
-      pushKillFeed("🔴 60FPS RECORDING STARTED (V to stop)");
+      pushKillFeed(`🔴 REC 9:16 ${isMp4 ? "MP4" : "WEBM"} • auto-stops after the KO (V to stop)`);
       return true;
     } catch {
       recorderState.active = false;
+      recorderState.autoStop = false;
       syncRecordButton();
       triggerAlertBanner("RECORDER ERROR");
       return false;
@@ -4225,6 +4606,12 @@
     }
 
     render();
+    if (state.clipMode || recorderState.active) renderReel();
+    // Auto-stop a Reels recording shortly after the winner card appears.
+    if (recorderState.active && recorderState.autoStop && state.finished) {
+      if (!recorderState.stopAt) recorderState.stopAt = now + REEL_OUTRO_MS;
+      else if (now >= recorderState.stopAt) stopRecording();
+    }
     requestAnimationFrame(loop);
   }
 

@@ -19,23 +19,30 @@ Three vanilla HTML5 Canvas physics battle arenas built for desktop play and vert
 
 ## Capture & Keyboard Shortcuts
 
-- `Space`: Start / Pause battle
+- `Space`: Start / Pause battle (after a finished duel: rematch)
 - `R`: Reset match
 - `1` / `2` / `3`: Speed (`1×` / `1.5×` / `2×`)
 - `C`: Toggle `9:16 Clip` framing
 - `H`: Toggle `Clean HUD` (hide UI controls for recording)
 - `M`: Mute / Unmute Web Audio synth
 - `K` / `L` (in `duel.html`): Trigger Secret Overdrive for P1 / P2
+- `V` (in `duel.html`): Record a Reels clip
+
+### Aura Clash Reels clips (`duel.html`)
+
+In `9:16 Clip` mode the arena is shown inside a 1080×1920 broadcast frame: names, per-phase HP bars and timer sit inside Instagram's safe zone (top 14% and bottom 35% are kept free for the Reels header and caption), with one big callout at a time and a winner card at the end.
+
+`REC` (or `V`) records exactly that frame with game audio. When no duel is running it starts a fresh one so the clip opens on the face-off hook, then stops by itself ~2.5 s after the winner card. Chrome/Edge save an `.mp4` (H.264/AAC, ready for Instagram); other browsers fall back to `.webm`. Keep the tab in front while recording, because browsers pause hidden tabs.
 
 ## Run Locally
 
-Serve the repository over any static HTTP server (for example port `3000`):
+Serve the repository over any static HTTP server (for example port `8080`):
 
 ```bash
-python -m http.server 3000
+python -m http.server 8080
 ```
 
 Then open:
-- `http://localhost:3000/index.html`
-- `http://localhost:3000/cursor.html`
-- `http://localhost:3000/duel.html`
+- `http://localhost:8080/index.html`
+- `http://localhost:8080/cursor.html`
+- `http://localhost:8080/duel.html`

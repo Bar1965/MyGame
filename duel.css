@@ -1697,34 +1697,59 @@ body.clip-mode .battle-workbench {
 body.clip-mode .capture-stage {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 7px;
-  width: 100%;
-  max-width: 430px;
-  aspect-ratio: 9 / 16;
-  max-height: calc(100dvh - 82px);
-  background: var(--bg-top);
-  border: 2px solid var(--border-strong);
-  border-radius: 20px;
-  padding: 10px;
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
-  overflow: hidden;
-}
-
-body.clip-mode .arena-container {
-  flex: 1;
-  width: 100%;
+  align-items: stretch;
+  gap: 8px;
+  width: min(430px, calc((100dvh - 150px) * 9 / 16));
   max-width: 100%;
-  min-height: 0;
+  padding: 0;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  overflow: visible;
 }
 
+/* In Clip mode the 9:16 Reels canvas IS the frame (HUD drawn inside Instagram's
+   safe zone). REC records exactly this canvas, so controls around it stay out. */
+.reel-canvas {
+  display: none;
+}
+
+body.clip-mode .reel-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 9 / 16;
+  border-radius: 18px;
+  background: #050913;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+}
+
+/* The live arena keeps rendering off-screen as the compositor's source. */
+body.clip-mode .arena-container {
+  position: fixed;
+  left: -10000px;
+  top: 0;
+  width: 580px;
+  height: 580px;
+  max-width: none;
+  pointer-events: none;
+}
+
+/* The header wraps to several rows below 1060px, so leave more room above the frame. */
+@media (max-width: 1059px) {
+  body.clip-mode .capture-stage {
+    width: min(100%, calc((100dvh - 290px) * 9 / 16));
+  }
+}
+
+/* Their information is drawn into the Reels frame instead. */
+body.clip-mode .tug-wrap,
 body.clip-mode .fighter-cards,
 body.clip-mode:not(.setup-open) .fighter-cards,
-body.clip-mode.setup-open .fighter-cards {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  width: 100%;
-  gap: 6px;
+body.clip-mode.setup-open .fighter-cards,
+body.clip-mode #winnerOverlay,
+body.clip-mode #tourneyOverlay {
+  display: none !important;
 }
 
 body.clip-mode .f-card {

@@ -80,7 +80,7 @@
             <span class="btn-label">Clean</span>
           </button>
 
-          <button type="button" id="btnRecord" class="btn-toggle btn-record" aria-pressed="false" title="Record 60fps WebM Clip (Shortcut: V)">
+          <button type="button" id="btnRecord" class="btn-toggle btn-record" aria-pressed="false" title="Record a 9:16 Reels clip (1080×1920 with HUD, MP4 in Chrome/Edge). Starts a fresh match and stops itself after the KO. Shortcut: V">
             <span class="rec-dot" aria-hidden="true"></span>
             <span class="btn-label">REC</span>
           </button>
@@ -183,6 +183,9 @@
             </div>
           </div>
         </div>
+
+        <!-- 9:16 Reels frame (Clip mode): composited from the arena; this is what REC records -->
+        <canvas id="reelCanvas" class="reel-canvas" width="1080" height="1920" aria-label="9:16 Reels preview"></canvas>
 
         <!-- Arena Bezel -->
         <div id="arenaContainer" class="arena-container">
