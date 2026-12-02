@@ -39,7 +39,8 @@ Outside the HUD only two bands stay visible under the Reels, TikTok and Shorts U
 
 - **Series strip** (top): `AURA LEAGUE S1 • EP 07`, the tournament round, the rivalry name or the mode.
 - **Skill ribbon** (under the arena): one card per fighter with its skill name, what triggers it (`4 HITS`, `3 HITS TAKEN`…) and pips that fill up. A card pulses when the skill is one trigger away, flashes when it fires (with a `×N` count), and greys out for the loser at the KO.
-- **Face-off (1.1 s)**: the HP bars fill segment by segment from `VS`, and each skill card grows out of its core, pauses in the empty lower arena and drops into the ribbon before the first dash, with panned whooshes and a lock sound. First contact still lands at ~1.2 s.
+- **Skill intro (4.5 s, `Skill Intro` toggle in Mods, on by default)**: before the face-off, a card per fighter slides in with the fighter itself, its title, skill name and a one-sentence description, under the `WHO WINS?` hook. It runs on real time and holds the simulation, so the duel that follows is identical with or without it (same seed, same result). Turn it off to compare hooks with Trial Reels.
+- **Face-off (1.1 s)**: the HUD fades in, the HP bars fill segment by segment from `VS`, and each skill card grows out of its core, pauses in the empty lower arena and drops into the ribbon before the first dash, with panned whooshes and a lock sound.
 - **One prompt line** between arena and ribbon (seconds 4–7): `CALL IT BEFORE THE KO`.
 - The rest of the empty bands only carries colour: fighter glows that pulse on phase breaks, and in the Final Showdown the arena rim burns in both colours.
 

@@ -17,6 +17,11 @@
   const EARLY_PHASE_HP_MUL = 0.8;
   const FINAL_PHASE_HP_MUL = 1.4;
 
+  // Skill intro: a real-time screen describing both fighters' skills, shown in the
+  // Reels frame before the face-off. It runs on wall-clock time and never ticks the
+  // simulation, so seeds, scanner picks and league results are unaffected.
+  const PREROLL_DUR = 4.5;
+
   // Fixed-step simulation: the duel always advances in 1/120 s ticks, whatever the
   // display refresh rate or speed setting. Together with the seeded RNG below this
   // makes a seed replay the exact same duel (scanner picks, league episodes).
@@ -179,6 +184,7 @@
     modShrink: document.getElementById("modShrink"),
     modSecrets: document.getElementById("modSecrets"),
     modPulse: document.getElementById("modPulse"),
+    modSkillIntro: document.getElementById("modSkillIntro"),
     btnShuffle: document.getElementById("btnShuffle"),
 
     liveDot: document.getElementById("liveDot"),
@@ -355,6 +361,8 @@
     scanning: false,
     scan: null, // Find Best Duel results for the current setup
     leagueEp: null, // league episode being played (index into the schedule)
+    skillIntro: true, // show the skill description screen before the face-off (Clip/REC)
+    preroll: { active: false, t: 0, dur: PREROLL_DUR, used: false },
     wallInset: WALL_PAD,
     wallFlash: 0,
     parries: 0,
@@ -986,6 +994,7 @@
       rivalry,
       drawPlayed: false,
     };
+    armPreroll(Boolean(autoStart));
     state.domain = {
       active: false,
       timer: 0,
@@ -4152,6 +4161,141 @@
     return state.intro.active ? state.intro.timer : null;
   }
 
+  // Skill intro screen (before the face-off): two cards slide in one after the
+  // other, then the screen fades into the usual face-off animation.
+  const PREROLL_CARD = { x: 140, w: 800, h: 290, cy: [715, 1055] };
+  const PREROLL_IN = [[0, 0.35], [0.55, 0.9]];
+  const PREROLL_OUT = 0.3;
+
+  // The skill intro only exists in the Reels frame, so it only runs when that frame
+  // is on screen or being recorded.
+  function armPreroll(on) {
+    const show = Boolean(on) && !HEADLESS && state.skillIntro && (state.clipMode || recorderState.active);
+    state.preroll = { active: show, t: 0, dur: PREROLL_DUR, used: show };
+  }
+
+  function playPrerollCues(t0, t1) {
+    if (HEADLESS) return;
+    const crossed = (x) => t0 < x && t1 >= x;
+    if (crossed(0.01)) sound.playIntroCue("whoosh", -0.7);
+    if (crossed(PREROLL_IN[1][0] + 0.01)) sound.playIntroCue("whoosh", 0.7);
+  }
+
+  // What the skill does, in one sentence a viewer can read in a couple of seconds.
+  function skillBlurb(kit) {
+    const n = kit.threshold;
+    switch (kit.id) {
+      case "aether": return `Every ${n} blocks: heals 10% and fires two orbs.`;
+      case "crimson": return `Every ${n} hits: a cross cleave that pierces shields.`;
+      case "tempest": return `${n} parries in a row: wind slashes and +5% crit.`;
+      case "abyss": return `Every ${n} hits taken: a void well, and the next strike drains HP.`;
+      case "solar": return `${n} heat from hits and parries: a plasma beam and flares.`;
+      case "aegis": return `After blocking ${n} damage: a nova blast and a 12% heal.`;
+      default: return String(kit.skillDesc || "");
+    }
+  }
+
+  // Word-wraps `text` into at most `maxLines` lines, shrinking the font if needed.
+  function wrapReelText(g, text, maxW, size, maxLines, weight = 700) {
+    for (let s = size; s >= 20; s -= 2) {
+      g.font = `${weight} ${s}px ${REEL_FONT}`;
+      const lines = [];
+      let line = "";
+      for (const word of String(text).split(/\s+/)) {
+        const next = line ? `${line} ${word}` : word;
+        if (line && g.measureText(next).width > maxW) {
+          lines.push(line);
+          line = word;
+        } else {
+          line = next;
+        }
+      }
+      if (line) lines.push(line);
+      if (lines.length <= maxLines) return { lines, size: s };
+    }
+    return { lines: [String(text)], size: 20 };
+  }
+
+  function drawSkillIntroCard(g, f, slot, dx, alpha) {
+    const { x, w, h } = PREROLL_CARD;
+    const cy = PREROLL_CARD.cy[slot];
+    const top = cy - h / 2;
+    const portraitLeft = slot === 0;
+    const px = portraitLeft ? x + 150 : x + w - 150;
+    g.save();
+    g.globalAlpha = clamp(alpha, 0, 1);
+    g.translate(dx, 0);
+
+    reelRoundRect(g, x, top, w, h, 26);
+    g.fillStyle = "rgba(2, 6, 23, 0.94)";
+    g.fill();
+    g.lineWidth = 5;
+    g.strokeStyle = f.color;
+    g.stroke();
+
+    // The fighter itself, weapons turning, on a soft glow in its colour.
+    const glow = g.createRadialGradient(px, cy, 10, px, cy, 150);
+    glow.addColorStop(0, `rgba(${f.rgb.join(",")}, 0.35)`);
+    glow.addColorStop(1, "rgba(2, 6, 23, 0)");
+    g.fillStyle = glow;
+    g.fillRect(px - 150, top + 6, 300, h - 12);
+    g.save();
+    g.translate(px, cy);
+    g.scale(1.6, 1.6);
+    const spin = animNow() * 0.0022 * (f.spinDir || 1);
+    drawCoreFighter(g, {
+      ...f,
+      x: 0, y: 0, renderOffsetX: 0, renderOffsetY: 0, scaleX: 1, scaleY: 1,
+      flashTimer: 0, moveState: "stalk", relic: null, critChain: 0, overdriveTimer: 0,
+      weaponAngles: f.weaponAngles.map((a) => a + spin),
+    }, false);
+    g.restore();
+
+    // Name, title, skill name, then the one-sentence description.
+    const tx = portraitLeft ? x + 300 : x + 30;
+    const tw = w - 330;
+    reelText(g, f.name, tx, top + 46, reelFitSize(g, f.name, tw, 58), f.color, "left");
+    reelText(g, String(f.kit.title || "").toUpperCase(), tx, top + 92, 24, "#94a3b8", "left", 800);
+    const skill = skillTitle(f.kit);
+    reelText(g, skill, tx, top + 136, reelFitSize(g, skill, tw, 40), "#ffffff", "left");
+    const { lines, size } = wrapReelText(g, skillBlurb(f.kit), tw, 28, 3);
+    lines.forEach((ln, i) => reelText(g, ln, tx, top + 182 + i * (size + 8), size, "#e2e8f0", "left", 700));
+    g.restore();
+  }
+
+  function drawSkillIntro(g) {
+    const pr = state.preroll;
+    const fs = state.fighters;
+    if (!pr.active || fs.length < 2) return;
+    const out = clamp((pr.dur - pr.t) / PREROLL_OUT, 0, 1);
+    g.save();
+    reelRoundRect(g, REEL_ARENA.x, REEL_ARENA.y, REEL_ARENA.size, REEL_ARENA.size, 24);
+    g.fillStyle = `rgba(2, 6, 23, ${0.72 * out})`;
+    g.fill();
+    g.restore();
+    fs.forEach((f, slot) => {
+      const [a, b] = PREROLL_IN[slot];
+      if (pr.t < a) return;
+      const p = clamp((pr.t - a) / (b - a), 0, 1);
+      const dx = (1 - easeOutCubic(p)) * (slot === 0 ? -160 : 160);
+      drawSkillIntroCard(g, f, slot, dx, Math.min(1, p * 1.5) * out);
+    });
+    const vsAlpha = clamp((pr.t - PREROLL_IN[1][0]) / 0.3, 0, 1) * out;
+    if (vsAlpha > 0) {
+      g.save();
+      g.globalAlpha = vsAlpha;
+      g.beginPath();
+      g.arc(REEL_W / 2, 885, 44, 0, TWO_PI);
+      g.fillStyle = "#0f172a";
+      g.fill();
+      g.lineWidth = 5;
+      g.strokeStyle = "#fde047";
+      g.stroke();
+      reelText(g, "VS", REEL_W / 2, 886, 38, "#fde047");
+      g.restore();
+    }
+  }
+
   // Face-off sound, keyed to the intro clock so it lines up with the cards at any
   // frame rate. Called from the sim tick; sound only, never the seeded RNG.
   function playIntroCues(t0, t1, fight = false) {
@@ -4643,25 +4787,38 @@
       g.restore();
     }
 
-    if (p1 && p2) {
-      drawReelFighterHud(g, p1, 0);
-      drawReelFighterHud(g, p2, 1);
+    // The skill intro shows its own cards; the HUD fades in with the face-off after it.
+    const pre = state.preroll.active;
+    const t = introClock();
+    const hudAlpha = pre ? 0 : state.preroll.used && t !== null ? clamp(t / 0.25, 0, 1) : 1;
+    if (hudAlpha > 0) {
+      g.save();
+      g.globalAlpha = hudAlpha;
+      if (p1 && p2) {
+        drawReelFighterHud(g, p1, 0);
+        drawReelFighterHud(g, p2, 1);
+      }
+      // Timer sits under "VS" so it never collides with the HP numbers above the bars.
+      reelText(g, "VS", REEL_W / 2, 346, 30, "#fde047");
+      reelText(g, formatTime(state.elapsed), REEL_W / 2, 380, 30, "#e2e8f0", "center", 800);
+      g.restore();
     }
-    // Timer sits under "VS" so it never collides with the HP numbers above the bars.
-    reelText(g, "VS", REEL_W / 2, 346, 30, "#fde047");
-    reelText(g, formatTime(state.elapsed), REEL_W / 2, 380, 30, "#e2e8f0", "center", 800);
     const strip = reelSeriesLabel();
     g.save();
     g.globalAlpha = 0.85;
     reelText(g, strip, REEL_W / 2, REEL_STRIP_Y, reelFitSize(g, strip, 760, 34, 800), "#94a3b8", "center", 800);
     g.restore();
+    if (pre) drawSkillIntro(g);
 
     // One big callout at a time: hook > secret banner > alert banner.
     const preFight = !state.running && !state.finished;
-    const t = introClock();
     let calloutActive = false;
-    if (t !== null || preFight) {
-      const scale = t !== null ? 0.9 + 0.1 * easeOutCubic(clamp(t / 0.2, 0, 1)) : 1;
+    if (pre) {
+      drawReelCallout(g, "WHO WINS?", "#fde047", 1, 72);
+      calloutActive = true;
+    } else if (t !== null || preFight) {
+      const growIn = t !== null && !state.preroll.used;
+      const scale = growIn ? 0.9 + 0.1 * easeOutCubic(clamp(t / 0.2, 0, 1)) : 1;
       const alpha = t !== null ? clamp(1 - (t - INTRO_HOOK_FADE[0]) / (INTRO_HOOK_FADE[1] - INTRO_HOOK_FADE[0]), 0, 1) : 1;
       drawReelCallout(g, "WHO WINS?", "#fde047", alpha, 72, scale);
       calloutActive = true;
@@ -4909,6 +5066,12 @@
   bindMod(ui.modShrink, "shrink");
   bindMod(ui.modSecrets, "secrets");
   bindMod(ui.modPulse, "pulse");
+  // Presentation only (no effect on the match), so toggling it never resets anything.
+  ui.modSkillIntro?.addEventListener("click", () => {
+    state.skillIntro = !state.skillIntro;
+    setToggleVisual(ui.modSkillIntro, state.skillIntro);
+    if (!state.skillIntro) state.preroll.active = false;
+  });
 
   ui.btnShuffle?.addEventListener("click", () => {
     const a = Math.floor(Math.random() * ARCHETYPES.length);
@@ -4954,6 +5117,7 @@
         state.intro.active = true;
         state.intro.timer = 0;
         state.intro.drawPlayed = false;
+        armPreroll(true);
       }
     }
     syncTransport();
@@ -5636,8 +5800,9 @@
       })),
     }),
     setSpeed: (s) => { state.simSpeed = s; },
-    // Advances the match by whole fixed ticks (sim tools, QA).
+    // Advances the match by whole fixed ticks (sim tools, QA). Skips the skill intro.
     stepFixed: (sec) => {
+      state.preroll.active = false;
       const steps = Math.max(1, Math.round(sec / FIXED_DT));
       for (let i = 0; i < steps; i++) {
         if (state.koPending || state.finished) break;
@@ -5646,6 +5811,13 @@
       }
       if (state.koPending) finalizeVictory();
       updateHud();
+    },
+    // Jumps the skill intro to `t` seconds (QA screenshots).
+    prerollTo: (t) => {
+      if (!state.preroll.used) return false;
+      state.preroll.t = t;
+      state.preroll.active = t < state.preroll.dur;
+      return true;
     },
     // Runs one real-time frame of `rawDt` seconds through the live driver (no drawing),
     // used to check that any frame pacing replays a seed exactly.
@@ -5724,7 +5896,14 @@
     sound.stepPulse(rawDt, pulseIntensity);
 
     if (state.running && !state.paused && !state.finished) {
-      if (state.koPending) {
+      if (state.preroll.active) {
+        // Skill intro on wall-clock time (readable at any speed setting); the
+        // simulation waits, so the match itself is identical with or without it.
+        const p0 = state.preroll.t;
+        state.preroll.t += rawDt;
+        playPrerollCues(p0, state.preroll.t);
+        if (state.preroll.t >= state.preroll.dur) state.preroll.active = false;
+      } else if (state.koPending) {
         state.koTimer -= rawDt;
         const prog = 1 - clamp(state.koTimer / (state.koDuration || 2.0), 0, 1);
         const slowDt = rawDt * state.simSpeed * (0.16 + 0.44 * prog * prog);
