@@ -8,3 +8,7 @@ All vector silhouettes in `assets/duel/` are adapted from [Game-Icons.net](https
 - `void-scythe.svg` — Adapted from [Reaper Scythe](https://game-icons.net/1x1/lorc/reaper-scythe.html) by **Lorc** (CC BY 3.0)
 - `solar-trident.svg` — [Magic Trident](https://game-icons.net/1x1/delapouite/magic-trident.html) by **Delapouite** (CC BY 3.0)
 - `energy-shield.svg` — [Energy Shield](https://game-icons.net/1x1/lorc/energy-shield.html) by **Lorc** (CC BY 3.0)
+
+The game draws these silhouettes from the same path data, embedded in `duel-roster.js` (`WEAPON_PATH_DATA`), so the arena canvas stays recordable when `duel.html` is opened straight from disk. If you edit an `.svg` here, copy its `d` attribute there too.
+
+Clips that show the weapons need the attribution as well, for example in the post caption: `Weapon icons: game-icons.net (Lorc, Delapouite, DarkZaitzev), CC BY 3.0`.
