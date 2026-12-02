@@ -44,6 +44,7 @@
           <button type="button" class="seg-btn" data-mode="hyper">Hyper</button>
           <button type="button" class="seg-btn" data-mode="gauntlet">Gauntlet</button>
           <button type="button" class="seg-btn" data-mode="bracket">Bracket</button>
+          <button type="button" class="seg-btn" data-mode="league" title="Aura League: a season of numbered episodes with a standings table">League</button>
           <button type="button" class="seg-btn" data-mode="custom">Custom</button>
         </div>
 
@@ -156,6 +157,7 @@
               <span id="matchTimer">00:00</span>
             </div>
             <div id="parryPill" class="clash-pill">0 Parries • 0 Clashes</div>
+            <button type="button" id="seedPill" class="seed-pill" title="This match's seed. Click to lock it and replay this exact duel.">🎲 #000000</button>
             <div id="predictPill" class="predict-pill hidden" title="Winner Prediction Score">0/0 Picks</div>
           </div>
 
@@ -248,6 +250,7 @@
               <div id="introTabGroup" class="segmented">
                 <button type="button" class="seg-btn active" data-tab="roster">Matchup</button>
                 <button type="button" class="seg-btn" data-tab="custom">Custom</button>
+                <button type="button" class="seg-btn" data-tab="league">League</button>
                 <button type="button" class="seg-btn" data-tab="history">History</button>
               </div>
               <button type="button" id="btnCloseReady" class="modal-close-btn" aria-label="Hide setup panel" title="Hide Setup (Esc)">×</button>
@@ -275,6 +278,15 @@
                   </div>
                   <div id="duelP2Pills" class="duel-pills"></div>
                 </div>
+              </div>
+
+              <div class="scan-box" aria-labelledby="scanTitle">
+                <div class="scan-head">
+                  <strong id="scanTitle">🎬 Find Best Duel</strong>
+                  <button type="button" id="btnScan" class="btn-primary small-btn">Scan 30 duels</button>
+                </div>
+                <p id="scanStatus" class="scan-status">Simulates this matchup off-screen and locks the most dramatic duel.</p>
+                <div id="scanResults" class="scan-results"></div>
               </div>
 
               <p class="predict-hint">Select P1 &amp; P2 archetypes above or inspect each core's active threshold skill &amp; Phase 3 awakening below.</p>
@@ -402,7 +414,22 @@
             </div>
           </div>
 
-          <!-- TAB 3: History -->
+          <!-- TAB 3: Aura League -->
+          <div id="introLeagueView" class="league-view hidden">
+            <div class="ready-body">
+              <h2 id="leagueTitle">Aura League • Season 1</h2>
+              <p class="predict-hint">Every core meets every other core once (15 episodes), then semifinals 1v4 and 2v3 and a final. Each episode plays its own fixed seed and only its first result counts, so you can re-record an episode and get the same duel.</p>
+              <div id="leagueTable" class="league-table"></div>
+              <p id="leagueNext" class="league-next"></p>
+              <div id="leagueEpisodes" class="league-episodes"></div>
+            </div>
+            <div class="modal-actions ready-footer">
+              <button type="button" id="btnLeagueReset" class="btn-secondary">New Season</button>
+              <button type="button" id="btnLeaguePlay" class="btn-primary">▶ LOAD NEXT EPISODE</button>
+            </div>
+          </div>
+
+          <!-- TAB 4: History -->
           <div id="introHistoryView" class="history-view hidden">
             <div class="ready-body">
               <h2>Duel History &amp; Stats</h2>

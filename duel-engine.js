@@ -17,6 +17,40 @@
   const EARLY_PHASE_HP_MUL = 0.8;
   const FINAL_PHASE_HP_MUL = 1.4;
 
+  // Fixed-step simulation: the duel always advances in 1/120 s ticks, whatever the
+  // display refresh rate or speed setting. Together with the seeded RNG below this
+  // makes a seed replay the exact same duel (scanner picks, league episodes).
+  const FIXED_DT = 1 / 120;
+  const MAX_TICKS_PER_FRAME = 24;
+
+  // Seeded RNG (mulberry32) for every random roll that can change a match: AI
+  // timing, crits, clash rolls, orb drops, relics. Visual-only randomness
+  // (particles, shake, scars) keeps Math.random so it never shifts the sequence.
+  let rngState = 1;
+  function seedRng(seed) {
+    rngState = (Number(seed) >>> 0) || 1;
+  }
+  function rng() {
+    rngState = (rngState + 0x6d2b79f5) >>> 0;
+    let t = rngState;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
+  // Seeds are 6-digit numbers so they are easy to read, note down and type.
+  function randomSeed() {
+    return 1 + Math.floor(Math.random() * 999999);
+  }
+  function seedFromText(text) {
+    let h = 2166136261;
+    for (const ch of String(text)) h = Math.imul(h ^ ch.codePointAt(0), 16777619) >>> 0;
+    return 1 + (h % 999999);
+  }
+
+  // Off-screen simulation (Find Best Duel scanner): skips particles, text, sound
+  // and DOM work. Gameplay code runs unchanged.
+  let HEADLESS = false;
+
   const canvas = document.getElementById("duelCanvas");
   const ctx = canvas.getContext("2d");
   const sound = new DuelSoundEngine();
@@ -32,6 +66,7 @@
   }
 
   function stampScar(kind, x1, y1, x2, y2, color, radius = 48) {
+    if (HEADLESS) return;
     scarCtx.save();
     scarCtx.beginPath();
     scarCtx.rect(WALL_PAD + 2, WALL_PAD + 2, ARENA_SIZE - WALL_PAD * 2 - 4, ARENA_SIZE - WALL_PAD * 2 - 4);
@@ -220,6 +255,19 @@
     tourneyTitle: document.getElementById("tourneyTitle"),
     tourneySub: document.getElementById("tourneySub"),
     tourneyBracketGrid: document.getElementById("tourneyBracketGrid"),
+
+    // Seeds, Find Best Duel & League
+    seedPill: document.getElementById("seedPill"),
+    btnScan: document.getElementById("btnScan"),
+    scanStatus: document.getElementById("scanStatus"),
+    scanResults: document.getElementById("scanResults"),
+    introLeagueView: document.getElementById("introLeagueView"),
+    leagueTitle: document.getElementById("leagueTitle"),
+    leagueTable: document.getElementById("leagueTable"),
+    leagueNext: document.getElementById("leagueNext"),
+    leagueEpisodes: document.getElementById("leagueEpisodes"),
+    btnLeaguePlay: document.getElementById("btnLeaguePlay"),
+    btnLeagueReset: document.getElementById("btnLeagueReset"),
   };
 
   function defaultCustomConfig() {
@@ -300,6 +348,13 @@
     wonSplash: null,
 
     elapsed: 0,
+    stepAcc: 0, // sim time not yet consumed by fixed ticks
+    seed: 0, // seed of the current match
+    lockedSeed: null, // when set, every reset / rematch / REC replays this seed
+    lockKey: "", // setup the locked seed belongs to; changing the setup unlocks it
+    scanning: false,
+    scan: null, // Find Best Duel results for the current setup
+    leagueEp: null, // league episode being played (index into the schedule)
     wallInset: WALL_PAD,
     wallFlash: 0,
     parries: 0,
@@ -459,13 +514,14 @@
   }
 
   function pushKillFeed(text) {
+    if (HEADLESS) return;
     state.killFeedItems.push({ text, life: 3.1 });
     if (state.killFeedItems.length > 4) state.killFeedItems.shift();
     renderKillFeed();
   }
 
   function renderKillFeed() {
-    if (!ui.killFeed) return;
+    if (HEADLESS || !ui.killFeed) return;
     ui.killFeed.innerHTML = "";
     for (let i = state.killFeedItems.length - 1; i >= 0; i--) {
       const div = document.createElement("div");
@@ -478,7 +534,7 @@
   function triggerAlertBanner(msg) {
     // A secret banner (FINAL SHOWDOWN, DOMAIN CLASH...) owns the top slot; the pill
     // used to sit right on top of it and hide the biggest moment of the match.
-    if (state.secretBanner && state.secretBanner.life > 0.35) return;
+    if (HEADLESS || (state.secretBanner && state.secretBanner.life > 0.35)) return;
     state.duelAlertTimer = 2.4;
     if (ui.duelAlertBanner) {
       ui.duelAlertBanner.textContent = msg;
@@ -488,7 +544,7 @@
 
   let vigTimer = null;
   function flashVignette(rgbStr) {
-    if (!ui.hitVignette) return;
+    if (HEADLESS || !ui.hitVignette) return;
     ui.hitVignette.style.boxShadow = `inset 0 0 60px rgba(${rgbStr}, 0.55)`;
     ui.hitVignette.style.opacity = "1";
     clearTimeout(vigTimer);
@@ -498,11 +554,13 @@
   }
 
   function triggerShake(intensity = 6, duration = 0.14) {
+    if (HEADLESS) return;
     state.shakeIntensity = Math.max(state.shakeIntensity, intensity);
     state.shakeTime = Math.max(state.shakeTime, duration);
   }
 
   function spawnParticles(x, y, color, count = 10, speed = 280, streak = true, dirAngle = null, spread = Math.PI) {
+    if (HEADLESS) return;
     for (let i = 0; i < count; i++) {
       const ang = dirAngle !== null ? dirAngle + (Math.random() - 0.5) * 2 * spread : Math.random() * TWO_PI;
       const spd = (0.45 + Math.random() * 0.9) * speed;
@@ -522,6 +580,7 @@
   }
 
   function spawnImpact(x, y, color, radius = 34, rays = 8, dirAngle = null) {
+    if (HEADLESS) return;
     state.impacts.push({
       x, y, color, radius, rays,
       rot: dirAngle !== null ? dirAngle : Math.random() * TWO_PI,
@@ -532,12 +591,13 @@
   }
 
   function spawnRipple(x, y, color, maxR = 36) {
+    if (HEADLESS) return;
     state.ripples.push({ x, y, r: 8, maxR, color, life: 0.25, maxLife: 0.25 });
     if (state.ripples.length > 24) state.ripples.shift();
   }
 
   function spawnAfterimage(f, alpha = 0.24) {
-    if (!f || !f.alive) return;
+    if (HEADLESS || !f || !f.alive) return;
     state.afterimages.push({
       x: f.x, y: f.y,
       color: f.overdriveTimer > 0 ? "#fde047" : f.color,
@@ -553,6 +613,7 @@
   }
 
   function spawnText(x, y, text, color = "#ffffff", scale = 1) {
+    if (HEADLESS) return;
     // Same label fired again within 0.2s (e.g. PARRY! spam) adds noise, not information.
     if (state.texts.some((t) => t.text === text && t.life > t.maxLife - 0.2)) return;
     let sx = clamp(x, WALL_PAD + 48, ARENA_SIZE - WALL_PAD - 48);
@@ -569,6 +630,7 @@
   }
 
   function spawnShatter(f, count = 8, speedMax = 240, life = 0.75) {
+    if (HEADLESS) return;
     const baseRot = Math.random() * TWO_PI;
     state.shatterCracks.push({
       x: f.x, y: f.y, r: f.radius * 1.4,
@@ -700,8 +762,8 @@
 
       // Movement State Machine & Kinetic Combat
       moveState: "stalk",
-      moveTimer: 0.75 + Math.random() * 0.55,
-      strafeDir: Math.random() < 0.5 ? 1 : -1,
+      moveTimer: 0.75 + rng() * 0.55,
+      strafeDir: rng() < 0.5 ? 1 : -1,
       dashAngle: 0,
       spinBoostTimer: 0,
       knockedTimer: 0,
@@ -837,13 +899,20 @@
     };
   }
 
-  function resetMatch(autoStart = false, keepTourney = false) {
+  function resetMatch(autoStart = false, keepTourney = false, seedOverride = null) {
     if (state.tourneyTimerId) {
       clearTimeout(state.tourneyTimerId);
       state.tourneyTimerId = null;
     }
     if (ui.tourneyOverlay) ui.tourneyOverlay.classList.add("hidden");
     if (!keepTourney) initTourneyState();
+
+    // A locked seed only belongs to the setup it was found with; any change to the
+    // fighters, mode, map or rules makes it a different duel, so drop the lock.
+    if (!HEADLESS && state.lockedSeed !== null && state.lockKey !== setupKey()) unlockSeed(false);
+    state.seed = seedOverride ?? state.lockedSeed ?? randomSeed();
+    seedRng(state.seed);
+    state.stepAcc = 0;
 
     const cfg = getActiveConfig();
     state.fighters = [
@@ -887,7 +956,7 @@
     state.blackFlashes = 0;
     state.orbTimer = 4.2;
     state.relicSpawnedCount = 0;
-    state.relicTriggerTime = 18 + Math.random() * 8;
+    state.relicTriggerTime = 18 + rng() * 8;
     state.hitStop = 0;
     state.shakeTime = 0;
     state.shakeIntensity = 0;
@@ -963,18 +1032,23 @@
     buildScoreCards();
     updateHud();
     syncTransport();
+    syncSeedUi();
   }
 
   function syncTransport() {
+    if (HEADLESS) return;
     const live = state.running && !state.finished;
+    // Director buttons (and K/L) change the outcome, so a locked seed (scanner pick
+    // or league episode) disables them to keep the replay exact.
+    const locked = state.lockedSeed !== null;
     if (ui.btnStart) ui.btnStart.disabled = state.running;
     if (ui.btnPause) {
       ui.btnPause.disabled = !live;
       ui.btnPause.innerHTML = state.paused ? SVG_PLAY : SVG_PAUSE;
       ui.btnPause.setAttribute("aria-label", state.paused ? "Resume battle" : "Pause battle");
     }
-    if (ui.btnForceClash) ui.btnForceClash.disabled = !live || state.clash.active || state.koPending;
-    if (ui.btnSpawnOrb) ui.btnSpawnOrb.disabled = !live || state.koPending;
+    if (ui.btnForceClash) ui.btnForceClash.disabled = !live || locked || state.clash.active || state.koPending;
+    if (ui.btnSpawnOrb) ui.btnSpawnOrb.disabled = !live || locked || state.koPending;
     if (ui.liveDot) ui.liveDot.classList.toggle("active", live && !state.paused);
   }
 
@@ -1017,6 +1091,7 @@
   }
 
   function spawnImpactBolts(x, y, count = 10) {
+    if (HEADLESS) return;
     state.impactBoltSeeds = Array.from({ length: count }, (_, k) => ({
       ang: (k * TWO_PI) / count + (Math.random() - 0.5) * 0.35,
       len: 125 + Math.random() * 145,
@@ -1049,6 +1124,7 @@
   }
 
   function triggerSecretBanner(text, color) {
+    if (HEADLESS) return;
     state.secretBanner = { text, color, life: 2.35, maxLife: 2.35 };
     state.duelAlertTimer = 0;
     if (ui.duelAlertBanner) ui.duelAlertBanner.classList.remove("show");
@@ -1169,7 +1245,7 @@
         stampScar("line", cx1, cy1, cx2, cy2, "#f43f5e", 22);
         stampScar("line", dx1, dy1, dx2, dy2, "#fda4af", 18);
         sound.playBeam();
-        const cleaveDmg = isAwake ? 20 : 15;
+        const cleaveDmg = isAwake ? 22 : 17;
         applyDamage(f, opp, cleaveDmg, opp.x, opp.y, opp.x - f.x, opp.y - f.y, false, isAwake ? 1.0 : f.pierceBonus, "cleave");
         if (isAwake && opp.alive) opp.bleedTimer = 3.0;
         spawnText(opp.x, opp.y - opp.radius - 16, "CROSS CLEAVE!", "#f43f5e", 1.05);
@@ -1253,7 +1329,8 @@
   }
 
   function handlePhaseBreak(target, attacker) {
-    if (!target.alive) return;
+    // Once one fighter is down the match is decided; nothing else may shatter.
+    if (!target.alive || state.koPending || state.finished) return;
     if (target.phasesLeft > 1) {
       // Phase Shatter Transition (Overkill excess capped cleanly!)
       target.phasesLeft -= 1;
@@ -1406,7 +1483,7 @@
         attacker.warpReady = false;
         attacker.warpBlinked = false;
         consumedWarp = true;
-        dmg *= 1.60;
+        dmg *= 1.75;
       }
 
       if (sourceKind !== "dot") {
@@ -1414,7 +1491,7 @@
         if (attacker.critBuffTimer > 0) critChance += 0.30;
         if (attacker.galeCritTimer > 0) critChance += 0.05;
         if (attacker.critWindow > 0) critChance += 0.25;
-        if (Math.random() < Math.min(0.75, critChance)) {
+        if (rng() < Math.min(0.75, critChance)) {
           isCrit = true;
           dmg *= 1.65;
           attacker.critsLanded += 1;
@@ -1449,6 +1526,9 @@
         }
       }
     }
+    // A block can fire a counter (AEGIS Bastion Nova) that knocks out the attacker
+    // mid-hit; the rest of this hit must not land, or both cores would shatter.
+    if (state.koPending || state.finished) return;
 
     // ABYSS Warp Strike 40% Lifesteal (bonus +60% damage applied above)
     if (consumedWarp) {
@@ -1466,7 +1546,7 @@
       sourceKind !== "clash" &&
       target.hp - hpDmg <= 0
     ) {
-      if (Math.random() < 0.20) {
+      if (rng() < 0.20) {
         target.miracleUsed = true;
         target.secretsTriggered += 1;
         target.hp = Math.max(1, Math.round(target.maxHp * 0.15));
@@ -1523,7 +1603,7 @@
       }
     }
 
-    if (isMelee && target.trait === "thorns" && attacker && attacker !== target && hpDmg > 0 && attacker.alive && sourceKind !== "thorns") {
+    if (isMelee && target.trait === "thorns" && attacker && attacker !== target && hpDmg > 0 && attacker.alive && target.hp > 0 && sourceKind !== "thorns") {
       applyDamage(target, attacker, Math.max(1, Math.round(hpDmg * 0.18)), attacker.x, attacker.y, attacker.x - target.x, attacker.y - target.y, false, 0.5, "thorns");
     }
 
@@ -1600,7 +1680,7 @@
     cl.active = true;
     cl.timer = 0;
     cl.duration = 2.2;
-    cl.balance = (Math.random() - 0.5) * 0.25;
+    cl.balance = (rng() - 0.5) * 0.25;
     cl.resolvedWinner = null;
     cl.tickAudioTimer = 0;
     cl.midX = clamp((p1.x + p2.x) * 0.5, pad, ARENA_SIZE - pad);
@@ -1654,7 +1734,7 @@
       // Act 2 (0.35-1.85s): High-Frequency Blade Lock at r1+r2+12px
       const u = (cl.timer - 0.35) / 1.50;
       const adv = (p1.phaseStage - p2.phaseStage) * 0.15 + (p1.overdriveTimer > 0 ? 0.35 : 0) - (p2.overdriveTimer > 0 ? 0.35 : 0);
-      cl.balance = clamp(cl.balance + (Math.sin(cl.timer * 8.5) * 0.72 + (Math.random() - 0.5) * 2.1 + adv) * dt, -0.88, 0.88);
+      cl.balance = clamp(cl.balance + (Math.sin(cl.timer * 8.5) * 0.72 + (rng() - 0.5) * 2.1 + adv) * dt, -0.88, 0.88);
       const pushShift = cl.balance * (18 + u * 16);
       const lockX = clamp(cl.midX + ux * pushShift, pad, ARENA_SIZE - pad);
       const lockY = clamp(cl.midY + uy * pushShift, pad, ARENA_SIZE - pad);
@@ -1685,7 +1765,7 @@
       triggerShake(3.8, 0.08);
     } else if (cl.resolvedWinner === null) {
       // Act 3 (1.85-2.20s): Guard Break, Impact Frame & Wall-Slam Launch
-      const scoreP1 = cl.balance + (Math.random() - 0.5) * 0.35 + (p1.comebackMul - p2.comebackMul);
+      const scoreP1 = cl.balance + (rng() - 0.5) * 0.35 + (p1.comebackMul - p2.comebackMul);
       cl.resolvedWinner = scoreP1 >= 0 ? 0 : 1;
       const winner = cl.resolvedWinner === 0 ? p1 : p2;
       const loser = cl.resolvedWinner === 0 ? p2 : p1;
@@ -1721,7 +1801,7 @@
 
   function spawnArenaOrb(fromDirector = false) {
     if (state.orbs.length >= 2) return;
-    const wantRelic = state.relicSpawnedCount === 0 && (fromDirector ? Math.random() < 0.35 : state.elapsed >= state.relicTriggerTime);
+    const wantRelic = state.relicSpawnedCount === 0 && (fromDirector ? rng() < 0.35 : state.elapsed >= state.relicTriggerTime);
     const minB = state.wallInset + 48;
     const maxB = ARENA_SIZE - state.wallInset - 48;
     if (wantRelic) {
@@ -1730,8 +1810,8 @@
         kind: "relic",
         label: "OVERCLOCK RELIC",
         color: "#e879f9",
-        x: minB + Math.random() * (maxB - minB),
-        y: minB + Math.random() * (maxB - minB),
+        x: minB + rng() * (maxB - minB),
+        y: minB + rng() * (maxB - minB),
         r: 16,
         pulse: 0,
       });
@@ -1743,11 +1823,11 @@
       { kind: "tension", label: "+35% TENSION", color: "#facc15" },
       { kind: "fury", label: "CRIT SURGE", color: "#f43f5e" },
     ];
-    const t = types[Math.floor(Math.random() * types.length)];
+    const t = types[Math.floor(rng() * types.length)];
     state.orbs.push({
       ...t,
-      x: minB + Math.random() * (maxB - minB),
-      y: minB + Math.random() * (maxB - minB),
+      x: minB + rng() * (maxB - minB),
+      y: minB + rng() * (maxB - minB),
       r: 14,
       pulse: 0,
     });
@@ -1865,7 +1945,7 @@
             spawnText(f.x, f.y - f.radius - 16, o.label, o.color, 0.96);
           } else if (o.kind === "relic") {
             const kinds = ["giant_blade", "phantom_echo", "berserk_magnet"];
-            const picked = kinds[Math.floor(Math.random() * kinds.length)];
+            const picked = kinds[Math.floor(rng() * kinds.length)];
             f.relic = { kind: picked, timer: 5.0 };
             sound.playSecret();
             const rLabel = picked === "giant_blade" ? "RELIC: GIANT BLADE!" : picked === "phantom_echo" ? "RELIC: PHANTOM ECHO!" : "RELIC: BERSERK MAGNET!";
@@ -2026,9 +2106,9 @@
             }
           }
           if (f.moveTimer <= 0) {
-            if (Math.random() < 0.45) f.strafeDir *= -1;
+            if (rng() < 0.45) f.strafeDir *= -1;
             f.moveState = "telegraph";
-            f.moveTimer = (0.16 + Math.random() * 0.04) * tempoPace;
+            f.moveTimer = (0.16 + rng() * 0.04) * tempoPace;
             f.dashAngle = angToOpp;
             f.scaleX = 0.86;
             f.scaleY = 1.14;
@@ -2042,7 +2122,7 @@
             if (f.id === "abyss" && f.warpReady && !f.warpBlinked && d < 190) {
               spawnParticles(f.x, f.y, "#a855f7", 10, 260, true);
               spawnRipple(f.x, f.y, "#a855f7", 36);
-              const blinkAng = angToOpp + (Math.random() < 0.5 ? 0.35 : -0.35);
+              const blinkAng = angToOpp + (rng() < 0.5 ? 0.35 : -0.35);
               const blinkDist = f.radius + opp.radius + 16;
               f.x = clamp(opp.x + Math.cos(blinkAng) * blinkDist, minB + f.radius, maxB - f.radius);
               f.y = clamp(opp.y + Math.sin(blinkAng) * blinkDist, minB + f.radius, maxB - f.radius);
@@ -2054,7 +2134,7 @@
               f.dashAngle = launchAng;
             }
             f.moveState = "dash";
-            f.moveTimer = 0.24 + Math.random() * 0.06;
+            f.moveTimer = 0.24 + rng() * 0.06;
             sound.playDash();
             if (f.knockedTimer <= 0) {
               const burstSpd = f.baseSpeed * 2.15 * f.comebackMul * (f.overdriveTimer > 0 ? 1.12 : 1.0);
@@ -2078,7 +2158,7 @@
         } else {
           if (f.moveTimer <= 0) {
             f.moveState = "stalk";
-            f.moveTimer = (1.1 + Math.random() * 0.8) * tempoPace;
+            f.moveTimer = (1.1 + rng() * 0.8) * tempoPace;
           }
         }
       }
@@ -2142,7 +2222,7 @@
           f.burnTimer = Math.max(f.burnTimer, 1.5);
         }
         const phaseBrokeOnWall = f.phasesLeft < phasesBeforeSlam;
-        const jAng = (Math.random() - 0.5) * 0.14;
+        const jAng = (rng() - 0.5) * 0.14;
         const cA = Math.cos(jAng);
         const sA = Math.sin(jAng);
         const nvx = f.vx * cA - f.vy * sA;
@@ -2158,7 +2238,8 @@
         else if (!phaseBrokeOnWall) sound.playBounce();
         spawnParticles(wx, wy, f.color, wasWallSlam ? 11 : 5, wasWallSlam ? 290 : 190, true, Math.atan2(inY, inX), 0.85);
         if (!phaseBrokeOnWall) {
-          if (f.id === "solar") triggerConditionalSkill(f, opp, "clash");
+          // Balance (sim-tested): wall bounces no longer charge SOLAR's Thermal
+          // Release; only hits, parries and body clashes do.
           if (f.id === "aether" && state.elapsed < 50) f.shield = Math.min(20, f.shield + 2.5);
         }
       }
@@ -2500,7 +2581,6 @@
   function updateVisuals(dt, rawDt) {
     if (state.wallFlash > 0) state.wallFlash = Math.max(0, state.wallFlash - dt * 2.6);
     if (state.impactFrameTimer > 0) state.impactFrameTimer = Math.max(0, state.impactFrameTimer - rawDt);
-    if (state.blackFlashCooldown > 0) state.blackFlashCooldown = Math.max(0, state.blackFlashCooldown - dt);
     if (state.duelAlertTimer > 0) {
       state.duelAlertTimer -= rawDt;
       if (state.duelAlertTimer <= 0 && ui.duelAlertBanner) ui.duelAlertBanner.classList.remove("show");
@@ -2989,6 +3069,7 @@
         ctx.restore();
       }
       drawCoreFighter(ctx, f, isLight && !isImpactFrame);
+      drawSkillPips(ctx, f);
 
       // Fighter Name + HP Label cleanly outlined beneath Core
       ctx.save();
@@ -3261,29 +3342,35 @@
         ctx.lineWidth = 1.6;
         ctx.stroke();
 
-        // P1 vs P2 Face-Off Title Plates
+        // P1 vs P2 Face-Off Title Plates (+ each core's one-line rule)
+        const plateH = state.intro.rivalry ? 92 : 72;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillStyle = "rgba(15, 23, 42, 0.94)";
-        ctx.fillRect(cx - 195, cy - 36, 390, state.intro.rivalry ? 76 : 56);
+        ctx.fillRect(cx - 205, cy - 36, 410, plateH);
         ctx.strokeStyle = state.intro.rivalry ? "#fde047" : "#38bdf8";
         ctx.lineWidth = 2.2;
-        ctx.strokeRect(cx - 195, cy - 36, 390, state.intro.rivalry ? 76 : 56);
+        ctx.strokeRect(cx - 205, cy - 36, 410, plateH);
 
         ctx.font = "900 20px 'Segoe UI', sans-serif";
         ctx.fillStyle = ip1.color;
-        ctx.fillText(ip1.name, cx - 105, cy - 10);
+        ctx.fillText(ip1.name, cx - 105, cy - 12);
         ctx.fillStyle = "#fde047";
         ctx.font = "900 15px 'Segoe UI', sans-serif";
-        ctx.fillText("VS", cx, cy - 10);
+        ctx.fillText("VS", cx, cy - 12);
         ctx.font = "900 20px 'Segoe UI', sans-serif";
         ctx.fillStyle = ip2.color;
-        ctx.fillText(ip2.name, cx + 105, cy - 10);
+        ctx.fillText(ip2.name, cx + 105, cy - 12);
+
+        ctx.font = "800 9.5px 'Segoe UI', sans-serif";
+        ctx.fillStyle = "#e2e8f0";
+        ctx.fillText(kitRule(ip1.kit), cx - 105, cy + 12);
+        ctx.fillText(kitRule(ip2.kit), cx + 105, cy + 12);
 
         if (state.intro.rivalry) {
           ctx.fillStyle = "#fde047";
           ctx.font = "900 11px 'Segoe UI', sans-serif";
-          ctx.fillText(state.intro.rivalry.tag, cx, cy + 20);
+          ctx.fillText(state.intro.rivalry.tag, cx, cy + 38);
         }
         ctx.restore();
       }
@@ -3323,6 +3410,72 @@
   }
 
   // --- HUD & Setup UI ---
+  // One-line rule per core, shown at the face-off so viewers know what to wait for.
+  function kitRule(kit) {
+    switch (kit.id) {
+      case "aether": return `${kit.threshold} BLOCKS → HEAL + ORBS`;
+      case "crimson": return `${kit.threshold} HITS → CROSS CLEAVE`;
+      case "tempest": return "PARRIES → GALE SPEED";
+      case "abyss": return `${kit.threshold} HITS TAKEN → VOID WELL`;
+      case "solar": return `${kit.threshold} HEAT → PLASMA BEAM`;
+      case "aegis": return `${kit.threshold} BLOCKED → NOVA + HEAL`;
+      default: return String(kit.skillName || "").toUpperCase();
+    }
+  }
+
+  // Progress toward the core's signature skill, drawn as pips on the core and in
+  // the Reels HUD: { n pips, filled, ready (glowing), cooling (greyed out) }, or a
+  // continuous fraction when the threshold is a damage amount (AEGIS).
+  function skillMeter(f) {
+    const k = f.kit;
+    if (f.id === "tempest") return { n: 4, filled: clamp(f.tempestSpeedStacks, 0, 4), ready: f.galeCritTimer > 0 };
+    if (f.id === "aegis") return { n: 0, frac: clamp(f.condCount / k.threshold, 0, 1) };
+    if (f.id === "solar" && state.elapsed < f.thermalReadyAt) return { n: k.threshold, filled: 0, cooling: true };
+    if (f.id === "abyss" && f.warpReady) return { n: k.threshold, filled: k.threshold, ready: true };
+    return { n: k.threshold, filled: clamp(Math.floor(f.condCount), 0, k.threshold) };
+  }
+
+  // Pips around the inside rim of the core (between the nucleus and the edge).
+  function drawSkillPips(g, f) {
+    const m = skillMeter(f);
+    const r = f.radius;
+    g.save();
+    g.translate(f.x + (f.renderOffsetX || 0), f.y + (f.renderOffsetY || 0));
+    g.scale(f.scaleX || 1, f.scaleY || 1); // squash with the core on hits
+    const ringR = r * 0.82;
+    if (m.n === 0) {
+      g.lineWidth = 3.2;
+      g.lineCap = "round";
+      g.strokeStyle = "rgba(15, 23, 42, 0.7)";
+      g.beginPath();
+      g.arc(0, 0, ringR, 0, TWO_PI);
+      g.stroke();
+      if (m.frac > 0) {
+        g.strokeStyle = m.frac > 0.65 ? "#fde047" : "#ffffff";
+        g.beginPath();
+        g.arc(0, 0, ringR, -Math.PI / 2, -Math.PI / 2 + TWO_PI * m.frac);
+        g.stroke();
+      }
+    } else {
+      const pipR = m.n > 5 ? 2.3 : 2.7;
+      for (let i = 0; i < m.n; i++) {
+        const a = -Math.PI / 2 + (i / m.n) * TWO_PI;
+        const on = i < m.filled;
+        g.beginPath();
+        g.arc(Math.cos(a) * ringR, Math.sin(a) * ringR, pipR, 0, TWO_PI);
+        g.fillStyle = m.cooling ? "rgba(148, 163, 184, 0.35)" : on ? (m.ready ? "#fde047" : "#ffffff") : "rgba(15, 23, 42, 0.85)";
+        g.fill();
+        if (!on || m.cooling) {
+          // Empty pips keep a light rim so the whole counter reads at a glance.
+          g.lineWidth = 1;
+          g.strokeStyle = "rgba(226, 232, 240, 0.6)";
+          g.stroke();
+        }
+      }
+    }
+    g.restore();
+  }
+
   function formatCondTracker(f) {
     if (f.id === "aether") return `Blk ${f.condCount}/${f.kit.threshold} · Heal ${f.phaseHealsUsed}/2`;
     if (f.id === "crimson") return `Clk ${f.condCount}/${f.kit.threshold} · +${Math.round(f.pierceBonus * 100)}% Prc`;
@@ -3334,7 +3487,7 @@
   }
 
   function buildScoreCards() {
-    if (!ui.duelCards || !ui.hpTugBar) return;
+    if (HEADLESS || !ui.duelCards || !ui.hpTugBar) return;
     ui.duelCards.innerHTML = "";
     state.hudNodes = [];
 
@@ -3420,6 +3573,7 @@
   }
 
   function updateHud() {
+    if (HEADLESS) return;
     trackLeadSwing();
     const totals = state.fighters.map(remainingHp);
     const sum = totals.reduce((a, b) => a + b, 0);
@@ -3486,8 +3640,9 @@
           btn.textContent = a.name;
           btn.addEventListener("click", () => {
             state.duelPair[slot] = idx;
-            if (state.mode === "custom") {
+            if (state.mode === "custom" || state.mode === "league") {
               state.mode = "standard";
+              state.leagueEp = null;
               syncModeButtons();
             }
             resetMatch(false);
@@ -3537,6 +3692,11 @@
         `;
         item.addEventListener("click", () => {
           state.duelPair[0] = idx;
+          if (state.mode === "league") {
+            state.mode = "standard";
+            state.leagueEp = null;
+            syncModeButtons();
+          }
           resetMatch(false);
           buildMatchupUI();
         });
@@ -3640,8 +3800,10 @@
     if (ui.introRosterView) ui.introRosterView.classList.toggle("hidden", tab !== "roster");
     if (ui.introCustomView) ui.introCustomView.classList.toggle("hidden", tab !== "custom");
     if (ui.introHistoryView) ui.introHistoryView.classList.toggle("hidden", tab !== "history");
+    if (ui.introLeagueView) ui.introLeagueView.classList.toggle("hidden", tab !== "league");
     if (tab === "custom") syncCustomEditorFields();
     if (tab === "history") renderHistoryPanel();
+    if (tab === "league") renderLeaguePanel();
   }
 
   function renderHistoryPanel() {
@@ -3715,6 +3877,8 @@
     });
     if (persistentStats.history.length > 12) persistentStats.history.length = 12;
     saveStats(persistentStats);
+    const leagueEp = currentLeagueEpisode();
+    const leagueCounted = recordLeagueResult(champ, loser);
 
     // Gauntlet 1v5 & 4-Core Bracket Multi-Round Transitions
     let tourneySummary = null;
@@ -3774,7 +3938,13 @@
       ui.winnerFinishBadge.classList.remove("hidden");
     }
     if (ui.winnerSub) {
-      ui.winnerSub.textContent = `Won in ${timeStr} • Remaining Phase ${champ.phasesLeft}/${champ.totalPhases} (${Math.ceil(champ.hp)} HP)`;
+      let sub = `Won in ${timeStr} • Remaining Phase ${champ.phasesLeft}/${champ.totalPhases} (${Math.ceil(champ.hp)} HP)`;
+      if (leagueEp) {
+        sub += leagueCounted
+          ? ` • League ${leagueStageLabel(leagueEp)}: result saved`
+          : ` • League ${leagueStageLabel(leagueEp)}: replay, the first result stands`;
+      }
+      ui.winnerSub.textContent = sub;
     }
     if (ui.winnerPredictBanner) {
       if (predWin === null) ui.winnerPredictBanner.classList.add("hidden");
@@ -3818,7 +3988,17 @@
   // --- Event Bindings ---
   ui.modeGroup?.querySelectorAll(".seg-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
+      if (state.scanning) return;
+      if (btn.dataset.mode === "league") {
+        setSetupOpen(true);
+        switchSetupTab("league");
+        const cur = currentLeagueEpisode();
+        const next = nextLeagueIndex();
+        loadLeagueEpisode(cur && !cur.result ? state.leagueEp : next >= 0 ? next : league.episodes.length - 1);
+        return;
+      }
       state.mode = btn.dataset.mode;
+      state.leagueEp = null;
       syncModeButtons();
       if (state.mode === "custom") {
         setSetupOpen(true);
@@ -3883,6 +4063,7 @@
   const REEL_MARGIN_X = 120;
   const REEL_ARENA = { x: 120, y: 404, size: 840 };
   const REEL_OUTRO_MS = 2600; // keep recording this long after the winner card appears
+  const REEL_RULE_SECONDS = 4; // show each core's one-line rule until this point of the match
   const REEL_FONT = "'Segoe UI', system-ui, -apple-system, sans-serif";
   const reelCanvas = document.getElementById("reelCanvas");
   const reelCtx = reelCanvas ? reelCanvas.getContext("2d") : null;
@@ -3983,6 +4164,15 @@
       cursor = left ? sx - gap : sx + segW + gap;
     }
 
+    // Face-off and first seconds: the core's one-line rule, so viewers know what
+    // the pips are counting toward. After that: phase tag + skill pips.
+    const showRule = f.alive && !state.finished && (state.intro.active || state.elapsed < REEL_RULE_SECONDS);
+    if (showRule) {
+      const rule = kitRule(f.kit);
+      reelText(g, rule, outerX, 380, reelFitSize(g, rule, 400, 24, 800), "#e2e8f0", left ? "left" : "right", 800);
+      return;
+    }
+
     let tag = `PHASE ${f.totalPhases - f.phasesLeft + 1}/${f.totalPhases}`;
     let tagColor = "#cbd5e1";
     if (!f.alive) {
@@ -3992,7 +4182,48 @@
       tag = "LAST PHASE!";
       tagColor = Math.floor(animNow() / 260) % 2 === 0 ? "#f43f5e" : "#fde047";
     }
-    reelText(g, tag, outerX, 380, 26, tagColor, left ? "left" : "right", 800);
+    if (currentLeagueEpisode()) tag = `${leagueRecord(ARCHETYPES.indexOf(f.kit))} • ${tag}`;
+    reelText(g, tag, outerX, 380, reelFitSize(g, tag, 225, 26, 800), tagColor, left ? "left" : "right", 800);
+    if (f.alive) drawReelSkillMeter(g, f, left ? innerX - 12 : innerX + 12, 380, left);
+  }
+
+  // Skill pips next to "VS": fill toward the core's signature skill.
+  function drawReelSkillMeter(g, f, anchorX, y, left) {
+    const m = skillMeter(f);
+    g.save();
+    if (m.n === 0) {
+      const w = 110;
+      const h = 14;
+      const x = left ? anchorX - w : anchorX;
+      reelRoundRect(g, x, y - h / 2, w, h, 7);
+      g.fillStyle = "rgba(15, 23, 42, 0.9)";
+      g.fill();
+      if (m.frac > 0) {
+        const fw = Math.max(10, w * m.frac);
+        reelRoundRect(g, left ? x + w - fw : x, y - h / 2, fw, h, 7);
+        g.fillStyle = m.frac > 0.65 ? "#fde047" : f.color;
+        g.fill();
+      }
+      reelRoundRect(g, x, y - h / 2, w, h, 7);
+      g.lineWidth = 2.5;
+      g.strokeStyle = "rgba(255, 255, 255, 0.75)";
+      g.stroke();
+    } else {
+      const step = 20;
+      const pr = 7;
+      for (let i = 0; i < m.n; i++) {
+        const px = left ? anchorX - pr - i * step : anchorX + pr + i * step;
+        const on = i < m.filled;
+        g.beginPath();
+        g.arc(px, y, pr, 0, TWO_PI);
+        g.fillStyle = m.cooling ? "rgba(148, 163, 184, 0.3)" : on ? (m.ready ? "#fde047" : f.color) : "rgba(15, 23, 42, 0.9)";
+        g.fill();
+        g.lineWidth = 2.5;
+        g.strokeStyle = on && !m.cooling ? "#ffffff" : "rgba(148, 163, 184, 0.55)";
+        g.stroke();
+      }
+    }
+    g.restore();
   }
 
   function drawReelCallout(g, text, color, alpha, size = 40) {
@@ -4017,6 +4248,10 @@
 
   function drawReelResultCard(g) {
     const overlayOpen = ui.tourneyOverlay && !ui.tourneyOverlay.classList.contains("hidden");
+    if (!overlayOpen && currentLeagueEpisode()) {
+      drawReelLeagueCard(g);
+      return;
+    }
     const x = 160;
     const w = REEL_W - 320;
     const y = 600;
@@ -4120,8 +4355,70 @@
     if (state.finished) drawReelResultCard(g);
 
     // Footer sits in the caption zone on purpose: nice to have, fine if covered.
+    const ep = currentLeagueEpisode();
     const modeLabel = { standard: "DUEL 3P", boss: "BOSS 5P", hyper: "HYPER", custom: "CUSTOM", gauntlet: "GAUNTLET", bracket: "BRACKET" }[state.mode] || String(state.mode).toUpperCase();
-    reelText(g, `AURA CLASH  •  ${modeLabel}`, REEL_W / 2, 1300, 28, "rgba(226, 232, 240, 0.75)", "center", 800);
+    const footer = ep ? `AURA LEAGUE S${league.season}  •  ${leagueStageLabel(ep)}` : `AURA CLASH  •  ${modeLabel}`;
+    reelText(g, footer, REEL_W / 2, 1300, 28, "rgba(226, 232, 240, 0.75)", "center", 800);
+  }
+
+  function winnerFlair(champ) {
+    const slot = state.fighters.indexOf(champ);
+    const lastPhaseShare = champ.phasesLeft === 1 ? champ.hp / champ.maxHp : 1;
+    if ((state.leadSwing[slot] || 0) >= 0.2) return "COMEBACK!";
+    if (champ.phasesLeft === 1 && lastPhaseShare <= 0.2) return "CLUTCH WIN!";
+    if (champ.phasesLeft === champ.totalPhases) return "FLAWLESS!";
+    return "";
+  }
+
+  // League episodes end on the standings: who won, the table after this result,
+  // and the next episode as a reason to follow.
+  function drawReelLeagueCard(g) {
+    const ep = currentLeagueEpisode();
+    const champ = state.fighters.find((f) => f.alive) || state.fighters[0];
+    if (!ep || !champ) return;
+    const x = 160;
+    const w = REEL_W - 320;
+    const y = 470;
+    const h = 760;
+    g.save();
+    reelRoundRect(g, x, y, w, h, 28);
+    g.fillStyle = "rgba(2, 6, 23, 0.92)";
+    g.fill();
+    g.lineWidth = 6;
+    g.strokeStyle = champ.color;
+    g.stroke();
+
+    const isFinal = ep.stage === "FINAL";
+    reelText(g, isFinal ? `SEASON ${league.season} CHAMPION` : `${leagueStageLabel(ep)}  •  WINNER`, REEL_W / 2, y + 50, 28, "#94a3b8", "center", 800);
+    reelText(g, champ.name, REEL_W / 2, y + 122, reelFitSize(g, champ.name, w - 60, 88), champ.color);
+    const flair = winnerFlair(champ);
+    const finish = formatFinishTag(state.lastHitSource).split("//").pop().trim();
+    const line = `${flair ? `${flair}  •  ` : ""}${finish}`;
+    reelText(g, line, REEL_W / 2, y + 196, reelFitSize(g, line, w - 60, 40, 900), "#fde047");
+
+    reelText(g, "STANDINGS", REEL_W / 2, y + 258, 24, "#94a3b8", "center", 800);
+    const rows = leagueStandingsForReel();
+    const ids = [state.fighters[0]?.kit, state.fighters[1]?.kit];
+    rows.forEach((r, i) => {
+      const ry = y + 302 + i * 52;
+      const inMatch = ids.includes(r.kit);
+      if (inMatch) {
+        reelRoundRect(g, x + 40, ry - 23, w - 80, 46, 12);
+        g.fillStyle = `rgba(${hexToRgb(r.kit.color).join(",")}, 0.18)`;
+        g.fill();
+      }
+      reelText(g, String(r.pos), x + 80, ry, 30, "#94a3b8", "center", 800);
+      reelText(g, r.kit.name, x + 130, ry, 32, inMatch ? r.kit.color : "#e2e8f0", "left", 900);
+      reelText(g, `${r.w}-${r.l}`, x + w - 70, ry, 32, inMatch ? "#ffffff" : "#cbd5e1", "right", 900);
+    });
+
+    const nextIdx = nextLeagueIndex();
+    const next = nextIdx >= 0 ? league.episodes[nextIdx] : null;
+    let nextLine = "WHO WINS THE SEASON?";
+    if (next) nextLine = `NEXT: ${leagueStageLabel(next)}  •  ${ARCHETYPES[next.a].name} vs ${ARCHETYPES[next.b].name}`;
+    else if (isFinal) nextLine = "FOLLOW FOR SEASON " + (league.season + 1);
+    reelText(g, nextLine, REEL_W / 2, y + h - 44, reelFitSize(g, nextLine, w - 60, 30, 800), "#ffffff", "center", 800);
+    g.restore();
   }
 
   const recorderState = { active: false, mr: null, chunks: [], autoStop: false, stopAt: 0 };
@@ -4170,6 +4467,7 @@
       stopRecording();
       return false;
     }
+    if (state.scanning) return false;
     if (!reelCanvas || typeof reelCanvas.captureStream !== "function" || typeof MediaRecorder === "undefined") {
       triggerAlertBanner("REC UNSUPPORTED IN THIS BROWSER");
       return false;
@@ -4266,20 +4564,24 @@
 
   ui.mapGroup?.querySelectorAll(".seg-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
+      if (state.scanning) return;
       state.map = btn.dataset.map || "sanctum";
       ui.mapGroup.querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
       sound.playUiClick();
+      leaveLeagueMode();
       resetMatch(false);
     });
   });
 
   const bindMod = (btn, key) => {
     btn?.addEventListener("click", () => {
+      if (state.scanning) return;
       state.mods[key] = !state.mods[key];
       setToggleVisual(btn, state.mods[key]);
       if (key === "pulse") {
         sound.pulseEnabled = state.mods.pulse;
       } else {
+        leaveLeagueMode();
         resetMatch(false);
       }
     });
@@ -4294,19 +4596,34 @@
     let b = Math.floor(Math.random() * ARCHETYPES.length);
     if (b === a) b = (a + 1) % ARCHETYPES.length;
     state.duelPair = [a, b];
+    leaveLeagueMode();
     buildMatchupUI();
     resetMatch(false);
   });
 
+  // Changing fighters, map or rules mid-league turns the match into a normal duel.
+  function leaveLeagueMode() {
+    if (state.mode !== "league") return;
+    state.mode = "standard";
+    state.leagueEp = null;
+    syncModeButtons();
+  }
+
   document.addEventListener("pointerdown", () => sound.ensure(), { once: true, passive: true });
 
-  ui.btnForceClash?.addEventListener("click", () => { sound.playUiClick(); startForceClash(true); });
+  ui.btnForceClash?.addEventListener("click", () => {
+    if (state.lockedSeed !== null) return;
+    sound.playUiClick();
+    startForceClash(true);
+  });
   ui.btnSpawnOrb?.addEventListener("click", () => {
+    if (state.lockedSeed !== null) return;
     sound.playUiClick();
     if (state.running && !state.finished) spawnArenaOrb(true);
   });
 
   const startFight = () => {
+    if (state.scanning) return;
     setSetupOpen(false);
     sound.ensure();
     sound.playUiClick();
@@ -4349,6 +4666,49 @@
   });
   ui.btnCloseWin?.addEventListener("click", () => ui.winnerOverlay?.classList.add("hidden"));
   ui.btnCloseWinX?.addEventListener("click", () => ui.winnerOverlay?.classList.add("hidden"));
+
+  // Find Best Duel, seed lock & League controls
+  ui.btnScan?.addEventListener("click", () => {
+    sound.playUiClick();
+    scanDuels(SCAN_BATCH);
+  });
+  ui.scanResults?.addEventListener("click", (e) => {
+    const row = e.target.closest(".scan-row");
+    if (!row || state.scanning) return;
+    const seed = Number(row.dataset.seed);
+    if (!Number.isInteger(seed)) return;
+    sound.playUiClick();
+    lockSeed(seed);
+    resetMatch(false);
+  });
+  ui.seedPill?.addEventListener("click", () => {
+    if (state.scanning || !scanAllowed()) return;
+    sound.playUiClick();
+    if (state.lockedSeed !== null) unlockSeed(true);
+    else lockSeed(state.seed);
+  });
+  ui.btnLeaguePlay?.addEventListener("click", () => {
+    const next = nextLeagueIndex();
+    if (next < 0) return;
+    sound.playUiClick();
+    loadLeagueEpisode(next);
+  });
+  ui.leagueEpisodes?.addEventListener("click", (e) => {
+    const row = e.target.closest(".lg-ep");
+    if (!row || state.scanning) return;
+    const idx = Number(row.dataset.ep);
+    if (!Number.isInteger(idx) || !league.episodes[idx]) return;
+    sound.playUiClick();
+    loadLeagueEpisode(idx);
+  });
+  ui.btnLeagueReset?.addEventListener("click", () => {
+    const played = league.episodes.some((e) => e.result);
+    if (played && !window.confirm(`Start Season ${league.season + 1}? The Season ${league.season} table will be cleared.`)) return;
+    league = newSeason(played ? league.season + 1 : league.season);
+    saveLeague();
+    if (state.mode === "league") loadLeagueEpisode(0);
+    else renderLeaguePanel();
+  });
 
   // Custom Tab Controls & Presets
   document.querySelectorAll("[data-preset]").forEach((btn) => {
@@ -4449,6 +4809,7 @@
 
     const k = e.key.toLowerCase();
     if (e.code === "Space") e.preventDefault();
+    if (state.scanning) return;
     // Every shortcut is a one-shot action; key auto-repeat used to re-fire K/L
     // overdrive every frame (freezing the match) and flicker pause/clip toggles.
     if (e.repeat) return;
@@ -4475,12 +4836,442 @@
     } else if (e.key === "Escape") {
       if (!ui.readyOverlay?.classList.contains("hidden")) setSetupOpen(false);
       else if (!ui.winnerOverlay?.classList.contains("hidden")) ui.winnerOverlay.classList.add("hidden");
-    } else if (k === "k" && state.running && !state.finished && !state.koPending) {
+    } else if (k === "k" && state.running && !state.finished && !state.koPending && state.lockedSeed === null) {
       activateCritOverdrive(state.fighters[0], true);
-    } else if (k === "l" && state.running && !state.finished && !state.koPending) {
+    } else if (k === "l" && state.running && !state.finished && !state.koPending && state.lockedSeed === null) {
       activateCritOverdrive(state.fighters[1], true);
     }
   });
+
+  // ---------------------------------------------------------------------------
+  // SEEDS & FIND BEST DUEL
+  // Every match runs on a seed. Locking a seed makes Reset, Rematch and REC replay
+  // that exact duel. The scanner plays N seeds of the current setup off-screen (no
+  // drawing, sound, particles or DOM work), scores how dramatic each duel was and
+  // locks the best one, so the clip you record is the duel that was simulated.
+  // ---------------------------------------------------------------------------
+  const SCAN_BATCH = 30;
+  const SCAN_KEEP = 12;
+  const SCAN_MAX_TIME = 150; // s of sim time; anything longer is a stall, not a pick
+
+  // Everything that changes how a seed plays out. Speed, theme and clip mode do not.
+  function setupKey() {
+    const key = {
+      mode: state.mode,
+      pair: state.duelPair,
+      map: state.map,
+      orbs: state.mods.orbs,
+      shrink: state.mods.shrink,
+      secrets: state.mods.secrets,
+    };
+    if (state.mode === "custom") key.custom = state.custom;
+    if (state.mode === "league") key.ep = state.leagueEp;
+    return JSON.stringify(key);
+  }
+
+  function lockSeed(seed) {
+    state.lockedSeed = seed;
+    state.lockKey = setupKey();
+    syncSeedUi();
+    syncTransport();
+  }
+
+  function unlockSeed(sync = true) {
+    state.lockedSeed = null;
+    state.lockKey = "";
+    if (sync) {
+      syncSeedUi();
+      syncTransport();
+    }
+  }
+
+  // Tournaments chain several matches and league episodes keep their own seeds.
+  function scanAllowed() {
+    return state.mode === "standard" || state.mode === "boss" || state.mode === "hyper" || state.mode === "custom";
+  }
+
+  // Plays one seed to the KO off-screen, sampling the HP race every 0.25 s of sim
+  // time the same way the balance simulations measure "sengit".
+  function simulateDuel(seed) {
+    const wasHeadless = HEADLESS;
+    const soundWas = sound.enabled;
+    HEADLESS = true;
+    sound.enabled = false;
+    try {
+      resetMatch(true, false, seed);
+      const [A, B] = state.fighters;
+      const totA = totalHpFor(A);
+      const totB = totalHpFor(B);
+      let sign = 0;
+      let flips = 0;
+      const deficit = [0, 0];
+      let showdownAt = null;
+      let matchPoint = false;
+      let ticks = 0;
+      while (!state.koPending && !state.finished && state.elapsed < SCAN_MAX_TIME) {
+        simTick();
+        ticks += 1;
+        if (ticks % 30 !== 0) continue;
+        const lead = remainingHp(A) / totA - remainingHp(B) / totB;
+        const sg = lead > 0.04 ? 1 : lead < -0.04 ? -1 : sign;
+        if (sign !== 0 && sg !== sign) flips += 1;
+        sign = sg;
+        deficit[0] = Math.max(deficit[0], -lead);
+        deficit[1] = Math.max(deficit[1], lead);
+        if (A.alive && B.alive && A.phasesLeft === 1 && B.phasesLeft === 1) {
+          if (showdownAt === null) showdownAt = state.elapsed;
+          if (A.hp <= 0.35 * A.maxHp && B.hp <= 0.35 * B.maxHp) matchPoint = true;
+        }
+      }
+      const w = A.alive && !B.alive ? 0 : B.alive && !A.alive ? 1 : -1;
+      const champ = w >= 0 ? state.fighters[w] : null;
+      return {
+        seed,
+        winner: w,
+        winnerName: champ ? champ.name : "NO KO",
+        winnerColor: champ ? champ.color : "#94a3b8",
+        time: state.elapsed,
+        margin: champ ? remainingHp(champ) / totalHpFor(champ) : 1,
+        comeback: w >= 0 ? deficit[w] : 0,
+        flips,
+        matchPoint,
+        clutch: Boolean(champ && champ.phasesLeft === 1 && champ.hp <= 0.25 * champ.maxHp),
+        showdown: showdownAt !== null ? state.elapsed - showdownAt : 0,
+        finish: state.lastHitSource,
+      };
+    } finally {
+      HEADLESS = wasHeadless;
+      sound.enabled = soundWas;
+    }
+  }
+
+  // 0-100: the winner came back from behind, the finish was tight, both were at
+  // death's door in the last phase, the lead changed hands, the showdown lasted.
+  function dramaScore(r) {
+    if (r.winner < 0) return 0;
+    let s = 0;
+    s += Math.min(1, r.comeback / 0.35) * 30;
+    s += (1 - Math.min(1, r.margin / 0.3)) * 25;
+    if (r.matchPoint) s += 15;
+    s += Math.min(4, r.flips) * 5;
+    s += Math.min(1, r.showdown / 12) * 10;
+    if (r.time > 70) s -= 10; // long for a Reel
+    return Math.round(clamp(s, 0, 100));
+  }
+
+  function dramaTags(r) {
+    const tags = [];
+    if (r.comeback >= 0.2) tags.push("COMEBACK");
+    if (r.margin <= 0.08) tags.push(`PHOTO FINISH ${Math.max(1, Math.round(r.margin * 100))}%`);
+    else if (r.clutch) tags.push("CLUTCH");
+    if (r.matchPoint) tags.push("MATCH POINT");
+    if (r.flips >= 3) tags.push(`${r.flips} LEAD SWAPS`);
+    return tags;
+  }
+
+  function setScanStatus(text) {
+    if (ui.scanStatus) ui.scanStatus.textContent = text;
+  }
+
+  async function scanDuels(count = SCAN_BATCH) {
+    if (state.scanning || !scanAllowed() || recorderState.active) return null;
+    const key = setupKey();
+    if (!state.scan || state.scan.key !== key) state.scan = { key, tested: 0, results: [] };
+    const scan = state.scan;
+    const seen = new Set(scan.results.map((r) => r.seed));
+    state.scanning = true;
+    document.body.classList.add("is-scanning");
+    if (ui.btnScan) ui.btnScan.disabled = true;
+    try {
+      for (let i = 0; i < count; i++) {
+        let seed = randomSeed();
+        while (seen.has(seed)) seed = randomSeed();
+        seen.add(seed);
+        const r = simulateDuel(seed);
+        r.score = dramaScore(r);
+        r.tags = dramaTags(r);
+        scan.results.push(r);
+        scan.tested += 1;
+        if (i % 3 === 2 || i === count - 1) {
+          setScanStatus(`Simulating ${i + 1}/${count}...`);
+          await new Promise((res) => setTimeout(res, 0));
+        }
+      }
+      scan.results.sort((a, b) => b.score - a.score || a.time - b.time);
+      if (scan.results.length > SCAN_KEEP) scan.results.length = SCAN_KEEP;
+    } finally {
+      state.scanning = false;
+      document.body.classList.remove("is-scanning");
+    }
+    if (scan.results[0]) lockSeed(scan.results[0].seed);
+    resetMatch(false);
+    return scan.results.slice(0, 5);
+  }
+
+  function renderScanPanel() {
+    if (!ui.scanResults) return;
+    const allowed = scanAllowed();
+    const scan = state.scan && state.scan.key === setupKey() ? state.scan : null;
+    if (ui.btnScan) {
+      ui.btnScan.disabled = !allowed || state.scanning;
+      ui.btnScan.textContent = scan && scan.tested ? `Scan ${SCAN_BATCH} more` : `Scan ${SCAN_BATCH} duels`;
+    }
+    if (!allowed) {
+      setScanStatus(state.mode === "league" ? "League episodes play their own fixed seed." : "Works on single duels, not Gauntlet or Bracket.");
+      ui.scanResults.innerHTML = "";
+      return;
+    }
+    if (!scan || !scan.results.length) {
+      setScanStatus("Simulates this matchup off-screen and locks the most dramatic duel.");
+      ui.scanResults.innerHTML = "";
+      return;
+    }
+    setScanStatus(`${scan.tested} duels simulated. Click one to lock it, then FIGHT or REC.`);
+    ui.scanResults.innerHTML = scan.results.slice(0, 5).map((r) => `
+      <button type="button" class="scan-row ${state.lockedSeed === r.seed ? "is-locked" : ""}" data-seed="${r.seed}">
+        <span class="scan-score" title="Drama score">${r.score}</span>
+        <span class="scan-main">
+          <strong style="color:${safeColor(r.winnerColor)}">${escapeHtml(r.winnerName)}</strong> wins in ${formatTime(r.time)}
+          <small>${r.tags.length ? r.tags.join(" • ") : "Steady win"}</small>
+        </span>
+        <span class="scan-seed">#${r.seed}</span>
+      </button>`).join("");
+  }
+
+  function syncSeedUi() {
+    if (HEADLESS) return;
+    const locked = state.lockedSeed !== null;
+    if (ui.seedPill) {
+      const inLeague = state.mode === "league" && state.leagueEp !== null;
+      ui.seedPill.textContent = `${locked ? "🔒" : "🎲"} #${state.seed}`;
+      ui.seedPill.classList.toggle("is-locked", locked);
+      ui.seedPill.disabled = !scanAllowed();
+      ui.seedPill.title = inLeague
+        ? "League episodes always play their own fixed seed."
+        : !scanAllowed()
+          ? "Tournament rounds each get a fresh seed."
+          : locked
+          ? "Seed locked: Reset, Rematch and REC replay this exact duel. Click to unlock."
+          : "This match's seed. Click to lock it and replay this exact duel.";
+    }
+    renderScanPanel();
+  }
+
+  // ---------------------------------------------------------------------------
+  // AURA LEAGUE
+  // A season is a round robin (every core meets every other core once: 15
+  // episodes), then semifinals 1v4 and 2v3, then the final. Each episode plays a
+  // fixed seed derived from season + episode number and only its first result
+  // counts, so the table is honest and an episode re-records identically.
+  // ---------------------------------------------------------------------------
+  const LEAGUE_KEY = "aura_clash_league_v1";
+
+  function roundRobinPairs(n) {
+    const ids = Array.from({ length: n }, (_, i) => i);
+    const pairs = [];
+    for (let r = 0; r < n - 1; r++) {
+      for (let i = 0; i < n / 2; i++) pairs.push([ids[i], ids[n - 1 - i]]);
+      ids.splice(1, 0, ids.pop()); // circle method: rotate everyone but the first
+    }
+    return pairs;
+  }
+
+  function newSeason(season) {
+    const p1Count = new Array(ARCHETYPES.length).fill(0);
+    const episodes = roundRobinPairs(ARCHETYPES.length).map(([a, b], i) => {
+      let [x, y] = [a, b];
+      if (p1Count[x] > p1Count[y]) [x, y] = [y, x]; // share the P1 side evenly
+      p1Count[x] += 1;
+      return { ep: i + 1, stage: "RR", a: x, b: y, seed: seedFromText(`AURA-S${season}-EP${i + 1}`), result: null };
+    });
+    return { v: 1, season, episodes };
+  }
+
+  // Saved seasons are read back into HTML, so every field is type-checked.
+  function validLeague(raw) {
+    if (!raw || raw.v !== 1 || !Array.isArray(raw.episodes) || raw.episodes.length < 15 || raw.episodes.length > 18) return false;
+    const kitOk = (k) => Number.isInteger(k) && k >= 0 && k < ARCHETYPES.length;
+    const resultOk = (r) => r === null || (r && kitOk(r.w) && kitOk(r.l) && Number.isFinite(r.margin) && Number.isFinite(r.time));
+    return raw.episodes.every((e, i) => e && e.ep === i + 1 && ["RR", "SF1", "SF2", "FINAL"].includes(e.stage)
+      && kitOk(e.a) && kitOk(e.b) && e.a !== e.b && Number.isInteger(e.seed) && resultOk(e.result));
+  }
+
+  function loadLeague() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(LEAGUE_KEY) || "null");
+      if (validLeague(raw)) {
+        raw.season = boundedInt(raw.season, 1, 9999, 1);
+        return raw;
+      }
+    } catch {}
+    return newSeason(1);
+  }
+
+  function saveLeague() {
+    try {
+      localStorage.setItem(LEAGUE_KEY, JSON.stringify(league));
+    } catch {}
+  }
+
+  let league = loadLeague();
+
+  function leagueTable() {
+    const rows = ARCHETYPES.map((k, i) => ({ i, w: 0, l: 0, net: 0 }));
+    const rr = league.episodes.filter((e) => e.stage === "RR" && e.result);
+    for (const e of rr) {
+      rows[e.result.w].w += 1;
+      rows[e.result.l].l += 1;
+      rows[e.result.w].net += e.result.margin;
+      rows[e.result.l].net -= e.result.margin;
+    }
+    const headToHead = (a, b) => {
+      const e = rr.find((x) => (x.a === a && x.b === b) || (x.a === b && x.b === a));
+      return e ? (e.result.w === a ? -1 : 1) : 0;
+    };
+    return rows.sort((x, y) => y.w - x.w || headToHead(x.i, y.i) || y.net - x.net || x.i - y.i);
+  }
+
+  // Adds the semifinals once the round robin is done and the final once both
+  // semifinals are decided.
+  function ensurePlayoffs() {
+    const eps = league.episodes;
+    const rrDone = eps.filter((e) => e.stage === "RR").every((e) => e.result);
+    if (rrDone && eps.length === 15) {
+      const t = leagueTable();
+      const s = league.season;
+      eps.push({ ep: 16, stage: "SF1", a: t[0].i, b: t[3].i, seed: seedFromText(`AURA-S${s}-EP16`), result: null });
+      eps.push({ ep: 17, stage: "SF2", a: t[1].i, b: t[2].i, seed: seedFromText(`AURA-S${s}-EP17`), result: null });
+    }
+    if (eps.length === 17 && eps[15].result && eps[16].result) {
+      eps.push({ ep: 18, stage: "FINAL", a: eps[15].result.w, b: eps[16].result.w, seed: seedFromText(`AURA-S${league.season}-EP18`), result: null });
+    }
+  }
+
+  function nextLeagueIndex() {
+    return league.episodes.findIndex((e) => !e.result);
+  }
+
+  function leagueStageLabel(e) {
+    if (!e) return "";
+    if (e.stage === "SF1") return "SEMIFINAL 1";
+    if (e.stage === "SF2") return "SEMIFINAL 2";
+    if (e.stage === "FINAL") return "GRAND FINAL";
+    return `EP ${e.ep}/18`;
+  }
+
+  function leagueRecord(kitIdx) {
+    const row = leagueTable().find((r) => r.i === kitIdx);
+    return row ? `${row.w}-${row.l}` : "0-0";
+  }
+
+  function currentLeagueEpisode() {
+    if (state.mode !== "league" || state.leagueEp === null) return null;
+    return league.episodes[state.leagueEp] || null;
+  }
+
+  function syncRuleToggles() {
+    ui.mapGroup?.querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("active", b.dataset.map === state.map));
+    setToggleVisual(ui.modOrbs, state.mods.orbs);
+    setToggleVisual(ui.modShrink, state.mods.shrink);
+    setToggleVisual(ui.modSecrets, state.mods.secrets);
+  }
+
+  function loadLeagueEpisode(index) {
+    const e = league.episodes[index];
+    if (!e) return;
+    state.mode = "league";
+    state.leagueEp = index;
+    state.duelPair = [e.a, e.b];
+    // Fixed league rules, so an episode always replays the same way.
+    state.map = "sanctum";
+    state.mods.orbs = true;
+    state.mods.shrink = true;
+    state.mods.secrets = true;
+    syncRuleToggles();
+    syncModeButtons();
+    lockSeed(e.seed);
+    resetMatch(false);
+    buildMatchupUI();
+    renderLeaguePanel();
+  }
+
+  // Called from finalizeVictory. Only an untouched episode counts: same pair,
+  // same seed, standard league rules, and only its first result.
+  function recordLeagueResult(champ, loser) {
+    const e = currentLeagueEpisode();
+    if (!e || e.result) return false;
+    const rulesOk = state.map === "sanctum" && state.mods.orbs && state.mods.shrink && state.mods.secrets;
+    if (!rulesOk || state.seed !== e.seed || state.duelPair[0] !== e.a || state.duelPair[1] !== e.b) return false;
+    const w = ARCHETYPES.indexOf(champ.kit);
+    const l = ARCHETYPES.indexOf(loser.kit);
+    if (w < 0 || l < 0) return false;
+    e.result = {
+      w,
+      l,
+      margin: Math.round((remainingHp(champ) / totalHpFor(champ)) * 100),
+      time: Math.round(state.elapsed),
+      finish: state.lastHitSource,
+    };
+    ensurePlayoffs();
+    saveLeague();
+    renderLeaguePanel();
+    return true;
+  }
+
+  function renderLeaguePanel() {
+    if (!ui.leagueTable) return;
+    const table = leagueTable();
+    const final = league.episodes.find((e) => e.stage === "FINAL");
+    const champIdx = final && final.result ? final.result.w : null;
+    if (ui.leagueTitle) ui.leagueTitle.textContent = `Aura League • Season ${league.season}`;
+    ui.leagueTable.innerHTML = `
+      <div class="lg-row lg-head"><span>#</span><span>Core</span><span>W-L</span><span>Net HP</span></div>
+      ${table.map((r, pos) => {
+        const k = ARCHETYPES[r.i];
+        return `<div class="lg-row ${champIdx === r.i ? "is-champ" : ""}">
+          <span>${pos + 1}</span>
+          <span><strong style="color:${k.color}">${k.name}</strong>${champIdx === r.i ? " 🏆" : ""}</span>
+          <span>${r.w}-${r.l}</span>
+          <span>${r.net > 0 ? "+" : ""}${r.net}</span>
+        </div>`;
+      }).join("")}`;
+
+    const nextIdx = nextLeagueIndex();
+    const next = nextIdx >= 0 ? league.episodes[nextIdx] : null;
+    const cur = currentLeagueEpisode();
+    if (ui.leagueNext) {
+      if (champIdx !== null) {
+        const k = ARCHETYPES[champIdx];
+        ui.leagueNext.innerHTML = `<strong style="color:${k.color}">${k.name}</strong> won Season ${league.season}. Start a new season to play again.`;
+      } else if (next) {
+        const ka = ARCHETYPES[next.a];
+        const kb = ARCHETYPES[next.b];
+        ui.leagueNext.innerHTML = `Next: <b>${leagueStageLabel(next)}</b> • <strong style="color:${ka.color}">${ka.name}</strong> vs <strong style="color:${kb.color}">${kb.name}</strong>`;
+      } else {
+        ui.leagueNext.textContent = "";
+      }
+    }
+    if (ui.btnLeaguePlay) {
+      ui.btnLeaguePlay.disabled = !next;
+      ui.btnLeaguePlay.textContent = next ? `▶ LOAD ${leagueStageLabel(next)}` : "SEASON COMPLETE";
+    }
+    if (ui.leagueEpisodes) {
+      ui.leagueEpisodes.innerHTML = league.episodes.map((e, idx) => {
+        const ka = ARCHETYPES[e.a];
+        const kb = ARCHETYPES[e.b];
+        const res = e.result ? `<b style="color:${ARCHETYPES[e.result.w].color}">${ARCHETYPES[e.result.w].name}</b> +${e.result.margin}` : idx === nextIdx ? "NEXT" : "";
+        return `<button type="button" class="lg-ep ${e.result ? "is-done" : ""} ${cur === e ? "is-current" : ""}" data-ep="${idx}">
+          <span>${e.stage === "RR" ? `EP ${e.ep}` : e.stage}</span>
+          <span>${ka.name} vs ${kb.name}</span>
+          <span>${res}</span>
+        </button>`;
+      }).join("");
+    }
+  }
+
+  function leagueStandingsForReel() {
+    return leagueTable().map((r, pos) => ({ pos: pos + 1, kit: ARCHETYPES[r.i], w: r.w, l: r.l }));
+  }
 
   // Read-only Inspection Hook for Verification / QA
   window.AC_DEBUG = {
@@ -4526,27 +5317,84 @@
       })),
     }),
     setSpeed: (s) => { state.simSpeed = s; },
-    stepFixed: (sec, stepDt = 1 / 120) => {
-      const steps = Math.max(1, Math.round(sec / stepDt));
+    // Advances the match by whole fixed ticks (sim tools, QA).
+    stepFixed: (sec) => {
+      const steps = Math.max(1, Math.round(sec / FIXED_DT));
       for (let i = 0; i < steps; i++) {
         if (state.koPending || state.finished) break;
-        state.elapsed += stepDt;
-        stepPhysics(stepDt);
-        updateVisuals(stepDt, stepDt);
+        simTick();
+        updateVisuals(FIXED_DT, FIXED_DT);
       }
       if (state.koPending) finalizeVictory();
       updateHud();
     },
+    // Runs one real-time frame of `rawDt` seconds through the live driver (no drawing),
+    // used to check that any frame pacing replays a seed exactly.
+    frameStep: (rawDt) => advanceFrame(rawDt),
+    simulateDuel: (seed) => simulateDuel(seed),
+    scanDuels: (count) => scanDuels(count),
+    lockSeed: (seed) => { lockSeed(seed); resetMatch(false); },
+    unlockSeed: () => unlockSeed(true),
+    getSeed: () => ({ seed: state.seed, locked: state.lockedSeed, scan: state.scan ? state.scan.results.slice(0, 5) : null }),
+    league: () => (league ? JSON.parse(JSON.stringify(league)) : null),
     advanceTourneyRound,
     toggleRecording,
   };
 
-  let hudTimer = 0;
-  function loop(now) {
-    const rawDt = Math.min(0.05, (now - state.lastFrame) / 1000);
-    state.lastFrame = now;
-    if (!(state.running && state.paused)) state.animClock = now;
+  // One fixed 1/120 s step. Everything that can change the result of a match
+  // happens in here, so a seed plays out the same live (any frame rate or speed)
+  // as it does off-screen in the scanner.
+  function simTick() {
+    for (const f of state.fighters) {
+      f.prevX = f.x;
+      f.prevY = f.y;
+      f.prevAngles = f.weaponAngles.slice();
+    }
+    state.elapsed += FIXED_DT;
+    stepPhysics(FIXED_DT);
+    if (state.blackFlashCooldown > 0) state.blackFlashCooldown = Math.max(0, state.blackFlashCooldown - FIXED_DT);
+  }
 
+  // Draws fighters between the last two ticks so motion stays smooth whatever the
+  // refresh rate (ticks are 120 Hz, screens 60-165 Hz). Render only: the real
+  // positions are put back right after drawing.
+  function withInterpolation(draw) {
+    const live = state.running && !state.paused && !state.finished && !state.koPending;
+    const alpha = clamp(state.stepAcc / FIXED_DT, 0, 1);
+    if (!live || alpha >= 0.999) {
+      draw();
+      return;
+    }
+    const saved = [];
+    for (const f of state.fighters) {
+      if (f.prevX === undefined) continue;
+      const dx = f.x - f.prevX;
+      const dy = f.y - f.prevY;
+      if (dx * dx + dy * dy > 80 * 80) continue; // warp blink: draw the new spot, no smear
+      saved.push([f, f.x, f.y, f.weaponAngles]);
+      f.x = f.prevX + dx * alpha;
+      f.y = f.prevY + dy * alpha;
+      const pa = f.prevAngles;
+      if (pa && pa.length === f.weaponAngles.length) {
+        f.weaponAngles = f.weaponAngles.map((a, i) => pa[i] + (a - pa[i]) * alpha);
+      }
+    }
+    try {
+      draw();
+    } finally {
+      for (const [f, x, y, angles] of saved) {
+        f.x = x;
+        f.y = y;
+        f.weaponAngles = angles;
+      }
+    }
+  }
+
+  let hudTimer = 0;
+  // Real-time driver: turns wall-clock frame time into fixed ticks. Hit-stop and
+  // the post-KO slow motion only delay ticks or move the already-decided fighters,
+  // so they never change the outcome.
+  function advanceFrame(rawDt) {
     const [lf0, lf1] = state.fighters;
     const anyPhase2Plus = Boolean((lf0 && lf0.phaseStage >= 2) || (lf1 && lf1.phaseStage >= 2));
     const anyHighTension = Boolean((lf0 && lf0.tension >= 75) || (lf1 && lf1.tension >= 75));
@@ -4585,14 +5433,16 @@
         if (state.hitStop > 0) {
           state.hitStop = Math.max(0, state.hitStop - rawDt);
         } else {
-          state.elapsed += dt;
-          if (ui.matchTimer) ui.matchTimer.textContent = formatTime(state.elapsed);
-          // 120Hz Physics Substeps (~0.00833s max step)
-          const substeps = Math.max(2, Math.ceil(dt / (1 / 120)));
-          for (let s = 0; s < substeps; s++) {
-            stepPhysics(dt / substeps);
-            if (state.koPending || state.finished) break;
+          state.stepAcc += dt;
+          let ticks = 0;
+          while (state.stepAcc >= FIXED_DT && ticks < MAX_TICKS_PER_FRAME) {
+            state.stepAcc -= FIXED_DT;
+            simTick();
+            ticks += 1;
+            if (state.koPending || state.finished || state.hitStop > 0) break;
           }
+          if (ticks >= MAX_TICKS_PER_FRAME) state.stepAcc = 0; // tab was frozen: drop the backlog
+          if (ui.matchTimer) ui.matchTimer.textContent = formatTime(state.elapsed);
         }
         updateVisuals(dt, rawDt);
       }
@@ -4604,9 +5454,23 @@
         updateHud();
       }
     }
+  }
 
-    render();
-    if (state.clipMode || recorderState.active) renderReel();
+  function loop(now) {
+    const rawDt = Math.min(0.05, (now - state.lastFrame) / 1000);
+    state.lastFrame = now;
+    // The scanner borrows the match state between its chunks; leave it alone.
+    if (state.scanning) {
+      requestAnimationFrame(loop);
+      return;
+    }
+    if (!(state.running && state.paused)) state.animClock = now;
+    advanceFrame(rawDt);
+
+    withInterpolation(() => {
+      render();
+      if (state.clipMode || recorderState.active) renderReel();
+    });
     // Auto-stop a Reels recording shortly after the winner card appears.
     if (recorderState.active && recorderState.autoStop && state.finished) {
       if (!recorderState.stopAt) recorderState.stopAt = now + REEL_OUTRO_MS;

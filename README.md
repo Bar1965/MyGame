@@ -14,8 +14,9 @@ Three vanilla HTML5 Canvas physics battle arenas built for desktop play and vert
    - Directional strike telegraphs, parry sparks, `Drag & Slam`, `Selection Trap`, `HP Drain`, and `Ink Reflect`
 3. **AURA CLASH (`duel.html`) — Multi-Phase Force Duel**
    - 6 Aura Core fighters (`AETHER`, `CRIMSON`, `TEMPEST`, `ABYSS`, `SOLAR`, `AEGIS`)
-   - `Duel 3P`, `Boss 5P`, `Hyper`, and **Custom Match & Fighter Editor** (names, colors, 1–5 phases, stats, `localStorage` presets, Share Code JSON/Base64)
-   - 120Hz combat physics with Multi-Phase Shatter, Center `Force Clash` beam struggle, Dark Impact Frame `Black Flash`, Conditional Threshold Skills, and Secret Triggers (`3x Crit Overdrive`, `Last Stand Miracle`)
+   - `Duel 3P`, `Boss 5P`, `Hyper`, `Gauntlet`, `Bracket`, **Aura League** seasons, and **Custom Match & Fighter Editor** (names, colors, 1–5 phases, stats, `localStorage` presets, Share Code JSON/Base64)
+   - Fixed-step 120Hz combat physics with Multi-Phase Shatter, Center `Force Clash` beam struggle, Dark Impact Frame `Black Flash`, Conditional Threshold Skills, and Secret Triggers (`3x Crit Overdrive`, `Last Stand Miracle`)
+   - Seeded matches: the same seed replays the same duel, and **Find Best Duel** picks the most dramatic one before you record
 
 ## Capture & Keyboard Shortcuts
 
@@ -33,6 +34,18 @@ Three vanilla HTML5 Canvas physics battle arenas built for desktop play and vert
 In `9:16 Clip` mode the arena is shown inside a 1080×1920 broadcast frame: names, per-phase HP bars and timer sit inside Instagram's safe zone (top 14% and bottom 35% are kept free for the Reels header and caption), with one big callout at a time and a winner card at the end.
 
 `REC` (or `V`) records exactly that frame with game audio. When no duel is running it starts a fresh one so the clip opens on the face-off hook, then stops by itself ~2.5 s after the winner card. Chrome/Edge save an `.mp4` (H.264/AAC, ready for Instagram); other browsers fall back to `.webm`. Keep the tab in front while recording, because browsers pause hidden tabs.
+
+During the face-off and the first seconds each fighter's HUD shows its one-line rule (`5 HITS → CROSS CLEAVE`); after that, pips next to `VS` (and inside each core) fill up toward that skill, so viewers can see it coming.
+
+### Seeds and Find Best Duel
+
+Every match runs on a 6-digit seed, shown in the seed pill next to the parry counter. The simulation advances in fixed 1/120 s ticks, so a seed replays the identical duel at any frame rate or speed setting. Click the pill to lock the current seed: Reset, Rematch and `REC` then replay that exact duel (handy when a live duel turns out great and you want it on video). Director buttons and `K`/`L` are disabled while a seed is locked, since they would change the outcome.
+
+**Find Best Duel** (Setup → Matchup) simulates 30 duels of the current matchup off-screen in about a second, scores each one for drama (comeback, tight finish, both fighters on their last legs, lead changes, long final showdown) and locks the best seed. Pick another row to lock a different one, or scan 30 more. Works for `Duel 3P`, `Boss 5P`, `Hyper` and `Custom`.
+
+### Aura League
+
+A season is a round robin (every core meets every other core once: 15 episodes), then semifinals 1v4 and 2v3, then the final. Each episode has a fixed seed derived from the season and episode number, and only its first result counts, so the table stays honest and a failed recording can be redone with the same duel. League episodes use standard rules (Sanctum map, all mods on). In a Reels clip the HUD shows each core's record, the footer shows `AURA LEAGUE S1 • EP 7/18`, and the winner card ends on the standings and the next episode. Progress is kept in `localStorage`; `New Season` starts over.
 
 ## Run Locally
 

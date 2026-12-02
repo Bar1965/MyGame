@@ -1882,3 +1882,240 @@ body.clean-mode:not(.clip-mode) .arena-container {
     grid-template-columns: repeat(2, 1fr);
   }
 }
+
+/* Seed pill: shows the match seed; locked seeds replay the exact same duel */
+.seed-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1.5px dashed var(--border-strong);
+  border-radius: 9px;
+  padding: 4px 9px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.seed-pill:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.seed-pill.is-locked {
+  border-style: solid;
+  border-color: #eab308;
+  background: rgba(234, 179, 8, 0.14);
+}
+
+.seed-pill:disabled {
+  cursor: default;
+}
+
+.btn-primary:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.btn-primary.small-btn {
+  padding: 5px 11px;
+  font-size: 11.5px;
+  border-radius: 7px;
+}
+
+/* Find Best Duel */
+.scan-box {
+  margin: 10px 0 4px;
+  padding: 10px;
+  border: 1.5px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-muted);
+}
+
+.scan-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.scan-status {
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.scan-results {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.scan-results:empty {
+  display: none;
+}
+
+.scan-row {
+  display: grid;
+  grid-template-columns: 38px 1fr auto;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  color: var(--text);
+  background: var(--surface);
+  border: 1.5px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 8px;
+  cursor: pointer;
+}
+
+.scan-row:hover {
+  border-color: var(--accent);
+}
+
+.scan-row.is-locked {
+  border-color: #eab308;
+  box-shadow: 0 0 0 1px rgba(234, 179, 8, 0.45) inset;
+}
+
+.scan-score {
+  display: grid;
+  place-items: center;
+  height: 30px;
+  border-radius: 7px;
+  background: #0f172a;
+  color: #fde047;
+  font-weight: 900;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.scan-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.scan-main small {
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.scan-seed {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The scanner borrows the match state for a moment: keep hands off the controls */
+body.is-scanning {
+  cursor: progress;
+}
+
+body.is-scanning .top-bar,
+body.is-scanning .stage-telemetry,
+body.is-scanning .setup-panel {
+  pointer-events: none;
+  opacity: 0.75;
+}
+
+/* Aura League */
+.league-view {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+
+.league-table {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 8px 0;
+}
+
+.lg-row {
+  display: grid;
+  grid-template-columns: 26px 1fr 52px 64px;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.lg-row.lg-head {
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.lg-row.is-champ {
+  border-color: #eab308;
+  background: rgba(234, 179, 8, 0.14);
+}
+
+.league-next {
+  margin: 4px 0 8px;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.league-episodes {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.lg-ep {
+  display: grid;
+  grid-template-columns: 48px 1fr auto;
+  gap: 6px;
+  align-items: center;
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 5px 8px;
+  cursor: pointer;
+}
+
+.lg-ep:hover {
+  border-color: var(--accent);
+}
+
+.lg-ep.is-done {
+  opacity: 0.78;
+}
+
+.lg-ep.is-current {
+  border-color: #eab308;
+  opacity: 1;
+}
