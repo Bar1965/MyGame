@@ -2120,3 +2120,12 @@ body.is-scanning .setup-panel {
   border-color: #eab308;
   opacity: 1;
 }
+
+.btn-secondary.league-rec {
+  border-color: rgba(239, 68, 68, 0.6);
+  color: #fca5a5;
+}
+
+body:not(.dark-theme) .btn-secondary.league-rec {
+  color: #b91c1c;
+}

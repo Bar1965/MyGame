@@ -55,7 +55,9 @@ Every match runs on a 6-digit seed, shown in the seed pill next to the parry cou
 
 ### Aura League
 
-A season is a round robin (every core meets every other core once: 15 episodes), then semifinals 1v4 and 2v3, then the final. Each episode has a fixed seed derived from the season and episode number, and only its first result counts, so the table stays honest and a failed recording can be redone with the same duel. League episodes use standard rules (Sanctum map, all mods on). In a Reels clip the HUD shows each core's record, the footer shows `AURA LEAGUE S1 • EP 7/18`, and the winner card ends on the standings and the next episode. Progress is kept in `localStorage`; `New Season` starts over.
+A season is a round robin (every core meets every other core once: 15 episodes), then semifinals 1v4 and 2v3, then the final. Each episode has a fixed seed derived from the season and episode number, and only its first result counts, so the table stays honest and a failed recording can be redone with the same duel. League episodes use standard rules (Sanctum map, all mods on).
+
+How to run a season: press **League** in the top bar. The League panel shows the table and the schedule; `▶ PLAY EP n` starts the next episode and `● REC EP n` records it as a Reels clip. After an episode, FIGHT, Space, REC or `▶ NEXT EPISODE` move on to the next one; click an episode in the list to replay it (its first result stays). In a Reels clip the strip shows `AURA LEAGUE S1 • EP 07`, the skill intro cards carry each core's rank and record, the HUD shows records, and the winner card ends on the standings and the next episode. Progress is kept in `localStorage`; `New Season` starts over.
 
 ## Run Locally
 

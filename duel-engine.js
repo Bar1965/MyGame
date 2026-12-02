@@ -273,6 +273,7 @@
     leagueNext: document.getElementById("leagueNext"),
     leagueEpisodes: document.getElementById("leagueEpisodes"),
     btnLeaguePlay: document.getElementById("btnLeaguePlay"),
+    btnLeagueRec: document.getElementById("btnLeagueRec"),
     btnLeagueReset: document.getElementById("btnLeagueReset"),
   };
 
@@ -4032,6 +4033,7 @@
         </div>
       `).join("");
     }
+    if (ui.btnRematch) ui.btnRematch.textContent = leagueEp && nextLeagueIndex() >= 0 ? "▶ NEXT EPISODE" : "↻ REMATCH";
     if (ui.winnerOverlay) ui.winnerOverlay.classList.remove("hidden");
     updateHud();
     syncTransport();
@@ -4264,6 +4266,25 @@
         weaponAngles: f.weaponAngles.map((a) => a + spin),
       }, false);
       g.drawImage(portraitCanvas, px - half, cy - half);
+    }
+
+    // League episodes: rank and record on the card's top edge.
+    if (currentLeagueEpisode()) {
+      const table = leagueTable();
+      const pos = table.findIndex((r) => r.i === ARCHETYPES.indexOf(f.kit));
+      if (pos >= 0) {
+        const label = `#${pos + 1}  •  ${table[pos].w}-${table[pos].l}`;
+        g.font = `900 24px ${REEL_FONT}`;
+        const pw = g.measureText(label).width + 36;
+        const pillX = x + w - pw - 24; // top-right edge on both cards, clear of the names
+        reelRoundRect(g, pillX, top - 18, pw, 36, 18);
+        g.fillStyle = f.color;
+        g.fill();
+        g.fillStyle = "#0f172a";
+        g.textAlign = "center";
+        g.textBaseline = "middle";
+        g.fillText(label, pillX + pw / 2, top);
+      }
     }
 
     // Name, title, skill name, then the one-sentence description.
@@ -5075,7 +5096,10 @@
       sound.ensure(true);
       if (!state.clipMode) toggleClipMode();
       setSetupOpen(false);
-      if (!state.running || state.finished) resetMatch(true);
+      if (!state.running || state.finished) {
+        if (state.finished) advanceLeagueAfterResult();
+        resetMatch(true);
+      }
       render();
       renderReel();
 
@@ -5232,8 +5256,10 @@
     setSetupOpen(false);
     sound.ensure();
     sound.playUiClick();
-    if (state.finished) resetMatch(true);
-    else {
+    if (state.finished) {
+      advanceLeagueAfterResult();
+      resetMatch(true);
+    } else {
       state.running = true;
       state.paused = false;
       if (state.elapsed < 0.05 && !state.intro.active && !state.clash.active) {
@@ -5265,7 +5291,12 @@
     ui.btnSound.setAttribute("aria-pressed", sound.enabled ? "true" : "false");
   });
 
-  ui.btnRematch?.addEventListener("click", () => { sound.ensure(); sound.playUiClick(); resetMatch(true); });
+  ui.btnRematch?.addEventListener("click", () => {
+    sound.ensure();
+    sound.playUiClick();
+    advanceLeagueAfterResult();
+    resetMatch(true);
+  });
   ui.btnWinnerSetup?.addEventListener("click", () => {
     ui.winnerOverlay?.classList.add("hidden");
     setSetupOpen(true);
@@ -5293,11 +5324,20 @@
     if (state.lockedSeed !== null) unlockSeed(true);
     else lockSeed(state.seed);
   });
+  // PLAY / REC start the next unplayed episode straight away; the episode list
+  // below is for replaying a specific one.
   ui.btnLeaguePlay?.addEventListener("click", () => {
     const next = nextLeagueIndex();
-    if (next < 0) return;
+    if (next < 0 || state.scanning) return;
+    loadLeagueEpisode(next);
+    startFight();
+  });
+  ui.btnLeagueRec?.addEventListener("click", () => {
+    const next = nextLeagueIndex();
+    if (next < 0 || state.scanning || recorderState.active) return;
     sound.playUiClick();
     loadLeagueEpisode(next);
+    toggleRecording();
   });
   ui.leagueEpisodes?.addEventListener("click", (e) => {
     const row = e.target.closest(".lg-ep");
@@ -5757,6 +5797,17 @@
     return league.episodes.findIndex((e) => !e.result);
   }
 
+  // A season moves forward: starting again (FIGHT, Space, REC, Rematch) after a
+  // decided episode loads the next unplayed one instead of replaying it.
+  function advanceLeagueAfterResult() {
+    const e = currentLeagueEpisode();
+    if (!e || !e.result) return false;
+    const next = nextLeagueIndex();
+    if (next < 0 || next === state.leagueEp) return false;
+    loadLeagueEpisode(next);
+    return true;
+  }
+
   function leagueStageLabel(e) {
     if (!e) return "";
     if (e.stage === "SF1") return "SEMIFINAL 1";
@@ -5859,7 +5910,11 @@
     }
     if (ui.btnLeaguePlay) {
       ui.btnLeaguePlay.disabled = !next;
-      ui.btnLeaguePlay.textContent = next ? `▶ LOAD ${leagueStageLabel(next)}` : "SEASON COMPLETE";
+      ui.btnLeaguePlay.textContent = next ? `▶ PLAY ${leagueStageLabel(next)}` : "SEASON COMPLETE";
+    }
+    if (ui.btnLeagueRec) {
+      ui.btnLeagueRec.disabled = !next;
+      ui.btnLeagueRec.textContent = next ? `● REC ${leagueStageLabel(next)}` : "● REC";
     }
     if (ui.leagueEpisodes) {
       ui.leagueEpisodes.innerHTML = league.episodes.map((e, idx) => {
