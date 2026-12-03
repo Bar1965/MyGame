@@ -2207,6 +2207,51 @@ body.is-scanning .setup-panel {
   opacity: 1;
 }
 
+.lg-past {
+  margin-left: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(234, 179, 8, 0.55);
+  color: #eab308;
+  font-size: 9.5px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.league-archive {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 12px;
+}
+
+.lg-archive-head {
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.lg-archive-row {
+  display: grid;
+  grid-template-columns: 36px 1fr auto;
+  gap: 6px;
+  align-items: center;
+  padding: 5px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--surface-muted);
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.lg-archive-row > span:last-child {
+  color: var(--muted);
+  font-size: 11px;
+}
+
 .btn-secondary.league-rec {
   border-color: rgba(239, 68, 68, 0.6);
   color: #fca5a5;

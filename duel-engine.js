@@ -7,15 +7,65 @@
   const STATS_KEY = "aura_clash_stats_v1";
   const PRESET_KEY = "aura_clash_custom_preset_v1";
 
-  // Balance & pacing constants (tuned with headless simulations of thousands of duels).
-  const GALE_TEMPO_COOLDOWN = 4; // s between TEMPEST Gale Tempo releases
-  const THERMAL_RELEASE_COOLDOWN = 4; // s before SOLAR can charge Thermal Release again
-  const OVERDRIVE_START = 45; // s when Sudden Overdrive damage escalation begins
-  const OVERDRIVE_RAMP = 0.085; // damage multiplier gained per second of overdrive
-  // "Sengit" pacing: early phases are lighter and the last phase heavier (same
-  // total HP), so the Final Showdown lasts ~8s instead of evaporating in ~4s.
-  const EARLY_PHASE_HP_MUL = 0.8;
-  const FINAL_PHASE_HP_MUL = 1.4;
+  // Balance & pacing values (tuned with headless simulations of thousands of duels).
+  // They belong to the active ruleset (see RULESETS below), so read them through TUNE.
+  const TUNE = {
+    galeTempoCooldown: 4, // s between TEMPEST Gale Tempo releases
+    thermalReleaseCooldown: 4, // s before SOLAR can charge Thermal Release again
+    overdriveStart: 45, // s when Sudden Overdrive damage escalation begins
+    overdriveRamp: 0.085, // damage multiplier gained per second of overdrive
+    // "Sengit" pacing: early phases are lighter and the last phase heavier (same
+    // total HP), so the Final Showdown lasts ~8s instead of evaporating in ~4s.
+    earlyPhaseHpMul: 0.8,
+    finalPhaseHpMul: 1.4,
+  };
+
+  // Rulesets ("patches"). A balance patch changes the result of every seed, so each
+  // patch is a ruleset and every league season keeps the ruleset it was created with:
+  // Season 1 keeps replaying the same duels after a later patch, and a new season
+  // starts on the newest ruleset for its number. Ruleset 1 is the game as it was when
+  // rulesets were introduced. A patch lists only what it changes, on top of the one
+  // before it: `kits` overrides fields of a core in duel-roster.js (numbers or the
+  // skill text shown on screen), `tune` overrides TUNE.
+  //   { id: 2, fromSeason: 2, name: "Season 2 patch", kits: { tempest: { damage: 9.5 } }, tune: {} }
+  // After adding one, run `node tools/check-determinism.mjs --update` to save the new
+  // ruleset's results; saved league seasons must keep passing unchanged.
+  const RULESETS = [
+    { id: 1, fromSeason: 1, name: "Launch rules", kits: {}, tune: {} },
+  ];
+  const LATEST_RULES = RULESETS[RULESETS.length - 1].id;
+  const BASE_TUNE = { ...TUNE };
+  const BASE_KITS = ARCHETYPES.map((k) => ({ ...k }));
+  let appliedRules = 0;
+
+  function knownRules(id) {
+    return RULESETS.some((r) => r.id === id);
+  }
+
+  // The newest ruleset a season number may use.
+  function rulesForSeason(season) {
+    let id = RULESETS[0].id;
+    for (const r of RULESETS) if (r.fromSeason <= season) id = r.id;
+    return id;
+  }
+
+  // Puts the cores and TUNE in the state of ruleset `id`: base values, then every patch
+  // up to it in order. Cores are patched in place so `ARCHETYPES.indexOf(kit)` and
+  // every screen that shows a core's numbers keep working.
+  function applyRules(id) {
+    if (id === appliedRules) return;
+    ARCHETYPES.forEach((k, i) => Object.assign(k, BASE_KITS[i]));
+    Object.assign(TUNE, BASE_TUNE);
+    for (const r of RULESETS) {
+      if (r.id > id) break;
+      for (const [kitId, patch] of Object.entries(r.kits || {})) {
+        const k = ARCHETYPES.find((x) => x.id === kitId);
+        if (k) Object.assign(k, patch);
+      }
+      Object.assign(TUNE, r.tune || {});
+    }
+    appliedRules = id;
+  }
 
   // Skill intro: a real-time screen describing both fighters' skills, shown in the
   // Reels frame before the face-off. It runs on wall-clock time and never ticks the
@@ -376,6 +426,7 @@
     leagueTable: document.getElementById("leagueTable"),
     leagueNext: document.getElementById("leagueNext"),
     leagueEpisodes: document.getElementById("leagueEpisodes"),
+    leagueArchive: document.getElementById("leagueArchive"),
     btnLeaguePlay: document.getElementById("btnLeaguePlay"),
     btnLeagueRec: document.getElementById("btnLeagueRec"),
     btnLeagueRedoEp: document.getElementById("btnLeagueRedoEp"),
@@ -2416,7 +2467,7 @@
   // Max HP of the phase a fighter is in when `phasesLeft` phases remain.
   function phaseHpFor(f, phasesLeft) {
     if (!f.hpShape) return f.baseHp;
-    return Math.round(f.baseHp * (phasesLeft <= 1 ? FINAL_PHASE_HP_MUL : EARLY_PHASE_HP_MUL));
+    return Math.round(f.baseHp * (phasesLeft <= 1 ? TUNE.finalPhaseHpMul : TUNE.earlyPhaseHpMul));
   }
 
   // Total HP still standing across the current and all remaining phases.
@@ -2528,7 +2579,7 @@
     const angles = Array.from({ length: kit.weaponCount }, (_, i) => (i * TWO_PI) / kit.weaponCount);
     const effHp = trait === "glass_cannon" ? Math.max(60, Math.round(opts.hpPerPhase * 0.75)) : opts.hpPerPhase;
     const hpShape = Boolean(opts.hpShape) && opts.phases > 1;
-    const startHp = hpShape ? Math.round(effHp * EARLY_PHASE_HP_MUL) : effHp;
+    const startHp = hpShape ? Math.round(effHp * TUNE.earlyPhaseHpMul) : effHp;
     const szScale = opts.sizeScale || 1;
     const effRadius = Math.max(14, Math.round((trait === "juggernaut" ? kit.radius + 4 : kit.radius) * szScale));
     const effKb = trait === "juggernaut" ? Math.round(kit.knockback * 1.30) : kit.knockback;
@@ -2808,6 +2859,7 @@
     }
     seedRng(state.seed);
     state.stepAcc = 0;
+    applyRules(activeRulesId());
 
     const cfg = getActiveConfig();
     const specs = cfg.fighters ? cfg.fighters : [cfg.p1, cfg.p2];
@@ -3183,7 +3235,7 @@
       // Balance (sim-tested): uncapped Gale Tempo on every streak parry gave
       // TEMPEST an ~86% win rate. Cooldown + smaller payload brings it in line.
       if (f.parryLocalStreak >= f.kit.threshold && state.elapsed >= f.galeReadyAt) {
-        f.galeReadyAt = state.elapsed + GALE_TEMPO_COOLDOWN;
+        f.galeReadyAt = state.elapsed + TUNE.galeTempoCooldown;
         f.galeCritTimer = 3.5;
         const ang = Math.atan2(opp.y - f.y, opp.x - f.x);
         [-0.22, 0.22].forEach((off) => {
@@ -3223,7 +3275,7 @@
       f.condCount += isAwake ? 2 : 1;
       if (f.condCount >= f.kit.threshold) {
         f.condCount = 0;
-        f.thermalReadyAt = state.elapsed + THERMAL_RELEASE_COOLDOWN;
+        f.thermalReadyAt = state.elapsed + TUNE.thermalReleaseCooldown;
         const ang = Math.atan2(opp.y - f.y, opp.x - f.x);
         // Sweeping Plasma Beam
         const bx2 = f.x + Math.cos(ang) * 460;
@@ -3473,8 +3525,8 @@
     // The escalation restarts from 1x when the Final Showdown begins, so the last
     // phase is a real back-and-forth instead of a ~4s burst at 2x damage.
     let rampClock = state.elapsed;
-    if (state.finalShowdownAt !== null) rampClock = Math.min(rampClock, OVERDRIVE_START + (state.elapsed - state.finalShowdownAt));
-    const timeRamp = rampClock >= OVERDRIVE_START ? 1 + (rampClock - OVERDRIVE_START) * OVERDRIVE_RAMP : 1.0;
+    if (state.finalShowdownAt !== null) rampClock = Math.min(rampClock, TUNE.overdriveStart + (state.elapsed - state.finalShowdownAt));
+    const timeRamp = rampClock >= TUNE.overdriveStart ? 1 + (rampClock - TUNE.overdriveStart) * TUNE.overdriveRamp : 1.0;
     let dmg = rawAmt * timeRamp;
     let isCrit = false;
     let consumedWarp = false;
@@ -7458,12 +7510,16 @@
 
   const prerollCardCache = new Map();
 
-  // League rank line on a skill-intro card ("#2 • 3-1"), "" outside the league.
+  // League rank line on a skill-intro card ("#2 • 3-1", plus "DEFENDING CHAMP" or
+  // "S1 CHAMP" from Past Seasons), "" outside the league.
   function introRankLabel(f) {
     if (!currentLeagueEpisode()) return "";
     const table = leagueTable();
-    const pos = table.findIndex((r) => r.i === ARCHETYPES.indexOf(f.kit));
-    return pos >= 0 ? `#${pos + 1}  •  ${table[pos].w}-${table[pos].l}` : "";
+    const kitIdx = ARCHETYPES.indexOf(f.kit);
+    const pos = table.findIndex((r) => r.i === kitIdx);
+    if (pos < 0) return "";
+    const champ = championLabel(kitIdx);
+    return `#${pos + 1}  •  ${table[pos].w}-${table[pos].l}${champ ? `  •  ${champ}` : ""}`;
   }
 
   function getCachedIntroCard(f, slot, bodyless, rankLabel) {
@@ -9802,19 +9858,28 @@
     if (state.mode === "league") loadLeagueEpisode(0);
     else renderLeaguePanel();
   }
-  // "Season N ▶": the next season (new matchup order and seeds).
+  // "Season N ▶": the next season (new matchup order and seeds). The season it leaves
+  // goes into Past Seasons (champion, table, every result), so a finished season moves
+  // on straight away; leaving one halfway still asks.
   ui.btnLeagueReset?.addEventListener("click", () => {
-    const played = league.episodes.some((e) => e.result);
-    if (played && !window.confirm(`Start Season ${league.season + 1}? The Season ${league.season} table will be cleared.`)) return;
+    const played = leaguePlayedCount(league);
+    const finished = league.episodes.some((e) => e.stage === "FINAL" && e.result);
+    if (played && !finished && !window.confirm(`Season ${league.season} isn't finished (${played}/18 played). Start Season ${league.season + 1} anyway? The results so far are kept under Past Seasons.`)) return;
     sound.playUiClick();
-    switchLeague(newSeason(league.season + 1));
+    const next = league.season + 1;
+    switchLeague(newSeason(next, archiveWithSeason(league)));
+    triggerAlertBanner(`SEASON ${next} BEGINS`);
   });
-  // Back to Season 1, episode 1 from anywhere (e.g. after moving on by mistake).
+  // Back to Season 1, episode 1 from anywhere: a fresh start of the whole league.
   // Seeds come from the season and episode number, so Season 1 replays the same duels.
   ui.btnLeagueRestart?.addEventListener("click", () => {
-    const played = league.episodes.filter((e) => e.result).length;
-    const lost = played ? ` The ${played} result${played === 1 ? "" : "s"} of Season ${league.season} will be cleared.` : "";
-    if ((played || league.season !== 1) && !window.confirm(`Reset the Aura League to Season 1, episode 1?${lost}`)) return;
+    const played = leaguePlayedCount(league);
+    const past = (league.archive || []).length;
+    const lost = [
+      played ? `the ${played} result${played === 1 ? "" : "s"} of Season ${league.season}` : "",
+      past ? `${past} past season${past === 1 ? "" : "s"}` : "",
+    ].filter(Boolean).join(" and ");
+    if ((played || past || league.season !== 1) && !window.confirm(`Reset the Aura League to Season 1, episode 1?${lost ? ` This clears ${lost} (Export Save first to keep a copy).` : ""}`)) return;
     sound.playUiClick();
     switchLeague(newSeason(1));
   });
@@ -10044,6 +10109,10 @@
       if ((state.custom.fighterCount || 2) > 2) key.royaleOrder = state.royaleOrder;
     }
     if (state.mode === "league") key.ep = state.leagueEp;
+    // A patch plays every seed differently (and gets its own win odds). Left out for
+    // the first ruleset so locked seeds and odds from before rulesets keep their key.
+    const rules = activeRulesId();
+    if (rules !== RULESETS[0].id) key.rules = rules;
     return JSON.stringify(key);
   }
 
@@ -10478,34 +10547,157 @@
     return pairs;
   }
 
-  function newSeason(season) {
+  // Season 1 keeps the original circle-method order: its seeds and results are fixed.
+  // Later seasons get their own order (a fixed shuffle per season number) instead of
+  // the same 15 matchups in the same order with new seeds. Each round still has every
+  // core once, and no core plays two episodes in a row.
+  function seasonPairs(season, n) {
+    const pairs = roundRobinPairs(n);
+    if (season <= 1) return pairs;
+    let s = seedFromText(`AURA-S${season}-ORDER`);
+    const rand = () => {
+      s = (s + 0x6d2b79f5) >>> 0;
+      let t = s;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const shuffle = (arr) => {
+      for (let i = arr.length - 1; i > 0; i--) {
+        const j = Math.floor(rand() * (i + 1));
+        [arr[i], arr[j]] = [arr[j], arr[i]];
+      }
+      return arr;
+    };
+    const perm = shuffle(Array.from({ length: n }, (_, i) => i));
+    const per = n / 2;
+    const rounds = [];
+    for (let r = 0; r < pairs.length; r += per) rounds.push(pairs.slice(r, r + per).map(([a, b]) => [perm[a], perm[b]]));
+    const out = [];
+    for (const round of shuffle(rounds)) {
+      shuffle(round);
+      const last = out[out.length - 1];
+      if (last) {
+        const k = round.findIndex(([a, b]) => !last.includes(a) && !last.includes(b));
+        if (k > 0) round.unshift(...round.splice(k, 1));
+      }
+      out.push(...round);
+    }
+    return out;
+  }
+
+  function newSeason(season, archive = []) {
     const p1Count = new Array(ARCHETYPES.length).fill(0);
-    const episodes = roundRobinPairs(ARCHETYPES.length).map(([a, b], i) => {
+    const episodes = seasonPairs(season, ARCHETYPES.length).map(([a, b], i) => {
       let [x, y] = [a, b];
       if (p1Count[x] > p1Count[y]) [x, y] = [y, x]; // share the P1 side evenly
       p1Count[x] += 1;
       return { ep: i + 1, stage: "RR", a: x, b: y, seed: seedFromText(`AURA-S${season}-EP${i + 1}`), result: null };
     });
-    return { v: 1, season, episodes };
+    return { v: 1, season, rules: rulesForSeason(season), episodes, archive };
   }
+
+  const LEAGUE_STAGES = ["RR", "SF1", "SF2", "FINAL"];
+  const kitIndexOk = (k) => Number.isInteger(k) && k >= 0 && k < ARCHETYPES.length;
 
   // Saved seasons are read back into HTML, so every field is type-checked.
   function validLeague(raw) {
     if (!raw || raw.v !== 1 || !Array.isArray(raw.episodes) || raw.episodes.length < 15 || raw.episodes.length > 18) return false;
-    const kitOk = (k) => Number.isInteger(k) && k >= 0 && k < ARCHETYPES.length;
-    const resultOk = (r) => r === null || (r && kitOk(r.w) && kitOk(r.l) && Number.isFinite(r.margin) && Number.isFinite(r.time));
-    return raw.episodes.every((e, i) => e && e.ep === i + 1 && ["RR", "SF1", "SF2", "FINAL"].includes(e.stage)
-      && kitOk(e.a) && kitOk(e.b) && e.a !== e.b && Number.isInteger(e.seed) && resultOk(e.result));
+    const resultOk = (r) => r === null || (r && kitIndexOk(r.w) && kitIndexOk(r.l) && Number.isFinite(r.margin) && Number.isFinite(r.time));
+    return raw.episodes.every((e, i) => e && e.ep === i + 1 && LEAGUE_STAGES.includes(e.stage)
+      && kitIndexOk(e.a) && kitIndexOk(e.b) && e.a !== e.b && Number.isInteger(e.seed) && resultOk(e.result));
   }
 
   function leaguePlayedCount(lg) {
     return lg && Array.isArray(lg.episodes) ? lg.episodes.filter((e) => e && e.result).length : 0;
   }
 
+  // Past seasons ("archive"): one summary per season number, oldest first. A broken
+  // entry is dropped on its own; it never costs the current season.
+  //   { season, rules, complete, champion, runnerUp, table: [[core, w, l, net]...],
+  //     eps: [[stage, a, b, winner, margin, time, finish]...] }
+  function sanitizeArchive(list) {
+    if (!Array.isArray(list)) return [];
+    const bySeason = new Map();
+    for (const s of list.slice(-500)) {
+      if (!s || typeof s !== "object" || !Number.isInteger(s.season) || s.season < 1 || s.season > 9999) continue;
+      const eps = (Array.isArray(s.eps) ? s.eps : [])
+        .filter((e) => Array.isArray(e) && LEAGUE_STAGES.includes(e[0]) && kitIndexOk(e[1]) && kitIndexOk(e[2]) && e[1] !== e[2]
+          && (e[3] === e[1] || e[3] === e[2]) && Number.isFinite(e[4]) && Number.isFinite(e[5]))
+        .slice(0, 18)
+        .map((e) => [e[0], e[1], e[2], e[3], Math.round(e[4]), Math.round(e[5]), typeof e[6] === "string" && /^[a-z_]{1,24}$/.test(e[6]) ? e[6] : null]);
+      const table = (Array.isArray(s.table) ? s.table : [])
+        .filter((r) => Array.isArray(r) && kitIndexOk(r[0]) && Number.isInteger(r[1]) && Number.isInteger(r[2]) && Number.isFinite(r[3]))
+        .slice(0, ARCHETYPES.length)
+        .map((r) => [r[0], r[1], r[2], Math.round(r[3])]);
+      bySeason.set(s.season, {
+        season: s.season,
+        rules: Number.isInteger(s.rules) ? s.rules : 1,
+        complete: s.complete === true && kitIndexOk(s.champion),
+        champion: kitIndexOk(s.champion) ? s.champion : null,
+        runnerUp: kitIndexOk(s.runnerUp) ? s.runnerUp : null,
+        table,
+        eps,
+      });
+    }
+    return [...bySeason.values()].sort((a, b) => a.season - b.season);
+  }
+
+  function seasonSummary(lg) {
+    const final = lg.episodes.find((e) => e.stage === "FINAL" && e.result);
+    return {
+      season: lg.season,
+      rules: lg.rules,
+      complete: Boolean(final),
+      champion: final ? final.result.w : null,
+      runnerUp: final ? final.result.l : null,
+      table: leagueTable(lg).map((r) => [r.i, r.w, r.l, r.net]),
+      eps: lg.episodes.filter((e) => e.result).map((e) => [e.stage, e.a, e.b, e.result.w, e.result.margin, e.result.time, e.result.finish || null]),
+    };
+  }
+
+  // The archive with `lg` filed in (replacing an older copy of the same season).
+  function archiveWithSeason(lg) {
+    const rest = (lg.archive || []).filter((s) => s.season !== lg.season);
+    if (!leaguePlayedCount(lg)) return rest;
+    return sanitizeArchive([...rest, seasonSummary(lg)]);
+  }
+
+  // Titles a core has won in past seasons, and whether it won the season just before.
+  function championHistory(kitIdx) {
+    const past = (league && league.archive) || [];
+    const titles = past.filter((s) => s.complete && s.champion === kitIdx);
+    const prev = past.find((s) => s.season === league.season - 1);
+    return { titles: titles.length, defending: Boolean(prev && prev.complete && prev.champion === kitIdx), lastTitle: titles.length ? titles[titles.length - 1].season : null };
+  }
+
+  // Short on-card label: "DEFENDING CHAMP", "S1 CHAMP", "2X CHAMP" or "".
+  function championLabel(kitIdx) {
+    const h = championHistory(kitIdx);
+    if (h.defending) return h.titles > 1 ? `DEFENDING CHAMP • ${h.titles}X` : "DEFENDING CHAMP";
+    if (h.titles > 1) return `${h.titles}X CHAMP`;
+    if (h.titles === 1) return `S${h.lastTitle} CHAMP`;
+    return "";
+  }
+
   function parseLeaguePayload(raw) {
     if (!validLeague(raw)) return null;
     raw.season = boundedInt(raw.season, 1, 9999, 1);
+    // Saves from before rulesets were played on ruleset 1. A ruleset this build does not
+    // know (a save from a newer version) falls back to the newest one it has.
+    raw.rules = Number.isInteger(raw.rules) ? (knownRules(raw.rules) ? raw.rules : LATEST_RULES) : 1;
+    // Nothing played yet: the season moves up to the newest ruleset for its number
+    // (e.g. Season 2 created just before the Season 2 patch arrived).
+    if (leaguePlayedCount(raw) === 0) raw.rules = Math.max(raw.rules, rulesForSeason(raw.season));
+    raw.archive = sanitizeArchive(raw.archive).filter((s) => s.season < raw.season);
     return raw;
+  }
+
+  // The ruleset of the match being set up: a league episode plays on its season's
+  // ruleset, everything else on the newest one.
+  function activeRulesId() {
+    if (state.mode === "league" && state.leagueEp !== null && league) return league.rules || 1;
+    return LATEST_RULES;
   }
 
   function loadLeague() {
@@ -10588,9 +10780,9 @@
     return true;
   }
 
-  function leagueTable() {
+  function leagueTable(lg = league) {
     const rows = ARCHETYPES.map((k, i) => ({ i, w: 0, l: 0, net: 0 }));
-    const rr = league.episodes.filter((e) => e.stage === "RR" && e.result);
+    const rr = lg.episodes.filter((e) => e.stage === "RR" && e.result);
     for (const e of rr) {
       rows[e.result.w].w += 1;
       rows[e.result.l].l += 1;
@@ -10707,15 +10899,17 @@
     const table = leagueTable();
     const final = league.episodes.find((e) => e.stage === "FINAL");
     const champIdx = final && final.result ? final.result.w : null;
-    if (ui.leagueTitle) ui.leagueTitle.textContent = `Aura League • Season ${league.season}`;
+    const rulesName = RULESETS.length > 1 ? (RULESETS.find((r) => r.id === league.rules) || RULESETS[0]).name : "";
+    if (ui.leagueTitle) ui.leagueTitle.textContent = `Aura League • Season ${league.season}${rulesName ? ` • ${rulesName}` : ""}`;
     if (ui.btnLeagueReset) ui.btnLeagueReset.textContent = `Season ${league.season + 1} ▶`;
     ui.leagueTable.innerHTML = `
       <div class="lg-row lg-head"><span>#</span><span>Core</span><span>W-L</span><span>Net HP</span></div>
       ${table.map((r, pos) => {
         const k = ARCHETYPES[r.i];
+        const past = championLabel(r.i);
         return `<div class="lg-row ${champIdx === r.i ? "is-champ" : ""}">
           <span>${pos + 1}</span>
-          <span><strong style="color:${k.color}">${k.name}</strong>${champIdx === r.i ? " 🏆" : ""}</span>
+          <span><strong style="color:${k.color}">${k.name}</strong>${champIdx === r.i ? " 🏆" : ""}${past ? ` <small class="lg-past">${past}</small>` : ""}</span>
           <span>${r.w}-${r.l}</span>
           <span>${r.net > 0 ? "+" : ""}${r.net}</span>
         </div>`;
@@ -10727,7 +10921,7 @@
     if (ui.leagueNext) {
       if (champIdx !== null) {
         const k = ARCHETYPES[champIdx];
-        ui.leagueNext.innerHTML = `<strong style="color:${k.color}">${k.name}</strong> won Season ${league.season}. Start a new season to play again.`;
+        ui.leagueNext.innerHTML = `<strong style="color:${k.color}">${k.name}</strong> won Season ${league.season}. <b>Season ${league.season + 1} ▶</b> files it under Past Seasons and starts the next one.`;
       } else if (next) {
         const ka = ARCHETYPES[next.a];
         const kb = ARCHETYPES[next.b];
@@ -10760,6 +10954,20 @@
           <span>${res}</span>
         </button>`;
       }).join("");
+    }
+    if (ui.leagueArchive) {
+      const past = (league.archive || []).slice().reverse();
+      ui.leagueArchive.classList.toggle("hidden", past.length === 0);
+      ui.leagueArchive.innerHTML = past.length ? `<div class="lg-archive-head">Past Seasons</div>${past.map((s) => {
+        const champ = s.champion !== null ? ARCHETYPES[s.champion] : null;
+        const runner = s.runnerUp !== null ? ARCHETYPES[s.runnerUp] : null;
+        const row = champ ? s.table.find((r) => r[0] === s.champion) : null;
+        const main = s.complete && champ
+          ? `🏆 <strong style="color:${champ.color}">${champ.name}</strong>${row ? ` <small>${row[1]}-${row[2]}</small>` : ""}`
+          : `<em>Unfinished • ${s.eps.length}/18 played</em>`;
+        const second = s.complete && runner ? `beat <b style="color:${runner.color}">${runner.name}</b> in the final` : "";
+        return `<div class="lg-archive-row"><span>S${s.season}</span><span>${main}</span><span>${second}</span></div>`;
+      }).join("")}` : "";
     }
     if (performance.now() >= leagueStatusHoldUntil) setLeagueSaveStatus(defaultLeagueSaveText());
   }
@@ -10846,6 +11054,23 @@
     unlockSeed: () => unlockSeed(true),
     getSeed: () => ({ seed: state.seed, locked: state.lockedSeed, scan: state.scan ? state.scan.results.slice(0, 5) : null }),
     league: () => (league ? JSON.parse(JSON.stringify(league)) : null),
+    // Rulesets: the newest id, the one the current setup plays on, and the list.
+    rules: () => ({ latest: LATEST_RULES, active: activeRulesId(), applied: appliedRules, list: RULESETS.map((r) => ({ id: r.id, fromSeason: r.fromSeason, name: r.name })) }),
+    // Starts league season `n` from scratch (tools/check-determinism.mjs replays saved seasons).
+    startSeason: (n) => {
+      switchLeague(newSeason(boundedInt(n, 1, 9999, 1), league.archive || []));
+      return league.season;
+    },
+    // Draws one frame (arena + Reels frame in Clip/REC) and reports whether drawing
+    // consumed the match RNG, which would make results depend on the frame rate.
+    drawFrame: () => {
+      const before = rngState;
+      withInterpolation(() => {
+        render();
+        if (state.clipMode || recorderState.active) renderReel();
+      });
+      return rngState !== before;
+    },
     // Reels frame effects currently alive (QA of the presentation layer).
     fx: () => ({
       stamp: reelFx.stamp ? reelFx.stamp.text : null,
