@@ -172,6 +172,23 @@
       overdriveTimer: fighter.overdriveTimer || 0,
       flashTimer: 0,
       squashAt: 0,
+      // Clear the live, moment-to-moment drawing state: opened mid-match, a poster hero
+      // could come out squashed, shaken off-centre, or with a dash chevron and aim line
+      // scaled up ~4x, plus burn/bleed rings and a CRIT x2 tag.
+      scaleX: 1,
+      scaleY: 1,
+      renderOffsetX: 0,
+      renderOffsetY: 0,
+      moveState: "stalk",
+      dashAngle: undefined,
+      relic: null,
+      critChain: 0,
+      bleedTimer: 0,
+      burnTimer: 0,
+      galeCritTimer: 0,
+      critBuffTimer: 0,
+      knockbackResistTimer: 0,
+      warpReady: false,
       auraSpin: 0.8,
       lookAng,
       weaponAngles: fighter.weaponAngles && fighter.weaponAngles.length

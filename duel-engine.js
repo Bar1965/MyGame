@@ -631,6 +631,9 @@
   // Red lock-on ring around a core in KO range: snaps in from wide, turns slowly and
   // tightens on every heartbeat. Arena coordinates (drawn right after the core).
   function drawLethalLock(g, f, slot, isLight) {
+    // Duels only, like the rest of the tension pack (its state is sized for two cores);
+    // in Royale every low core got a ring without the beep, flash or snap-in.
+    if (state.fighters.length !== 2 || slot > 1) return;
     if (!tensionLive() || !f.alive || lastLegsShare(f) > TENSION.lethal) return;
     const now = animNow();
     const since = (now - tensionFx.lethalAt[slot]) / 1000;
@@ -1629,8 +1632,11 @@
     // Fallback for non-League modes (1v1, Boss, Hyper, Royale, Gauntlet, Bracket, Custom)
     const fs = state.fighters;
     const isMulti = fs.length > 2;
-    const f1 = fs[0] || { name: "AETHER", title: "Limitless Core", id: "aether" };
-    const f2 = fs[1] || { name: "CRIMSON", title: "Cleave Core", id: "crimson" };
+    // Fighters carry their title on the kit (f.kit.title); reading f.title printed
+    // "undefined vs undefined" in every non-league caption.
+    const asCaption = (f, name, title, id) => (f ? { ...f, title: (f.kit && f.kit.title) || f.title || "" } : { name, title, id });
+    const f1 = asCaption(fs[0], "AETHER", "Limitless Core", "aether");
+    const f2 = asCaption(fs[1], "CRIMSON", "Cleave Core", "crimson");
     const modeTitle = isMulti
       ? `${fs.length}-Core Battle Royale`
       : ({ standard: "1v1 Force Duel", boss: "Boss 5-Phase Duel", hyper: "Hyper Duel", gauntlet: "Gauntlet 1v5", bracket: "4-Core Tournament", custom: "Custom Clash" }[state.mode] || "Aura Clash");
@@ -2170,7 +2176,20 @@
       predictWins: boundedInt(parsed.predictWins, 0, 999999, 0),
       blackFlashes: boundedInt(parsed.blackFlashes, 0, 999999, 0),
       clashes: boundedInt(parsed.clashes, 0, 999999, 0),
-      history: Array.isArray(parsed.history) ? parsed.history.slice(0, 12) : [],
+      // Keep only well-formed rows: one null from an imported or disk save used to make
+      // the History panel throw on every render from then on.
+      history: Array.isArray(parsed.history)
+        ? parsed.history
+          .filter((h) => h && typeof h === "object")
+          .slice(0, 12)
+          .map((h) => ({
+            winner: String(h.winner ?? "?").slice(0, 40),
+            loser: String(h.loser ?? "?").slice(0, 40),
+            color: typeof h.color === "string" ? h.color : "#94a3b8",
+            mode: String(h.mode ?? "").slice(0, 30),
+            time: String(h.time ?? "").slice(0, 12),
+          }))
+        : [],
     };
   }
 
@@ -2402,13 +2421,33 @@
     return best;
   }
 
+  // Who a bleed/burn tick is credited to: the core that applied it while it lives, else
+  // the last living attacker, else the nearest enemy. Crediting "whoever hit last" gave
+  // Royale kills to the wrong core, sometimes one already eliminated. In a duel all three
+  // are the same opponent, so duels are unchanged.
+  function dotSource(f, bySlot) {
+    const by = bySlot >= 0 ? state.fighters[bySlot] : null;
+    if (by && by !== f && by.alive) return by;
+    const last = f.lastAttackerSlot >= 0 ? state.fighters[f.lastAttackerSlot] : null;
+    if (last && last !== f && last.alive) return last;
+    return nearestEnemy(f);
+  }
+
   function buildRoyaleFighterConfigs(count, opts = {}) {
     const n = clamp(Math.round(count) || 4, 3, 16);
     const phases = opts.phases ?? (n <= 6 ? 2 : n <= 9 ? 2 : 1);
     const hpPerPhase = opts.hpPerPhase ?? (n <= 4 ? 120 : n <= 6 ? 100 : n <= 9 ? 75 : 100);
     const sizeScale = n >= 11 ? 0.76 : n >= 7 ? 0.85 : n >= 5 ? 0.92 : 1.0;
-    const order = state.royaleOrder && state.royaleOrder.length ? state.royaleOrder : [0, 1, 2, 3, 4, 5];
+    const order = opts.order || (state.royaleOrder && state.royaleOrder.length ? state.royaleOrder : [0, 1, 2, 3, 4, 5]);
     const usedNames = new Map();
+    // Every core gets a colour nobody else in the line-up has: the fixed palette offset
+    // used to give the 8th core of any royale AETHER's exact blue.
+    const reserved = new Set((opts.reservedColors || []).map((c) => String(c).toLowerCase()));
+    const usedColors = new Set(reserved);
+    for (let i = 0; i < n; i++) {
+      const k = ARCHETYPES[order[i % order.length] % ARCHETYPES.length];
+      if (k) usedColors.add(k.color.toLowerCase());
+    }
     const out = [];
     for (let i = 0; i < n; i++) {
       const kitIdx = order[i % order.length] % ARCHETYPES.length;
@@ -2416,7 +2455,18 @@
       const copyIdx = usedNames.get(kit.id) || 0;
       usedNames.set(kit.id, copyIdx + 1);
       const roman = copyIdx === 0 ? "" : copyIdx === 1 ? " II" : copyIdx === 2 ? " III" : ` #${copyIdx + 1}`;
-      const col = copyIdx === 0 ? kit.color : ROYALE_EXTRA_COLORS[(i + copyIdx * 3) % ROYALE_EXTRA_COLORS.length];
+      let col = kit.color;
+      if (copyIdx > 0 || (i >= 2 && reserved.has(kit.color.toLowerCase()))) {
+        const start = (i + copyIdx * 3) % ROYALE_EXTRA_COLORS.length;
+        for (let s = 0; s < ROYALE_EXTRA_COLORS.length; s++) {
+          const cand = ROYALE_EXTRA_COLORS[(start + s) % ROYALE_EXTRA_COLORS.length];
+          if (!usedColors.has(cand.toLowerCase())) {
+            col = cand;
+            break;
+          }
+        }
+        usedColors.add(col.toLowerCase());
+      }
       out.push({
         kit: kitIdx,
         name: `${kit.name}${roman}`,
@@ -2511,8 +2561,10 @@
       warpReady: false,
       bleedTimer: 0,
       bleedTick: 0,
+      bleedBySlot: -1, // who applied the bleed / burn (credited for its ticks)
       burnTimer: 0,
       burnTick: 0,
+      burnBySlot: -1,
 
       // Secret Triggers
       critChain: 0,
@@ -2603,7 +2655,16 @@
       const c = state.custom;
       const cnt = clamp(c.fighterCount || 2, 2, 16);
       if (cnt <= 2) return c;
-      const extra = buildRoyaleFighterConfigs(cnt, { phases: clamp(Math.min(c.p1.phases, cnt >= 7 ? 2 : c.p1.phases), 1, 5), hpPerPhase: clamp(Math.round(c.p1.hpPerPhase * (cnt >= 7 ? 0.65 : 0.8)), 60, 400) });
+      // Slots 0/1 are the custom P1/P2 (their kits lead the order and are dropped below),
+      // so the extra cores never come out as exact copies of P1/P2 (same name and colour).
+      const baseOrder = state.royaleOrder && state.royaleOrder.length ? state.royaleOrder : [0, 1, 2, 3, 4, 5];
+      const order = [c.p1.kit, c.p2.kit, ...baseOrder.filter((k) => k !== c.p1.kit && k !== c.p2.kit)];
+      const extra = buildRoyaleFighterConfigs(cnt, {
+        order,
+        reservedColors: [c.p1.color, c.p2.color],
+        phases: clamp(Math.min(c.p1.phases, cnt >= 7 ? 2 : c.p1.phases), 1, 5),
+        hpPerPhase: clamp(Math.round(c.p1.hpPerPhase * (cnt >= 7 ? 0.65 : 0.8)), 60, 400),
+      });
       const sizeScale = extra[0]?.sizeScale || 1;
       const list = [
         { ...c.p1, sizeScale },
@@ -3073,7 +3134,10 @@
         sound.playBeam();
         const cleaveDmg = isAwake ? 22 : 17;
         applyDamage(f, opp, cleaveDmg, opp.x, opp.y, opp.x - f.x, opp.y - f.y, false, isAwake ? 1.0 : f.pierceBonus, "cleave");
-        if (isAwake && opp.alive) opp.bleedTimer = 3.0;
+        if (isAwake && opp.alive) {
+          opp.bleedTimer = 3.0;
+          opp.bleedBySlot = f.slot;
+        }
         noteSkillFired(f);
         spawnText(opp.x, opp.y - opp.radius - 16, `${skillTitle(f.kit)}!`, "#f43f5e", 1.05);
       }
@@ -3135,7 +3199,10 @@
         sound.playBeam();
         if (distPointToSeg(opp.x, opp.y, f.x, f.y, bx2, by2) <= opp.radius + 16) {
           applyDamage(f, opp, isAwake ? 15 : 11, opp.x, opp.y, Math.cos(ang), Math.sin(ang), false, 0.4, "beam");
-          if (isAwake && opp.alive) opp.burnTimer = 2.8;
+          if (isAwake && opp.alive) {
+            opp.burnTimer = 2.8;
+            opp.burnBySlot = f.slot;
+          }
         }
         [-0.38, 0.38].forEach((off) => {
           state.projectiles.push({
@@ -3189,16 +3256,30 @@
 
       // Phase 3 Awakened Domain / Field Shift & DOMAIN CLASH!
       if (target.phaseStage >= 3) {
-        const curDomOwner = state.domain.owner1 >= 0 ? state.fighters[state.domain.owner1] : null;
-        if (state.domain.active && curDomOwner && curDomOwner.alive && curDomOwner !== target) {
+        // Clash partner: the other owner when this core re-awakens inside a clash (boss
+        // mode breaks several phases at stage 3, which used to collapse the clash into a
+        // solo domain), else the current domain owner, else in a duel the other core if
+        // it is awakened too (as before Royale, even after its own domain ran out).
+        const dom = state.domain;
+        const o1 = dom.active && dom.owner1 >= 0 ? state.fighters[dom.owner1] : null;
+        const o2 = dom.active && dom.owner2 >= 0 ? state.fighters[dom.owner2] : null;
+        let partner = dom.active && dom.clash && (o1 === target || o2 === target) ? (o1 === target ? o2 : o1) : o1 !== target ? o1 : null;
+        if (partner && !partner.alive) partner = null;
+        if (!partner) {
+          const others = state.fighters.filter((f) => f.alive && f !== target);
+          if (others.length === 1 && others[0].phaseStage >= 3) partner = others[0];
+        }
+        if (partner) {
+          // Halves follow the slots: the lower slot owns the left half.
+          const [left, right] = partner.slot < target.slot ? [partner, target] : [target, partner];
           state.domain = {
             active: true,
             timer: 8.0,
             maxTime: 8.0,
-            p1Id: curDomOwner.id,
-            p2Id: target.id,
-            owner1: curDomOwner.slot,
-            owner2: target.slot,
+            p1Id: left.id,
+            p2Id: right.id,
+            owner1: left.slot,
+            owner2: right.slot,
             clash: true,
             cleaveTimer: 1.2,
             pullTimer: 1.4,
@@ -3280,7 +3361,25 @@
     if (survivors.length > 1) {
       // Mid-match elimination in multi-fighter Royale: keep remaining survivors fighting!
       state.projectiles = state.projectiles.filter((p) => p.owner !== target);
-      state.wells = state.wells.filter((w) => w.owner !== target);
+      // Mark the core's wells spent instead of replacing the array: a well tick can be the
+      // blow that eliminates, and the wells loop is still walking that array.
+      for (const w of state.wells) if (w.owner === target) w.life = 0;
+      // A domain dies with its owner: a clash falls back to the survivor's solo domain,
+      // a solo domain ends. The eliminated core used to keep cleaving/pulling for seconds.
+      if (state.domain.active && (state.domain.owner1 === target.slot || state.domain.owner2 === target.slot)) {
+        const keeperSlot = state.domain.owner1 === target.slot ? state.domain.owner2 : state.domain.owner1;
+        const keeper = keeperSlot >= 0 ? state.fighters[keeperSlot] : null;
+        if (state.domain.clash && keeper && keeper.alive) {
+          state.domain.clash = false;
+          state.domain.owner1 = keeper.slot;
+          state.domain.owner2 = -1;
+          state.domain.p1Id = keeper.id;
+          state.domain.p2Id = null;
+        } else {
+          state.domain.active = false;
+          state.domain.clash = false;
+        }
+      }
       sound.playCrystalBreak();
       spawnShatter(target, 14, 340, 1.3);
       spawnImpact(target.x, target.y, target.color, 72, 12);
@@ -3872,7 +3971,11 @@
           state.domain.cleaveTimer -= dt;
           if (state.domain.cleaveTimer <= 0) {
             state.domain.cleaveTimer = 1.8;
-            const cOwner = state.fighters.find((f) => f.id === "crimson" && domainOwnerAt(f.x, "crimson"));
+            // The domain's own (living) owner, not just any CRIMSON: in Royale a dead CRIMSON
+            // or a second CRIMSON used to be credited with the cleave.
+            const cOwner = [state.domain.owner1, state.domain.owner2]
+              .map((s) => (s >= 0 ? state.fighters[s] : null))
+              .find((f) => f && f.alive && f.id === "crimson" && domainOwnerAt(f.x, "crimson"));
             const cVic = state.fighters.find((f) => f.alive && f.id !== "crimson" && domainOwnerAt(f.x, "crimson")) || state.fighters.find((f) => f.alive && f !== cOwner);
             const sx = cx + (Math.random() - 0.5) * 200;
             const sy = cy + (Math.random() - 0.5) * 200;
@@ -4049,7 +4152,7 @@
         f.bleedTick -= dt;
         if (f.bleedTick <= 0) {
           f.bleedTick = 0.55;
-          const opp = (f.lastAttackerSlot >= 0 && state.fighters[f.lastAttackerSlot] !== f ? state.fighters[f.lastAttackerSlot] : null) || nearestEnemy(f);
+          const opp = dotSource(f, f.bleedBySlot);
           applyDamage(opp, f, 3.5, f.x, f.y, 0, -1, false, 1.0, "dot");
           if (!f.alive) continue;
         }
@@ -4059,7 +4162,7 @@
         f.burnTick -= dt;
         if (f.burnTick <= 0) {
           f.burnTick = 0.55;
-          const opp = (f.lastAttackerSlot >= 0 && state.fighters[f.lastAttackerSlot] !== f ? state.fighters[f.lastAttackerSlot] : null) || nearestEnemy(f);
+          const opp = dotSource(f, f.burnBySlot);
           applyDamage(opp, f, 3.8, f.x, f.y, 0, -1, false, 0.5, "dot");
           if (!f.alive) continue;
         }
@@ -4225,6 +4328,8 @@
         }
         if (domainOwnerAt(wx, "solar") && f.id !== "solar" && f.alive) {
           f.burnTimer = Math.max(f.burnTimer, 1.5);
+          const solarOwner = [state.domain.owner1, state.domain.owner2].map((s) => (s >= 0 ? state.fighters[s] : null)).find((o) => o && o.id === "solar");
+          if (solarOwner) f.burnBySlot = solarOwner.slot;
         }
         const phaseBrokeOnWall = f.phasesLeft < phasesBeforeSlam;
         const jAng = (rng() - 0.5) * 0.14;
@@ -4366,6 +4471,9 @@
       const p1 = state.fighters[iF];
       if (!p1 || !p1.alive) continue;
       for (let jF = iF + 1; jF < nF; jF++) {
+        // p1 can be eliminated by an earlier pair in this same loop (Royale): stop using
+        // it, or it kept bouncing, parrying and Black-Flashing as a ghost.
+        if (!p1.alive) break;
         const p2 = state.fighters[jF];
         if (!p2 || !p2.alive) continue;
 
@@ -4418,7 +4526,9 @@
           }
         }
 
-        // 2. Weapon vs Weapon PARRY Check
+        // 2. Weapon vs Weapon PARRY Check (a SOLAR body-clash skill above can eliminate either)
+        if (!p1.alive) break;
+        if (!p2.alive) continue;
         const pts1 = allPts[iF];
         const pts2 = allPts[jF];
         if (p1.parryCooldown <= 0 && p2.parryCooldown <= 0) {
@@ -7310,8 +7420,18 @@
 
   const prerollCardCache = new Map();
 
+  // League rank line on a skill-intro card ("#2 • 3-1"), "" outside the league.
+  function introRankLabel(f) {
+    if (!currentLeagueEpisode()) return "";
+    const table = leagueTable();
+    const pos = table.findIndex((r) => r.i === ARCHETYPES.indexOf(f.kit));
+    return pos >= 0 ? `#${pos + 1}  •  ${table[pos].w}-${table[pos].l}` : "";
+  }
+
   function getCachedIntroCard(f, slot, bodyless, rankLabel) {
-    const key = `${slot}:${bodyless ? 1 : 0}:${f.id}:${f.color}:${rankLabel}`;
+    // The name is drawn into the card, so it is part of the key: a custom fighter renamed
+    // without changing kit or colour used to keep showing its old name.
+    const key = `${slot}:${bodyless ? 1 : 0}:${f.id}:${f.color}:${f.name}:${rankLabel}`;
     const cached = prerollCardCache.get(key);
     if (cached) return cached;
     const { x, w, h } = PREROLL_CARD;
@@ -7394,12 +7514,7 @@
     const top = cy - h / 2;
     const portraitLeft = slot === 0;
     const px = portraitLeft ? x + 150 : x + w - 150;
-    let rankLabel = "";
-    if (currentLeagueEpisode()) {
-      const table = leagueTable();
-      const pos = table.findIndex((r) => r.i === ARCHETYPES.indexOf(f.kit));
-      if (pos >= 0) rankLabel = `#${pos + 1}  •  ${table[pos].w}-${table[pos].l}`;
-    }
+    const rankLabel = introRankLabel(f);
 
     const cached = getCachedIntroCard(f, slot, bodyless, rankLabel);
     g.save();
@@ -8894,9 +9009,9 @@
     g.restore();
   }
 
-  const recorderState = { active: false, mr: null, chunks: [], autoStop: false, stopAt: 0, lastDrawAt: 0 };
+  const recorderState = { active: false, mr: null, chunks: [], autoStop: false, stopAt: 0, nextDrawAt: 0 };
   const REC_FPS = 60;
-  const MIN_REC_INTERVAL_MS = 12.5; // caps 120Hz+ displays at 60fps while letting 60Hz (16.7ms) paint every frame smoothly
+  const REC_FRAME_MS = 1000 / REC_FPS;
 
   // Instagram wants MP4 (H.264 + AAC). Chrome/Edge can record that natively; other
   // browsers fall back to WebM, which CapCut or Instagram Edits can convert.
@@ -9031,7 +9146,9 @@
       }
       // Pre-warm both Skill Intro cards before MediaRecorder begins encoding so t=0.25s stays stutter-free.
       if (state.preroll.active && state.fighters.length >= 2) {
-        state.fighters.forEach((f, slot) => getCachedIntroCard(f, slot, false, ""));
+        // Same rank label as the real draw (league episodes show one), and only the two
+        // card slots that exist.
+        state.fighters.slice(0, 2).forEach((f, slot) => getCachedIntroCard(f, slot, false, introRankLabel(f)));
       }
       render();
       renderReel();
@@ -9059,7 +9176,7 @@
       recorderState.active = true;
       recorderState.autoStop = true;
       recorderState.stopAt = 0;
-      recorderState.lastDrawAt = performance.now();
+      recorderState.nextDrawAt = 0;
       mr.ondataavailable = (ev) => {
         if (ev.data && ev.data.size > 0) recorderState.chunks.push(ev.data);
       };
@@ -9284,11 +9401,16 @@
     state.paused = !state.paused;
     syncTransport();
   });
+  // Reset (button or R) on a decided league episode used to wipe its result silently,
+  // e.g. after rewatching a played episode. It now asks first; "Cancel" just resets the
+  // match and the saved result stays.
   function handleResetAction() {
     const ep = currentLeagueEpisode();
     if (ep && ep.result && (!state.running || state.finished)) {
-      restartLeagueEpisode(state.leagueEp, { autoStart: false });
-      return;
+      if (window.confirm(`Clear the saved ${leagueStageLabel(ep)} result and replay it?`)) {
+        restartLeagueEpisode(state.leagueEp, { autoStart: false });
+        return;
+      }
     }
     resetMatch(false);
   }
@@ -9600,6 +9722,11 @@
     if (!file) return;
     try {
       const parsed = JSON.parse(await file.text());
+      // Importing resets the match, which the scanner borrows while it runs.
+      if (state.scanning) {
+        setLeagueSaveStatus("Wait for Find Best Duel to finish, then import again.", true, 5000);
+        return;
+      }
       const res = importLeagueBackup(parsed);
       if (!res.ok) {
         setLeagueSaveStatus("Invalid save file format.", true, 5000);
@@ -9714,6 +9841,9 @@
   window.addEventListener("keydown", (e) => {
     const tag = document.activeElement?.tagName;
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+    // Browser shortcuts (Ctrl+R reload, Ctrl+C copy...) are not game keys: Ctrl+R used to
+    // trigger the game's R (Reset) on its way to reloading the page.
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
 
     const k = e.key.toLowerCase();
     if (e.code === "Space") e.preventDefault();
@@ -9778,7 +9908,12 @@
       key.royaleCount = state.royaleCount;
       key.royaleOrder = state.royaleOrder;
     }
-    if (state.mode === "custom") key.custom = state.custom;
+    if (state.mode === "custom") {
+      key.custom = state.custom;
+      // Fighters 3+ of a custom match come from the royale line-up, so a shuffle must
+      // unlock the seed (it used to stay "locked" on a different line-up).
+      if ((state.custom.fighterCount || 2) > 2) key.royaleOrder = state.royaleOrder;
+    }
     if (state.mode === "league") key.ep = state.leagueEp;
     return JSON.stringify(key);
   }
@@ -10145,7 +10280,13 @@
       e.result = null;
       // Clear unplayed downstream playoff brackets so ensurePlayoffs() rebuilds them cleanly if standings change.
       if (e.stage === "RR") {
-        league.episodes = league.episodes.filter((x) => x.stage === "RR" || x.result !== null);
+        // Only while no playoff has been played: dropping just the unplayed ones left
+        // SF1 without SF2 (ensurePlayoffs never re-added SF2, the season stalled) or SF2
+        // at index 15 (numbering broken, the league failed validation on the next load
+        // and was silently replaced by a new season).
+        if (!league.episodes.some((x) => x.stage !== "RR" && x.result)) {
+          league.episodes = league.episodes.filter((x) => x.stage === "RR");
+        }
       } else if (e.stage === "SF1" || e.stage === "SF2") {
         league.episodes = league.episodes.filter((x) => x.stage !== "FINAL" || x.result !== null);
       }
@@ -10357,6 +10498,7 @@
       hitStop: state.hitStop,
       fighters: state.fighters.map((f) => ({
         name: f.name,
+        color: f.color,
         id: f.id,
         trait: f.trait,
         relic: f.relic ? f.relic.kind : null,
@@ -10592,14 +10734,16 @@
     if (!(state.running && state.paused)) state.animClock = now;
     advanceFrame(rawDt);
 
-    // While recording, paint up to REC_FPS (60 fps) with a drift-free interval check so
-    // 60 Hz displays capture every frame cleanly without 30fps aliasing/double-drops.
+    // While recording, paint on a steady REC_FPS (60 fps) grid: on a 60 Hz screen that is
+    // every frame, on 90/120/144/165 Hz screens still 60 paints a second. The previous
+    // "at least 12.5 ms apart" check gave 45, 60, 72 or 55 fps depending on the screen.
     let draw = true;
     if (recorderState.active) {
-      if (recorderState.lastDrawAt && now - recorderState.lastDrawAt < MIN_REC_INTERVAL_MS) {
-        draw = false;
+      if (now >= recorderState.nextDrawAt - 4) {
+        const late = now - recorderState.nextDrawAt > REC_FRAME_MS;
+        recorderState.nextDrawAt = late ? now + REC_FRAME_MS : recorderState.nextDrawAt + REC_FRAME_MS;
       } else {
-        recorderState.lastDrawAt = now;
+        draw = false;
       }
     }
     if (draw) {
@@ -10693,6 +10837,14 @@
   }
 
   if (typeof window !== "undefined") {
+    // A hidden tab stops requestAnimationFrame, so nothing steps the audio: a loaded BGM
+    // track (a looping buffer) and the tension drone kept playing over a frozen match.
+    // Both come back on their own on the next frame once the tab is visible again.
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) return;
+      sound.stopBgm(false);
+      sound.stopTensionBed(false);
+    });
     window.addEventListener("pagehide", () => {
       if (state.koPending && !state.finished && currentLeagueEpisode()) {
         const champ = state.fighters.find((f) => f.alive) || state.fighters[0];

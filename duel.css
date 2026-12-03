@@ -1090,7 +1090,8 @@ body:not(.dark-theme) .secret-chip {
 }
 
 .winner-card > .modal-close-btn,
-.thumb-card > .modal-close-btn {
+.thumb-card > .modal-close-btn,
+.social-card > .modal-close-btn {
   position: absolute;
   top: 12px;
   right: 12px;
@@ -2246,7 +2247,9 @@ body:not(.dark-theme) .league-save-status.is-error {
   border-radius: 10px;
 }
 
-body.clean-mode .royale-bar {
+body.clean-mode .royale-bar,
+body.clip-mode .royale-bar {
+  /* In 9:16 Clip the stage is sized to the viewport height; the bar pushed the bottom of the reel off screen. */
   display: none;
 }
 

@@ -13,7 +13,8 @@ const path = require("path");
 
 const ROOT = __dirname;
 const ROOT_PREFIX = ROOT.endsWith(path.sep) ? ROOT : ROOT + path.sep;
-const PORT = Number(process.env.PORT) || 3000;
+// Not 3000: on the owner's laptop that port belongs to the WhatsApp bot.
+const PORT = Number(process.env.PORT) || 8080;
 const HOST = process.env.HOST || "127.0.0.1";
 const NO_SAVE = process.argv.includes("--no-save") || process.env.AC_NO_SAVE === "1";
 const SAVE_PATH = path.resolve(process.env.AC_SAVE_FILE || path.join(ROOT, ".aura-clash-save.json"));
@@ -92,6 +93,16 @@ function readJsonBody(req) {
   });
 }
 
+// A save may only come from the game's own page. Requiring a JSON content type forces a
+// CORS preflight for any other site (which this server never answers), and a foreign
+// Origin header is refused outright, so another tab cannot overwrite the league.
+function isSameOriginJson(req) {
+  const type = String(req.headers["content-type"] || "").toLowerCase();
+  if (!type.startsWith("application/json")) return false;
+  const origin = req.headers.origin;
+  return !origin || origin === `http://${req.headers.host}`;
+}
+
 const server = http.createServer(async (req, res) => {
   const urlPath = (req.url || "/").split("?")[0];
 
@@ -100,6 +111,7 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, data: readSaveFile() });
     }
     if (req.method === "POST") {
+      if (!isSameOriginJson(req)) return sendJson(res, 403, { ok: false, error: "Forbidden" });
       try {
         const body = await readJsonBody(req);
         if (!writeSavePatch(body)) return sendJson(res, 400, { ok: false, error: "Invalid save payload" });
@@ -125,6 +137,12 @@ const server = http.createServer(async (req, res) => {
   if (filePath !== ROOT && !filePath.startsWith(ROOT_PREFIX)) {
     res.writeHead(403);
     return res.end("Forbidden");
+  }
+  // Never serve dotfiles or dot-folders (.git, the save file, agent folders): with
+  // HOST=0.0.0.0 every device on the Wi-Fi could otherwise read them.
+  if (path.relative(ROOT, filePath).split(path.sep).some((part) => part.startsWith("."))) {
+    res.writeHead(404);
+    return res.end("404");
   }
   if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
     res.writeHead(404);

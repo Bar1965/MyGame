@@ -1468,6 +1468,9 @@
     clearCustomBgm() {
       this.stopCustomSource(true);
       this.bgmSource = "synth";
+      // Drop the decoded track too (a 3-minute song is ~70 MB of PCM); the UI treats it
+      // as gone, so nothing can reuse it.
+      this.customBgm = null;
     }
 
     stopCustomSource(resetOffset = false) {
@@ -1702,14 +1705,16 @@
         return;
       }
 
-      // Lookahead scheduler (85ms window) keeps Phonk groove tight during 30fps REC.
+      // Lookahead scheduler. The window has to be longer than one 16th step (104-110 ms
+      // at 136-144 BPM) plus a frame hitch: at 85 ms any stall made the next step start
+      // late and sound cut off.
       this.stopCustomSource(false);
       const bpm = stage >= 3 ? 144 : 136;
       const stepDur = 60 / (bpm * 4);
       if (!this.bgmNextTime || this.bgmNextTime < t - 0.12) {
         this.bgmNextTime = t + 0.015;
       }
-      while (this.bgmNextTime < t + 0.085) {
+      while (this.bgmNextTime < t + 0.2) {
         this.schedulePhonkStep(this.bgmNextTime, this.bgmStep, stage);
         this.bgmNextTime += stepDur;
         this.bgmStep = (this.bgmStep + 1) % 32;

@@ -117,3 +117,5 @@ Then open:
 - `http://localhost:8080/index.html`
 - `http://localhost:8080/cursor.html`
 - `http://localhost:8080/duel.html`
+
+To also keep the Aura League, stats and custom preset in a file (`.aura-clash-save.json`, survives browser switches), use the bundled server instead: `node server.js` (port `8080`, or `PORT=...`; `HOST=0.0.0.0` to open it from a phone on the same Wi-Fi). It only accepts saves from the game's own page and never serves dotfiles such as `.git` or the save file.
