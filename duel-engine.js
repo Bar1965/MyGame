@@ -28,6 +28,29 @@
   const FIXED_DT = 1 / 120;
   const MAX_TICKS_PER_FRAME = 24;
 
+  // Reels director (Clip/REC only). Before the match starts its seed is played once
+  // off-screen to learn when the big moments and the KO happen; the live match then
+  // fast-forwards the quiet stretches. Tempo only changes how many fixed ticks run per
+  // real second, never what a tick does, so results, locked seeds and league episodes
+  // are identical with it on or off.
+  const TEMPO = {
+    // Measured on 12 standard duels (1/60 s frames): FIGHT-to-KO 66 s -> 47.5 s real time,
+    // a REC clip about 71 s -> 52 s. Going past 2x saved little more (2.4x: 50.6 s).
+    fast: 2.0, // quiet stretches play at this speed
+    hook: 2, // s of match time at real speed after FIGHT (skill intro + face-off come first)
+    finale: 8, // s of match time at real speed before the KO (then the KO slow-mo)
+    lead: 0.6, // real speed this long before a phase break / elimination / showdown...
+    tail: 1.3, // ...and this long after it
+    clash: 1.6, // Blade Storm clashes happen several times a match: only eased
+    domain: 1.8, // same for an Awakened Domain
+    up: 1.6, // tempo gained per real second (eases into fast-forward)
+    down: 8, // tempo lost per real second (snaps back toward real speed)
+  };
+  // Pre-fight win odds: this many off-screen duels of the same setup on fixed seeds,
+  // so a setup always shows the same odds. A winner at or under UPSET_ODDS is an upset.
+  const ODDS_SIMS = 48;
+  const UPSET_ODDS = 0.35;
+
   // Seeded RNG (mulberry32) for every random roll that can change a match: AI
   // timing, crits, clash rolls, orb drops, relics. Visual-only randomness
   // (particles, shake, scars) keeps Math.random so it never shifts the sequence.
@@ -204,6 +227,8 @@
     modSecrets: document.getElementById("modSecrets"),
     modPulse: document.getElementById("modPulse"),
     modSkillIntro: document.getElementById("modSkillIntro"),
+    modTempo: document.getElementById("modTempo"),
+    modOdds: document.getElementById("modOdds"),
     modAnnouncer: document.getElementById("modAnnouncer"),
     modBgm: document.getElementById("modBgm"),
     btnBgmFile: document.getElementById("btnBgmFile"),
@@ -453,6 +478,10 @@
     scan: null, // Find Best Duel results for the current setup
     leagueEp: null, // league episode being played (index into the schedule)
     skillIntro: true, // show the skill description screen before the face-off (Clip/REC)
+    autoTempo: true, // Clip/REC: fast-forward the quiet stretches (presentation only)
+    showOdds: true, // Clip/REC: pre-fight win odds on the intro, UPSET! on the winner card
+    tempo: { mul: 1 }, // current auto-tempo multiplier (render side)
+    forecast: null, // { seed, time, winner, moments, odds, live } for the current Clip/REC match
     preroll: { active: false, t: 0, dur: PREROLL_DUR, used: false },
     wallInset: WALL_PAD,
     wallFlash: 0,
@@ -2768,6 +2797,15 @@
     // fighters, mode, map or rules makes it a different duel, so drop the lock.
     if (!HEADLESS && state.lockedSeed !== null && state.lockKey !== setupKey()) unlockSeed(false);
     state.seed = seedOverride ?? state.lockedSeed ?? randomSeed();
+    // Clip/REC: play this seed once off-screen first (moments, KO time, win odds).
+    // It borrows the match state, which the rest of this reset rebuilds from scratch.
+    state.forecast = null;
+    state.tempo.mul = 1;
+    if (!HEADLESS && autoStart && !keepTourney && forecastAllowed()) {
+      const seed = state.seed;
+      state.forecast = forecastMatch(seed);
+      state.seed = seed;
+    }
     seedRng(state.seed);
     state.stepAcc = 0;
 
@@ -7550,6 +7588,7 @@
     });
     const vsAlpha = morphing ? 1 - clamp(morphT / 0.25, 0, 1) : clamp((pr.t - PREROLL_IN[1][0]) / 0.3, 0, 1);
     if (vsAlpha > 0) {
+      drawOddsBar(g, 888, vsAlpha);
       g.save();
       g.globalAlpha = vsAlpha;
       g.beginPath();
@@ -8593,6 +8632,74 @@
     g.restore();
   }
 
+  // Pre-fight win odds as a tug-of-war bar in the two fighters' colours.
+  function drawOddsBar(g, cy, alpha) {
+    const [a, b] = state.fighters;
+    if (!a || !b || alpha <= 0) return;
+    const pa = oddsPct(a);
+    if (pa === null) return;
+    const w = 680;
+    const h = 36;
+    const x = REEL_W / 2 - w / 2;
+    const top = cy - h / 2;
+    // The split never squeezes a side below room for its label.
+    const split = x + w * clamp(pa / 100, 0.13, 0.87);
+    g.save();
+    g.globalAlpha = clamp(alpha, 0, 1);
+    // Caption over the left end: the centre belongs to the VS badge.
+    reelText(g, "WIN ODDS", x + 20, top - 15, 20, "#cbd5e1", "left", 800);
+    reelRoundRect(g, x - 3, top - 3, w + 6, h + 6, (h + 6) / 2);
+    g.fillStyle = "rgba(2, 6, 23, 0.92)";
+    g.fill();
+    g.save();
+    reelRoundRect(g, x, top, w, h, h / 2);
+    g.clip();
+    g.fillStyle = a.color;
+    g.fillRect(x, top, split - x, h);
+    g.fillStyle = b.color;
+    g.fillRect(split, top, x + w - split, h);
+    g.fillStyle = "rgba(2, 6, 23, 0.85)";
+    g.fillRect(split - 2, top, 4, h);
+    g.restore();
+    reelText(g, `${pa}%`, x + 18, cy + 1, 28, "#ffffff", "left");
+    reelText(g, `${100 - pa}%`, x + w - 18, cy + 1, 28, "#ffffff", "right");
+    g.restore();
+  }
+
+  // "Fast-forward" pill while auto tempo runs the match faster than real time: next
+  // to the clock in a duel, in the arena corner in Royale (its HUD fills that row).
+  function drawTempoBadge(g) {
+    const m = state.tempo.mul;
+    const a = clamp((m - 1.05) / 0.35, 0, 1);
+    if (a <= 0 || state.finished || state.koPending) return;
+    const w = 112;
+    const h = 40;
+    const duel = state.fighters.length <= 2;
+    const x = duel ? REEL_W / 2 + 64 : REEL_ARENA.x + REEL_ARENA.size - w - 16;
+    const y = duel ? 360 : REEL_ARENA.y + 16;
+    const cy = y + h / 2;
+    g.save();
+    g.globalAlpha = a;
+    reelRoundRect(g, x, y, w, h, 12);
+    g.fillStyle = "rgba(2, 6, 23, 0.85)";
+    g.fill();
+    g.lineWidth = 2.5;
+    g.strokeStyle = "#38bdf8";
+    g.stroke();
+    g.fillStyle = "#38bdf8";
+    for (let k = 0; k < 2; k++) {
+      const tx = x + 13 + k * 14;
+      g.beginPath();
+      g.moveTo(tx, cy - 9);
+      g.lineTo(tx + 14, cy);
+      g.lineTo(tx, cy + 9);
+      g.closePath();
+      g.fill();
+    }
+    reelText(g, `${m.toFixed(1)}x`, x + w - 12, cy + 1, 24, "#e2e8f0", "right", 900);
+    g.restore();
+  }
+
   function drawReelCallout(g, text, color, alpha, size = 40, scale = 1) {
     if (!text || alpha <= 0) return;
     g.save();
@@ -8656,19 +8763,15 @@
     g.strokeStyle = champ.color;
     g.stroke();
 
-    const slot = state.fighters.indexOf(champ);
-    const lastPhaseShare = champ.phasesLeft === 1 ? champ.hp / champ.maxHp : 1;
-    let flair = "";
-    if ((state.leadSwing[slot] || 0) >= 0.2) flair = "COMEBACK!";
-    else if (champ.phasesLeft === 1 && lastPhaseShare <= 0.2) flair = "CLUTCH WIN!";
-    else if (champ.phasesLeft === champ.totalPhases) flair = "FLAWLESS!";
+    const flair = winnerFlair(champ);
+    const upsetPct = flair === "UPSET!" ? oddsPct(champ) : null;
 
     reelText(g, "WINNER", REEL_W / 2, y + 58, 30, "#94a3b8", "center", 800);
     reelText(g, champ.name, REEL_W / 2, y + 142, reelFitSize(g, champ.name, w - 60, 100), champ.color);
-    reelText(g, flair || "WINS!", REEL_W / 2, y + 232, 58, flair ? "#fde047" : "#ffffff");
+    reelText(g, flair || "WINS!", REEL_W / 2, y + 232, 58, flair === "UPSET!" ? "#f43f5e" : flair ? "#fde047" : "#ffffff");
     const finish = formatFinishTag(state.lastHitSource).split("//").pop().trim();
     reelText(g, `FINISH: ${finish}`, REEL_W / 2, y + 306, reelFitSize(g, `FINISH: ${finish}`, w - 60, 36, 800), "#fde047", "center", 800);
-    const stats = `${formatTime(state.elapsed)}  •  ${Math.ceil(Math.max(0, champ.hp))} HP LEFT  •  PHASE ${champ.totalPhases - champ.phasesLeft + 1}/${champ.totalPhases}`;
+    const stats = `${upsetPct !== null ? `WIN ODDS ${upsetPct}%  •  ` : ""}${formatTime(state.elapsed)}  •  ${Math.ceil(Math.max(0, champ.hp))} HP LEFT  •  PHASE ${champ.totalPhases - champ.phasesLeft + 1}/${champ.totalPhases}`;
     reelText(g, stats, REEL_W / 2, y + 366, reelFitSize(g, stats, w - 60, 30, 700), "#e2e8f0", "center", 700);
     reelText(g, "WHO SHOULD FIGHT NEXT?", REEL_W / 2, y + 420, 30, "#94a3b8", "center", 800);
     g.restore();
@@ -8772,6 +8875,7 @@
       }
       g.restore();
     }
+    drawTempoBadge(g);
     const strip = reelSeriesLabel();
     g.save();
     g.globalAlpha = 0.85;
@@ -8791,6 +8895,8 @@
       const scale = growIn ? 0.9 + 0.1 * easeOutCubic(clamp(t / 0.2, 0, 1)) : 1;
       const alpha = t !== null ? clamp(1 - (t - INTRO_HOOK_FADE[0]) / (INTRO_HOOK_FADE[1] - INTRO_HOOK_FADE[0]), 0, 1) : 1;
       drawReelCallout(g, "WHO WINS?", "#fde047", alpha, 64, scale);
+      // Without the skill intro the odds sit under the hook for the face-off.
+      if (t !== null && !state.preroll.used) drawOddsBar(g, 586, alpha * clamp(t / 0.2, 0, 1));
       calloutActive = true;
     } else if (!state.finished && state.secretBanner) {
       const sb = state.secretBanner;
@@ -8815,6 +8921,9 @@
   }
 
   function winnerFlair(champ) {
+    // The underdog by the pre-fight odds (Clip/REC duels) outranks every other flair.
+    const odds = preFightOdds(champ);
+    if (odds !== null && odds <= UPSET_ODDS) return "UPSET!";
     const slot = state.fighters.indexOf(champ);
     const lastPhaseShare = champ.phasesLeft === 1 ? champ.hp / champ.maxHp : 1;
     if ((state.leadSwing[slot] || 0) >= 0.2) return "COMEBACK!";
@@ -8999,8 +9108,9 @@
     reelText(g, isFinal ? `SEASON ${league.season} CHAMPION` : `${leagueStageLabel(ep)}  •  WINNER`, REEL_W / 2, y + 46, 28, "#94a3b8", "center", 800);
     reelText(g, champ.name, REEL_W / 2, y + 112, reelFitSize(g, champ.name, w - 60, 84), champ.color);
     const flair = winnerFlair(champ);
+    const flairText = flair === "UPSET!" ? `UPSET! ${oddsPct(champ)}% ODDS` : flair;
     const finish = formatFinishTag(state.lastHitSource).split("//").pop().trim();
-    const line = `${flair ? `${flair}  •  ` : ""}${finish}`;
+    const line = `${flairText ? `${flairText}  •  ` : ""}${finish}`;
     reelText(g, line, REEL_W / 2, y + 178, reelFitSize(g, line, w - 60, 38, 900), "#fde047");
 
     if (ep.stage === "RR") drawLeagueStandings(g, x, y + 222, w, u);
@@ -9275,6 +9385,17 @@
     setToggleVisual(ui.modSkillIntro, state.skillIntro);
     if (!state.skillIntro) state.preroll.active = false;
   });
+  // Also presentation only: tempo changes how fast the match plays, never how it ends.
+  ui.modTempo?.addEventListener("click", () => {
+    state.autoTempo = !state.autoTempo;
+    setToggleVisual(ui.modTempo, state.autoTempo);
+  });
+  // Odds are worked out when a Clip/REC match starts, so turning them on shows from
+  // the next match.
+  ui.modOdds?.addEventListener("click", () => {
+    state.showOdds = !state.showOdds;
+    setToggleVisual(ui.modOdds, state.showOdds);
+  });
   ui.modAnnouncer?.addEventListener("click", () => {
     sound.announcer = !sound.announcer;
     setToggleVisual(ui.modAnnouncer, sound.announcer);
@@ -9364,12 +9485,16 @@
   ui.btnForceClash?.addEventListener("click", () => {
     if (state.lockedSeed !== null) return;
     sound.playUiClick();
+    staleForecast();
     startForceClash(true);
   });
   ui.btnSpawnOrb?.addEventListener("click", () => {
     if (state.lockedSeed !== null) return;
     sound.playUiClick();
-    if (state.running && !state.finished) spawnArenaOrb(true);
+    if (state.running && !state.finished) {
+      staleForecast();
+      spawnArenaOrb(true);
+    }
   });
 
   const startFight = () => {
@@ -9380,6 +9505,10 @@
     if (state.finished) {
       advanceLeagueAfterResult();
       resetMatch(true);
+    } else if (!state.running && state.elapsed < 0.05 && !state.intro.active && !state.clash.active && forecastAllowed()) {
+      // Clip/REC: rebuild the same seed through a starting reset, which forecasts it
+      // (auto tempo, win odds). The duel is identical to the one on screen.
+      resetMatch(true, false, state.seed);
     } else {
       state.running = true;
       state.paused = false;
@@ -9941,7 +10070,7 @@
 
   // Plays one seed to the KO off-screen, sampling the HP race every 0.25 s of sim
   // time the same way the balance simulations measure "sengit".
-  function simulateDuel(seed) {
+  function simulateDuel(seed, watch = null) {
     const wasHeadless = HEADLESS;
     const soundWas = sound.enabled;
     HEADLESS = true;
@@ -9961,6 +10090,7 @@
         let ticks = 0;
         while (!state.koPending && !state.finished && state.elapsed < SCAN_MAX_TIME) {
           simTick();
+          if (watch) watch();
           ticks += 1;
           if (ticks % 30 !== 0) continue;
           const lead = remainingHp(A) / totA - remainingHp(B) / totB;
@@ -10002,6 +10132,7 @@
       let ticks = 0;
       while (!state.koPending && !state.finished && state.elapsed < SCAN_MAX_TIME) {
         simTick();
+        if (watch) watch();
         ticks += 1;
         if (ticks % 30 !== 0) continue;
         const shares = fs.map((f, idx) => (f.alive ? remainingHp(f) / tots[idx] : 0));
@@ -10058,22 +10189,154 @@
     }
   }
 
-  // 0-100: the winner came back from behind, the finish was tight, both were at
-  // death's door in the last phase, the lead changed hands, the showdown lasted.
+  // Clip/REC forecast: single duels, Royale and league episodes. Gauntlet and Bracket
+  // carry HP and the draw between rounds, which a fresh off-screen reset would lose.
+  function forecastAllowed() {
+    return (state.clipMode || recorderState.active) && (scanAllowed() || state.mode === "league");
+  }
+
+  // Plays `seed` to the KO off-screen and notes when the moments worth watching at
+  // real speed happen: phase breaks, the Final Showdown, Royale eliminations (clashes
+  // and domains are eased while they run, see reelTempoTarget). Called by resetMatch,
+  // which then rebuilds the live match from the same seed.
+  function forecastMatch(seed) {
+    const moments = [];
+    let lastBreak = null;
+    let showdown = false;
+    let alive = -1;
+    // In Royale phase breaks are constant; there the eliminations are the beats.
+    const watch = () => {
+      const t = state.elapsed;
+      if (state.fighters.length <= 2 && state.lastPhaseBreak && state.lastPhaseBreak !== lastBreak) moments.push(t);
+      lastBreak = state.lastPhaseBreak;
+      if (state.finalShowdownTriggered && !showdown) moments.push(t);
+      showdown = state.finalShowdownTriggered;
+      let n = 0;
+      for (const f of state.fighters) if (f.alive) n += 1;
+      if (alive >= 0 && n < alive) moments.push(t);
+      alive = n;
+    };
+    const r = simulateDuel(seed, watch);
+    const fc = { seed, time: r.winner >= 0 ? r.time : null, winner: r.winner, moments, odds: null, live: true };
+    if (state.fighters.length === 2 && state.showOdds) fc.odds = matchOdds();
+    return fc;
+  }
+
+  // A director action (Force Clash, Spawn Orb) changes the rest of the match, so the
+  // forecast timeline no longer applies; the pre-fight odds still do.
+  function staleForecast() {
+    if (state.forecast) state.forecast.live = false;
+  }
+
+  // Chance of each side winning this setup, from ODDS_SIMS off-screen duels on seeds
+  // derived from the setup itself (the same setup always shows the same odds).
+  const oddsCache = new Map();
+  function matchOdds() {
+    const key = setupKey();
+    const hit = oddsCache.get(key);
+    if (hit) return hit;
+    let h = 2166136261;
+    for (let i = 0; i < key.length; i++) h = Math.imul(h ^ key.charCodeAt(i), 16777619);
+    let w0 = 0;
+    let w1 = 0;
+    for (let i = 0; i < ODDS_SIMS; i++) {
+      const seed = 1 + ((((h >>> 0) + Math.imul(i + 1, 2654435761)) >>> 0) % 999999);
+      const r = simulateDuel(seed);
+      if (r.winner === 0) w0 += 1;
+      else if (r.winner === 1) w1 += 1;
+    }
+    const p0 = (w0 + 1) / (w0 + w1 + 2); // never a flat 0% or 100%
+    const odds = [p0, 1 - p0];
+    oddsCache.set(key, odds);
+    return odds;
+  }
+
+  // Pre-fight odds of `f` in the current Clip/REC duel, or null when not shown.
+  function preFightOdds(f) {
+    const fc = state.forecast;
+    if (!state.showOdds || !fc || !fc.odds || fc.seed !== state.seed || state.fighters.length !== 2) return null;
+    const slot = state.fighters.indexOf(f);
+    return slot === 0 || slot === 1 ? fc.odds[slot] : null;
+  }
+
+  function oddsPct(f) {
+    const p = preFightOdds(f);
+    if (p === null) return null;
+    const p0 = Math.round(state.forecast.odds[0] * 100);
+    return state.fighters.indexOf(f) === 0 ? p0 : 100 - p0;
+  }
+
+  // Auto tempo target for this frame: real speed for the hook, the face-off, slow-mo,
+  // each forecast moment (a beat before and after) and the last TEMPO.finale seconds;
+  // clashes and domains eased; TEMPO.fast for the stretches in between.
+  function reelTempoTarget() {
+    if (!state.autoTempo || HEADLESS || state.simSpeed !== 1 || !(state.clipMode || recorderState.active)) return 1;
+    if (state.preroll.active || state.intro.active || state.koPending) return 1;
+    const t = state.elapsed;
+    if (t < TEMPO.hook || state.dramaSlow.timer > 0) return 1;
+    const duel = state.fighters.length <= 2;
+    const pb = state.lastPhaseBreak;
+    if (duel && pb && t - pb.at < TEMPO.tail) return 1;
+    const fc = state.forecast;
+    const known = fc && fc.live && fc.seed === state.seed && fc.time !== null;
+    if (known) {
+      if (t >= fc.time - TEMPO.finale) return 1;
+      for (const m of fc.moments) if (t >= m - TEMPO.lead && t <= m + TEMPO.tail) return 1;
+    } else {
+      // No forecast (tournament, director action, REC started mid-match): judge from
+      // what is on screen and play the endgame at real speed.
+      const alive = state.fighters.filter((f) => f.alive);
+      if (state.finalShowdownTriggered || (alive.length <= 2 && alive.some((f) => f.phasesLeft === 1))) return 1;
+    }
+    if (state.clash.active) return TEMPO.clash;
+    if (state.domain.active) return TEMPO.domain;
+    return TEMPO.fast;
+  }
+
+  function stepReelTempo(rawDt) {
+    const target = reelTempoTarget();
+    const tp = state.tempo;
+    tp.mul = target > tp.mul ? Math.min(target, tp.mul + TEMPO.up * rawDt) : Math.max(target, tp.mul - TEMPO.down * rawDt);
+    return tp.mul;
+  }
+
+  // What kind of story a scanned duel tells. Find Best Duel rotates through the
+  // first three so a series of clips is not always the same comeback.
+  const STORY_TURNS = ["BACK & FORTH", "HELD ON", "COMEBACK"];
+  const STORY_COLORS = { "BACK & FORTH": "#38bdf8", "HELD ON": "#a3e635", COMEBACK: "#f97316", "PHOTO FINISH": "#fde047", STEADY: "#94a3b8" };
+  const STORY_MIN_SCORE = 30; // a story pick still has to be a good duel
+  let scanStoryTurn = Math.floor(Math.random() * STORY_TURNS.length);
+
+  function duelStory(r) {
+    if (r.winner < 0) return "STEADY";
+    if (r.flips >= 3) return "BACK & FORTH";
+    if (r.comeback >= 0.2) return "COMEBACK";
+    // Led from start to finish but only just held on.
+    if (r.comeback <= 0.08 && r.margin <= 0.2) return "HELD ON";
+    if (r.margin <= 0.08) return "PHOTO FINISH";
+    return "STEADY";
+  }
+
+  // 0-100: the lead changed hands, the finish was tight, both were at death's door
+  // in the last phase, the winner came back, the showdown lasted, an upset. Lead
+  // swaps weigh more than a single comeback, which made every top pick the same
+  // "first to break comes back" story.
   function dramaScore(r) {
     if (r.winner < 0) return 0;
     let s = 0;
-    s += Math.min(1, r.comeback / 0.35) * 30;
+    s += Math.min(1, r.comeback / 0.35) * 18;
     s += (1 - Math.min(1, r.margin / 0.3)) * 25;
-    if (r.matchPoint) s += 15;
-    s += Math.min(4, r.flips) * 5;
+    if (r.matchPoint) s += 12;
+    s += Math.min(5, r.flips) * 7;
     s += Math.min(1, r.showdown / 12) * 10;
+    if (r.upset) s += 8;
     if (r.time > 70) s -= 10; // long for a Reel
     return Math.round(clamp(s, 0, 100));
   }
 
   function dramaTags(r) {
     const tags = [];
+    if (r.upset) tags.push(`UPSET ${Math.round(r.odds * 100)}%`);
     if (r.comeback >= 0.2) tags.push("COMEBACK");
     if (r.margin <= 0.08) tags.push(`PHOTO FINISH ${Math.max(1, Math.round(r.margin * 100))}%`);
     else if (r.clutch) tags.push("CLUTCH");
@@ -10096,13 +10359,23 @@
     document.body.classList.add("is-scanning");
     if (ui.btnScan) ui.btnScan.disabled = true;
     try {
+      // Win odds first (cached per setup): they mark upsets among the scanned duels.
+      let odds = null;
+      if (state.fighters.length === 2) {
+        setScanStatus("Working out the win odds...");
+        await new Promise((res) => setTimeout(res, 0));
+        odds = matchOdds();
+      }
       for (let i = 0; i < count; i++) {
         let seed = randomSeed();
         while (seen.has(seed)) seed = randomSeed();
         seen.add(seed);
         const r = simulateDuel(seed);
+        r.odds = odds && r.winner >= 0 ? odds[r.winner] : null;
+        r.upset = r.odds !== null && r.odds <= UPSET_ODDS;
         r.score = dramaScore(r);
         r.tags = dramaTags(r);
+        r.story = duelStory(r);
         scan.results.push(r);
         scan.tested += 1;
         if (i % 3 === 2 || i === count - 1) {
@@ -10111,7 +10384,22 @@
         }
       }
       scan.results.sort((a, b) => b.score - a.score || a.time - b.time);
-      if (scan.results.length > SCAN_KEEP) scan.results.length = SCAN_KEEP;
+      // Lock the best duel of this turn's story (rotating), then show the best of each
+      // other story, then the rest by score.
+      const pool = scan.results;
+      let pick = null;
+      for (let k = 0; k < STORY_TURNS.length && !pick; k++) {
+        const want = STORY_TURNS[(scanStoryTurn + k) % STORY_TURNS.length];
+        pick = pool.find((r) => r.story === want && r.score >= STORY_MIN_SCORE) || null;
+      }
+      scanStoryTurn = (scanStoryTurn + 1) % STORY_TURNS.length;
+      const ordered = pick ? [pick] : [];
+      for (const st of STORY_TURNS) {
+        const best = pool.find((r) => r.story === st && !ordered.includes(r));
+        if (best && best.score >= STORY_MIN_SCORE) ordered.push(best);
+      }
+      for (const r of pool) if (!ordered.includes(r)) ordered.push(r);
+      scan.results = ordered.slice(0, SCAN_KEEP);
     } finally {
       state.scanning = false;
       document.body.classList.remove("is-scanning");
@@ -10144,7 +10432,8 @@
       <button type="button" class="scan-row ${state.lockedSeed === r.seed ? "is-locked" : ""}" data-seed="${r.seed}">
         <span class="scan-score" title="Drama score">${r.score}</span>
         <span class="scan-main">
-          <strong style="color:${safeColor(r.winnerColor)}">${escapeHtml(r.winnerName)}</strong> wins in ${formatTime(r.time)}
+          <span><span class="scan-story" style="--story:${STORY_COLORS[r.story] || "#94a3b8"}">${escapeHtml(r.story || "STEADY")}</span>
+          <strong style="color:${safeColor(r.winnerColor)}">${escapeHtml(r.winnerName)}</strong> wins in ${formatTime(r.time)}</span>
           <small>${r.tags.length ? r.tags.join(" • ") : "Steady win"}</small>
         </span>
         <span class="scan-seed">#${r.seed}</span>
@@ -10544,6 +10833,15 @@
     frameStep: (rawDt) => advanceFrame(rawDt),
     simulateDuel: (seed) => simulateDuel(seed),
     scanDuels: (count) => scanDuels(count),
+    // Reels director: the forecast of the current match and the live tempo.
+    getForecast: () => (state.forecast ? JSON.parse(JSON.stringify(state.forecast)) : null),
+    getTempo: () => state.tempo.mul,
+    tempoCfg: (patch) => Object.assign(TEMPO, patch || {}),
+    matchOdds: () => {
+      const o = matchOdds();
+      resetMatch(false);
+      return o;
+    },
     lockSeed: (seed) => { lockSeed(seed); resetMatch(false); },
     unlockSeed: () => unlockSeed(true),
     getSeed: () => ({ seed: state.seed, locked: state.lockedSeed, scan: state.scan ? state.scan.results.slice(0, 5) : null }),
@@ -10669,6 +10967,7 @@
         // playing on the render clock), then the slow motion starts.
         tensionFx.koFreeze = Math.max(0, tensionFx.koFreeze - rawDt);
       } else if (state.koPending) {
+        state.tempo.mul = 1;
         state.koTimer -= rawDt;
         const prog = 1 - clamp(state.koTimer / (state.koDuration || 2.0), 0, 1);
         const slowDt = rawDt * state.simSpeed * (0.16 + 0.44 * prog * prog);
@@ -10696,9 +10995,11 @@
         if (state.dramaSlow.timer > 0) state.dramaSlow.timer = Math.max(0, state.dramaSlow.timer - rawDt);
         const slowFrac = state.dramaSlow.timer > 0 ? clamp(1 - state.dramaSlow.timer / Math.max(0.01, state.dramaSlow.dur), 0, 1) : 1;
         const slowMul = state.dramaSlow.timer > 0 ? lerp(state.dramaSlow.minScale, 1.0, slowFrac * slowFrac) : 1.0;
-        const dt = rawDt * state.simSpeed * slowMul;
+        // Auto tempo (Clip/REC) only feeds the fixed-step accumulator faster.
+        const tempo = stepReelTempo(rawDt);
+        const dt = rawDt * state.simSpeed * slowMul * tempo;
         if (state.hitStop > 0) {
-          state.hitStop = Math.max(0, state.hitStop - rawDt);
+          state.hitStop = Math.max(0, state.hitStop - rawDt * tempo);
         } else {
           state.stepAcc += dt;
           let ticks = 0;

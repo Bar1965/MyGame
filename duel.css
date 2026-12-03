@@ -2086,6 +2086,21 @@ body.clean-mode:not(.clip-mode) .arena-container {
   text-overflow: ellipsis;
 }
 
+/* Story type of a scanned duel (Find Best Duel rotates through them) */
+.scan-story {
+  display: inline-block;
+  margin-right: 5px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--story);
+  color: var(--story);
+  font-size: 9.5px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  vertical-align: 1px;
+  white-space: nowrap;
+}
+
 .scan-seed {
   color: var(--muted);
   font-size: 11px;
