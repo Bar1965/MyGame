@@ -1457,6 +1457,10 @@
     liveCanvas: null,
     pendingTag: null,
     pendingPriority: 0,
+    // Best moment before the KO, for covers that must not give the winner away.
+    prePeakPriority: 0,
+    prePeakTag: "",
+    prePeakCanvas: null,
   };
 
   function queueThumbPeak(tag, priority) {
@@ -1488,6 +1492,11 @@
       thumbState.peakPriority = thumbState.pendingPriority;
       thumbState.peakTag = thumbState.pendingTag || "";
       thumbState.peakCanvas = copyArenaToCanvas(thumbState.peakCanvas);
+    }
+    if (thumbState.pendingTag !== "FINAL KO" && thumbState.pendingPriority >= thumbState.prePeakPriority) {
+      thumbState.prePeakPriority = thumbState.pendingPriority;
+      thumbState.prePeakTag = thumbState.pendingTag || "";
+      thumbState.prePeakCanvas = copyArenaToCanvas(thumbState.prePeakCanvas);
     }
     thumbState.pendingPriority = 0;
     thumbState.pendingTag = null;
@@ -1577,6 +1586,10 @@
 
   // Creator Social Upload Pack (YouTube Shorts, Instagram Reels, TikTok, Pinned Comment)
   const socialState = { titleIdx: 0, includeWinner: false, pack: null, copiedBtn: null, copiedBaseLabel: "" };
+  // The weapon icons are CC BY 3.0 (assets/duel/CREDITS.md): every caption credits them.
+  const ICON_CREDIT = "Weapon icons: game-icons.net (Lorc, Delapouite, DarkZaitzev), CC BY 3.0";
+  // Instagram counts at most 5 hashtags per post.
+  const IG_TAGS = "#battlesimulation #weaponball #physicsgame #auraclash #indiegame";
 
   function buildSocialPack(includeWinner = false) {
     const ep = currentLeagueEpisode();
@@ -1626,9 +1639,10 @@
         upNextPin = `Next up: Season ${s} Grand Final! 🏆`;
         upNextTt = "(Grand Final next!)";
       } else {
-        upNextYt = `Season ${s} Finale! Follow for Aura League Season ${s + 1} 🏆`;
-        upNextPin = `Follow for Aura League Season ${s + 1}! 🔥`;
-        upNextTt = `(Follow for Season ${s + 1}!)`;
+        // A plain announcement: "follow for part 2" style asks can cost For You reach.
+        upNextYt = `Season ${s} Finale! Aura League Season ${s + 1} starts soon 🏆`;
+        upNextPin = `Aura League Season ${s + 1} starts soon! 🔥`;
+        upNextTt = `(Season ${s + 1} starts soon!)`;
       }
 
       const heroLine = ep.ep === 1
@@ -1665,6 +1679,7 @@
         "",
         `Who is your pick to win Season ${s}? Drop your champion below! 👇`,
         `Roster: ${rosterLine}`,
+        ICON_CREDIT,
         "",
         "#shorts #battlesimulation #physicsgame #weaponball #indiegame #auraclash #tournament",
       ].join("\n");
@@ -1688,11 +1703,12 @@
         `Who are you backing to win Season ${s}? 👇`,
         upNextPin,
         "",
-        "#battlesimulation #physicsgame #weaponball #indiegame #auraclash #tournament #simulation #reelsgaming",
+        ICON_CREDIT,
+        IG_TAGS,
       ].join("\n");
 
       const winnerTtBit = showWinner ? ` (${winnerName} wins${finishLabel ? ` via ${finishLabel}` : ""}!)` : "";
-      const ttCaption = `Aura League S${s} (${stage}) 🏆⚡ ${k1.name} vs ${k2.name}!${winnerTtBit} 6 Cores fight for Top 4 Playoffs — who's your pick to win it all? ${upNextTt} #battlesimulation #physicsgame #weaponball #tournament #indiegame`;
+      const ttCaption = `Aura League S${s} (${stage}) 🏆⚡ ${k1.name} vs ${k2.name}!${winnerTtBit} 6 Cores fight for Top 4 Playoffs — who's your pick to win it all? ${upNextTt} ${ICON_CREDIT}. #battlesimulation #physicsgame #weaponball #tournament #indiegame`;
 
       const pinPrefix = showWinner ? `${stage}: ${winnerName} takes it! 🏆` : `${stage} is live! 🏆`;
       const pinComment = `${pinPrefix} Who's your pick to win Aura League Season ${s} — ${rosterComma}? Drop your pick below! (${upNextPin})`;
@@ -1745,6 +1761,7 @@
       `${isMulti ? `${fs.length} physics-driven Aura Cores collide in the arena.` : `${f1.name} (${f1.title}) vs ${f2.name} (${f2.title})${rival ? ` — ${rival.tag}` : ""}.`}${winnerLine}`,
       "",
       "Who did you predict to win? Drop your next matchup idea below! 👇",
+      ICON_CREDIT,
       "",
       "#shorts #battlesimulation #physicsgame #weaponball #indiegame #auraclash",
     ].join("\n");
@@ -1755,10 +1772,11 @@
       `${matchupHeadline}!${showWinner ? `\n🏆 ${champ.name} takes the win!` : ""}`,
       "Who's your pick for the next battle? 👇",
       "",
-      "#battlesimulation #physicsgame #weaponball #indiegame #auraclash #reelsgaming",
+      ICON_CREDIT,
+      IG_TAGS,
     ].join("\n");
 
-    const ttCaption = `Aura Clash ${modeTitle} ⚡ ${matchupHeadline}!${showWinner ? ` 🏆 ${champ.name} wins!` : " Who wins this clash?"} #battlesimulation #physicsgame #weaponball #indiegame`;
+    const ttCaption = `Aura Clash ${modeTitle} ⚡ ${matchupHeadline}!${showWinner ? ` 🏆 ${champ.name} wins!` : " Who wins this clash?"} ${ICON_CREDIT}. #battlesimulation #physicsgame #weaponball #indiegame`;
     const pinComment = `Who are you backing here? 👇 Drop which two Cores should fight next! ⚡`;
 
     return {
@@ -1852,6 +1870,103 @@
         btn.textContent = btn.dataset.baseLabel;
         btn.classList.remove("is-copied");
       }, 1500);
+    }
+  }
+
+  function saveBlobAs(blob, name, keepMs = 60000) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), keepMs);
+  }
+
+  // The whole upload pack as one text file, laid out to copy from on a phone.
+  function socialPackText(pack, videoName) {
+    return [
+      pack.heading,
+      pack.sub,
+      `Video: ${videoName}`,
+      socialState.includeWinner && pack.hasResult ? "Captions name the winner." : "Spoiler-free: captions don't name the winner.",
+      "",
+      "== YOUTUBE SHORTS: TITLE (pick one) ==",
+      ...pack.titles.map((t, i) => `${i + 1}. ${t}`),
+      "",
+      "== YOUTUBE: DESCRIPTION ==",
+      pack.ytDesc,
+      "",
+      "== INSTAGRAM REELS: CAPTION ==",
+      pack.igCaption,
+      "",
+      "== TIKTOK: CAPTION ==",
+      pack.ttCaption,
+      "",
+      "== PINNED COMMENT ==",
+      pack.pinComment,
+      "",
+    ].join("\n");
+  }
+
+  // After a REC the clip's upload kit is saved next to the video: the caption file
+  // (same text as 📋 Captions, same spoiler choice) and a 9:16 cover from the Thumbnail
+  // maker. Both are taken when the recording stops, before a redo or the next episode
+  // can replace the match. Without spoilers the cover uses the best moment before the
+  // KO and never says who won.
+  function captureRecExtras(videoName) {
+    if (HEADLESS) return null;
+    const extras = { text: null, cover: null };
+    try {
+      extras.text = socialPackText(buildSocialPack(socialState.includeWinner), videoName);
+    } catch {}
+    try {
+      if (window.AC_THUMB) {
+        const spoil = socialState.includeWinner && state.finished;
+        const info = buildThumbMatchInfo();
+        let peakCanvas = info.hasPeak ? thumbState.peakCanvas : null;
+        if (!spoil) {
+          info.finished = false;
+          info.winnerName = null;
+          info.finishTag = "";
+          const pre = Boolean(thumbState.prePeakCanvas && thumbState.prePeakPriority > 0);
+          info.peakMomentTag = pre ? thumbState.prePeakTag : "";
+          info.hasPeak = pre;
+          info.hasLive = false; // the arena now shows the KO
+          peakCanvas = pre ? thumbState.prePeakCanvas : null;
+        }
+        const preset = window.AC_THUMB.buildAutoPreset(info);
+        const cover = document.createElement("canvas");
+        window.AC_THUMB.renderThumbnail(cover, {
+          ratio: "9:16",
+          style: thumbState.style,
+          source: peakCanvas ? "peak" : spoil ? preset.source : "poster",
+          eyebrow: preset.eyebrow,
+          headline: preset.headline,
+          subhook: preset.subhook,
+          showPortraits: ui.tShowPortraits ? ui.tShowPortraits.checked : true,
+          fighters: state.fighters,
+          peakCanvas,
+          liveCanvas: spoil ? copyArenaToCanvas(null) : null,
+        });
+        extras.cover = cover;
+      }
+    } catch {}
+    return extras.text || extras.cover ? extras : null;
+  }
+
+  function saveRecExtras(extras, videoName) {
+    if (!extras) return;
+    const base = videoName.replace(/\.[^.]+$/, "");
+    // Staggered: Chrome asks once per site whether it may save several files.
+    if (extras.text) {
+      setTimeout(() => saveBlobAs(new Blob(["﻿" + extras.text], { type: "text/plain;charset=utf-8" }), `${base} - Captions.txt`), 500);
+    }
+    if (extras.cover && typeof extras.cover.toBlob === "function") {
+      extras.cover.toBlob((blob) => {
+        if (blob) setTimeout(() => saveBlobAs(blob, `${base} - Cover.png`), 1000);
+      }, "image/png");
     }
   }
 
@@ -2922,6 +3037,8 @@
     state.leagueOutro = null;
     thumbState.peakPriority = 0;
     thumbState.peakTag = "";
+    thumbState.prePeakPriority = 0;
+    thumbState.prePeakTag = "";
     thumbState.pendingPriority = 0;
     thumbState.pendingTag = null;
     resetReelFx();
@@ -9175,7 +9292,7 @@
     g.restore();
   }
 
-  const recorderState = { active: false, mr: null, chunks: [], autoStop: false, stopAt: 0, nextDrawAt: 0 };
+  const recorderState = { active: false, mr: null, chunks: [], autoStop: false, stopAt: 0, nextDrawAt: 0, fileName: "", extras: null };
   const REC_FPS = 60;
   const REC_FRAME_MS = 1000 / REC_FPS;
 
@@ -9286,6 +9403,9 @@
     recorderState.autoStop = false;
     if (recorderState.mr && recorderState.mr.state !== "inactive") {
       try { recorderState.mr.stop(); } catch {}
+      // Same task as stop(), so the match is still this clip's; the stop event (which
+      // saves everything) is only dispatched afterwards.
+      if (!recorderState.extras) recorderState.extras = captureRecExtras(recorderState.fileName);
     }
   }
 
@@ -9339,6 +9459,8 @@
 
       recorderState.chunks = [];
       recorderState.mr = mr;
+      recorderState.fileName = fileName;
+      recorderState.extras = null;
       recorderState.active = true;
       recorderState.autoStop = true;
       recorderState.stopAt = 0;
@@ -9351,18 +9473,14 @@
         recorderState.autoStop = false;
         recorderState.stopAt = 0;
         syncRecordButton();
+        const extras = recorderState.extras;
+        recorderState.extras = null;
         try {
           if (recorderState.chunks.length > 0) {
             const blob = new Blob(recorderState.chunks, { type: mr.mimeType || (isMp4 ? "video/mp4" : "video/webm") });
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement("a");
-            a.href = url;
-            a.download = fileName;
-            document.body.appendChild(a);
-            a.click();
-            a.remove();
-            setTimeout(() => URL.revokeObjectURL(url), 60000);
-            pushKillFeed(`💾 SAVED ${fileName}`);
+            saveBlobAs(blob, fileName);
+            pushKillFeed(`💾 SAVED ${fileName}${extras ? " + captions + cover" : ""}`);
+            saveRecExtras(extras, fileName);
           }
         } catch {}
         // Only the video track is ours to stop; the audio track belongs to the
