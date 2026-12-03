@@ -597,13 +597,12 @@
     }
   }
 
-  // Squash and stretch from wall and body impacts: squashed along the impact normal,
-  // then a damped wobble back (render clock, set by the engine with setSquash).
+  // Snappy kinetic compression on wall/body impacts (high stiffness, no rubber wobble).
   function coreSquash(f) {
     if (!f.squashAt) return null;
     const t = (performance.now() - f.squashAt) / 1000;
-    if (t < 0 || t > 0.42) return null;
-    const amt = (f.squashAmt || 0) * Math.exp(-t * 10) * Math.cos(t * 30);
+    if (t < 0 || t > 0.24) return null;
+    const amt = (f.squashAmt || 0) * Math.exp(-t * 16) * Math.cos(t * 24);
     return Math.abs(amt) < 0.004 ? null : { ang: f.squashAng || 0, amt };
   }
 
@@ -1306,6 +1305,25 @@
     ctx.restore();
   }
 
+  // Drift Phonk (F minor, 32 sixteenth-note steps)
+  const PHONK_COWBELL = [
+    349.23, 0, 349.23, 0, 415.30, 0, 349.23, 0, 523.25, 0, 554.37, 0, 523.25, 0, 415.30, 0,
+    554.37, 0, 554.37, 0, 523.25, 0, 415.30, 0, 415.30, 0, 392.00, 0, 349.23, 0, 523.25, 0,
+  ];
+  const PHONK_BASS = [43.65, 51.91, 69.30, 65.41]; // F1, G#1, C#2, C2
+  const PHONK_KICK = new Set([0, 3, 6, 10, 16, 19, 22, 26, 29]);
+  const PHONK_ROLL = new Set([13, 14, 15, 29, 30, 31]);
+
+  function makeDriveCurve(amount = 14) {
+    const n = 256;
+    const curve = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const x = (i * 2) / n - 1;
+      curve[i] = Math.tanh(x * amount);
+    }
+    return curve;
+  }
+
   /** Hybrid CC0 Sample + Web Audio API Synth routed through DynamicsCompressorNode */
   class DuelSoundEngine {
     constructor() {
@@ -1317,6 +1335,17 @@
       this.pulseEnabled = true;
       this.pulseTimer = 0;
       this.pulseStep = 0;
+      this.bgmEnabled = false; // Phonk BGM toggle (Mods > Phonk BGM; auto-enabled on ♪ Load Track)
+      this.bgmSource = "synth"; // "synth" | "custom"
+      this.bgmGain = null;
+      this.bgmDuckGain = null;
+      this.bgmFilter = null;
+      this.bgmDrive = null;
+      this.bgmNoiseBuf = null;
+      this.bgmStep = 0;
+      this.bgmNextTime = 0;
+      this.bgmActiveStage = 0;
+      this.customBgm = null; // { buffer, name, offset, startedAt, src }
       this.enabled = true;
       this.announcer = true; // announcer voice lines (Mods > Announcer)
       this.voiceUntil = 0; // audio-clock time the current announcer line ends
@@ -1350,6 +1379,32 @@
         this.pulseGain = this.ctx.createGain();
         this.pulseGain.gain.value = 0.30;
         this.pulseGain.connect(this.master);
+
+        this.bgmFilter = typeof this.ctx.createBiquadFilter === "function" ? this.ctx.createBiquadFilter() : null;
+        this.bgmDuckGain = this.ctx.createGain();
+        this.bgmDuckGain.gain.value = 1.0;
+        this.bgmGain = this.ctx.createGain();
+        this.bgmGain.gain.value = 0.44;
+        if (this.bgmFilter) {
+          this.bgmFilter.type = "lowpass";
+          this.bgmFilter.frequency.value = 18000;
+          this.bgmFilter.Q.value = 0.85;
+          this.bgmFilter.connect(this.bgmDuckGain);
+        }
+        this.bgmDuckGain.connect(this.bgmGain);
+        this.bgmGain.connect(this.master);
+
+        if (typeof this.ctx.createWaveShaper === "function") {
+          this.bgmDrive = this.ctx.createWaveShaper();
+          this.bgmDrive.curve = makeDriveCurve(12);
+          this.bgmDrive.oversample = "2x";
+          this.bgmDrive.connect(this.bgmFilter || this.bgmDuckGain);
+        }
+        const nLen = Math.round(this.ctx.sampleRate * 0.25);
+        this.bgmNoiseBuf = this.ctx.createBuffer(1, nLen, this.ctx.sampleRate);
+        const nData = this.bgmNoiseBuf.getChannelData(0);
+        for (let i = 0; i < nLen; i++) nData[i] = Math.random() * 2 - 1;
+
         if (typeof this.ctx.createMediaStreamDestination === "function") {
           try {
             this.streamDest = this.ctx.createMediaStreamDestination();
@@ -1379,6 +1434,286 @@
       this.pulseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.015);
       this.pulseGain.gain.setValueAtTime(0.001, now + dur);
       this.pulseGain.gain.linearRampToValueAtTime(0.30, now + dur + 0.08);
+    }
+
+    duckBgm(dur = 0.16, level = 0.36) {
+      if (!this.ctx || !this.bgmDuckGain) return;
+      const now = this.ctx.currentTime;
+      this.bgmDuckGain.gain.cancelScheduledValues(now);
+      this.bgmDuckGain.gain.setValueAtTime(Math.max(0.05, this.bgmDuckGain.gain.value), now);
+      this.bgmDuckGain.gain.linearRampToValueAtTime(level, now + 0.018);
+      this.bgmDuckGain.gain.setValueAtTime(level, now + dur);
+      this.bgmDuckGain.gain.linearRampToValueAtTime(1.0, now + dur + 0.14);
+    }
+
+    isBgmPlaying() {
+      return Boolean(this.enabled && this.bgmEnabled && this.bgmActiveStage > 0);
+    }
+
+    async loadCustomBgm(arrayBuffer, name) {
+      const ctx = this.ensure(true);
+      if (!ctx || !arrayBuffer) return false;
+      try {
+        const buf = await ctx.decodeAudioData(arrayBuffer.slice(0));
+        this.stopCustomSource(true);
+        this.customBgm = { buffer: buf, name: String(name || "Custom Track"), offset: 0, startedAt: 0, src: null };
+        this.bgmSource = "custom";
+        this.bgmEnabled = true;
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
+    clearCustomBgm() {
+      this.stopCustomSource(true);
+      this.bgmSource = "synth";
+    }
+
+    stopCustomSource(resetOffset = false) {
+      const cb = this.customBgm;
+      if (!cb) return;
+      if (cb.src) {
+        if (!resetOffset && this.ctx && cb.buffer && cb.buffer.duration > 0) {
+          cb.offset = (cb.offset + Math.max(0, this.ctx.currentTime - cb.startedAt)) % cb.buffer.duration;
+        }
+        try {
+          cb.src.stop();
+        } catch {}
+        try {
+          cb.src.disconnect();
+        } catch {}
+        cb.src = null;
+      }
+      if (resetOffset) cb.offset = 0;
+    }
+
+    resetBgm() {
+      this.bgmStep = 0;
+      this.bgmNextTime = 0;
+      this.bgmActiveStage = 0;
+      if (this.ctx && this.bgmGain) {
+        const t = this.ctx.currentTime;
+        this.bgmGain.gain.cancelScheduledValues(t);
+        this.bgmGain.gain.setValueAtTime(this.bgmSource === "custom" ? 0.46 : 0.44, t);
+      }
+      if (this.ctx && this.bgmDuckGain) {
+        this.bgmDuckGain.gain.cancelScheduledValues(this.ctx.currentTime);
+        this.bgmDuckGain.gain.setValueAtTime(1.0, this.ctx.currentTime);
+      }
+      this.stopCustomSource(true);
+    }
+
+    stopBgm(hard = false) {
+      this.bgmActiveStage = 0;
+      this.bgmNextTime = 0;
+      if (hard && this.ctx && this.bgmGain) {
+        const t = this.ctx.currentTime;
+        this.bgmGain.gain.cancelScheduledValues(t);
+        this.bgmGain.gain.setValueAtTime(Math.max(0.0001, this.bgmGain.gain.value), t);
+        this.bgmGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.04);
+      }
+      this.stopCustomSource(hard);
+    }
+
+    schedulePhonkStep(t0, step, stage) {
+      const ctx = this.ctx;
+      const cleanBus = this.bgmFilter || this.bgmDuckGain;
+      const gritBus = this.bgmDrive || cleanBus;
+      if (!ctx || !cleanBus) return;
+      const isIntro = stage === 1;
+      const isClimax = stage >= 3;
+
+      // 1. Gritty 808 Sub-Bass + Kick
+      const kickHit = isIntro ? (step % 16 === 0) : PHONK_KICK.has(step);
+      if (kickHit) {
+        const kOsc = ctx.createOscillator();
+        const kGain = ctx.createGain();
+        kOsc.type = "sine";
+        kOsc.frequency.setValueAtTime(isIntro ? 95 : 138, t0);
+        kOsc.frequency.exponentialRampToValueAtTime(42, t0 + 0.065);
+        kGain.gain.setValueAtTime(0.001, t0);
+        kGain.gain.linearRampToValueAtTime(isIntro ? 0.34 : 0.62, t0 + 0.005);
+        kGain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.14);
+        kOsc.connect(kGain);
+        kGain.connect(cleanBus);
+        kOsc.start(t0);
+        kOsc.stop(t0 + 0.15);
+
+        const bassFreq = PHONK_BASS[Math.floor(step / 8) % PHONK_BASS.length];
+        const bOsc = ctx.createOscillator();
+        const bLp = ctx.createBiquadFilter ? ctx.createBiquadFilter() : null;
+        const bGain = ctx.createGain();
+        bOsc.type = "triangle";
+        bOsc.frequency.setValueAtTime(bassFreq * 1.4, t0);
+        bOsc.frequency.exponentialRampToValueAtTime(bassFreq, t0 + 0.04);
+        bGain.gain.setValueAtTime(0.001, t0);
+        bGain.gain.linearRampToValueAtTime(isIntro ? 0.20 : 0.34, t0 + 0.01);
+        bGain.gain.exponentialRampToValueAtTime(0.001, t0 + (isIntro ? 0.24 : 0.32));
+        if (bLp) {
+          bLp.type = "lowpass";
+          bLp.frequency.value = isIntro ? 180 : 280;
+          bOsc.connect(bLp);
+          bLp.connect(bGain);
+        } else {
+          bOsc.connect(bGain);
+        }
+        bGain.connect(gritBus);
+        bOsc.start(t0);
+        bOsc.stop(t0 + 0.34);
+      }
+
+      // 2. Half-Time Trap Snare on beats 2 & 4 (steps 8, 24)
+      if (!isIntro && (step === 8 || step === 24 || (isClimax && step === 30))) {
+        const sAmp = step === 30 ? 0.14 : 0.34;
+        if (this.bgmNoiseBuf) {
+          const nSrc = ctx.createBufferSource();
+          nSrc.buffer = this.bgmNoiseBuf;
+          const bp = ctx.createBiquadFilter ? ctx.createBiquadFilter() : null;
+          const sGain = ctx.createGain();
+          sGain.gain.setValueAtTime(0.001, t0);
+          sGain.gain.linearRampToValueAtTime(sAmp, t0 + 0.004);
+          sGain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.13);
+          if (bp) {
+            bp.type = "bandpass";
+            bp.frequency.value = 1850;
+            bp.Q.value = 0.9;
+            nSrc.connect(bp);
+            bp.connect(sGain);
+          } else {
+            nSrc.connect(sGain);
+          }
+          sGain.connect(cleanBus);
+          nSrc.start(t0);
+          nSrc.stop(t0 + 0.14);
+        }
+        const tOsc = ctx.createOscillator();
+        const tGain = ctx.createGain();
+        tOsc.type = "triangle";
+        tOsc.frequency.setValueAtTime(210, t0);
+        tOsc.frequency.exponentialRampToValueAtTime(115, t0 + 0.05);
+        tGain.gain.setValueAtTime(0.001, t0);
+        tGain.gain.linearRampToValueAtTime(sAmp * 0.7, t0 + 0.003);
+        tGain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.07);
+        tOsc.connect(tGain);
+        tGain.connect(cleanBus);
+        tOsc.start(t0);
+        tOsc.stop(t0 + 0.08);
+      }
+
+      // 3. Crisp Trap Hi-Hats + Climax 32nd Rolls
+      const hatHit = isIntro ? (step % 4 === 0) : (step % 2 === 0 || PHONK_ROLL.has(step) || (isClimax && step > 24));
+      if (hatHit && this.bgmNoiseBuf) {
+        const spawnHat = (ht, vol, dur) => {
+          const hSrc = ctx.createBufferSource();
+          hSrc.buffer = this.bgmNoiseBuf;
+          const hp = ctx.createBiquadFilter ? ctx.createBiquadFilter() : null;
+          const hGain = ctx.createGain();
+          hGain.gain.setValueAtTime(0.001, ht);
+          hGain.gain.linearRampToValueAtTime(vol, ht + 0.002);
+          hGain.gain.exponentialRampToValueAtTime(0.001, ht + dur);
+          if (hp) {
+            hp.type = "highpass";
+            hp.frequency.value = 7600;
+            hSrc.connect(hp);
+            hp.connect(hGain);
+          } else {
+            hSrc.connect(hGain);
+          }
+          hGain.connect(cleanBus);
+          hSrc.start(ht);
+          hSrc.stop(ht + dur + 0.01);
+        };
+        const roll = PHONK_ROLL.has(step);
+        spawnHat(t0, isIntro ? 0.04 : roll ? 0.09 : 0.12, roll ? 0.032 : 0.048);
+        if (isClimax && (step === 14 || step === 30)) {
+          spawnHat(t0 + 0.052, 0.075, 0.03);
+        }
+      }
+
+      // 4. Classic Memphis 808 Cowbell Melody (dual detuned square @ 1 : 1.482)
+      const note = PHONK_COWBELL[step];
+      if (note > 0 && (!isIntro || step % 4 === 0)) {
+        const playCowbell = (freq, vol) => {
+          const o1 = ctx.createOscillator();
+          const o2 = ctx.createOscillator();
+          const bp = ctx.createBiquadFilter ? ctx.createBiquadFilter() : null;
+          const cGain = ctx.createGain();
+          o1.type = "square";
+          o2.type = "square";
+          o1.frequency.setValueAtTime(freq, t0);
+          o2.frequency.setValueAtTime(freq * 1.482, t0);
+          cGain.gain.setValueAtTime(0.001, t0);
+          cGain.gain.linearRampToValueAtTime(vol, t0 + 0.004);
+          cGain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.145);
+          if (bp) {
+            bp.type = "bandpass";
+            bp.frequency.value = freq * 1.85;
+            bp.Q.value = 2.4;
+            o1.connect(bp);
+            o2.connect(bp);
+            bp.connect(cGain);
+          } else {
+            o1.connect(cGain);
+            o2.connect(cGain);
+          }
+          cGain.connect(gritBus);
+          o1.start(t0);
+          o2.start(t0);
+          o1.stop(t0 + 0.16);
+          o2.stop(t0 + 0.16);
+        };
+        playCowbell(note, isIntro ? 0.10 : 0.17);
+        if (isClimax && step % 8 === 0) {
+          playCowbell(note * 2, 0.065);
+        }
+      }
+    }
+
+    stepBgm(stage = 0) {
+      if (!this.enabled || !this.bgmEnabled || stage <= 0) {
+        if (this.bgmActiveStage > 0) this.stopBgm(false);
+        return;
+      }
+      const ctx = this.ctx;
+      if (!ctx || !this.bgmGain || ctx.state !== "running") return;
+
+      const t = ctx.currentTime;
+      const isCustom = this.bgmSource === "custom" && this.customBgm && this.customBgm.buffer;
+      const targetGain = isCustom ? 0.46 : 0.44;
+      this.bgmGain.gain.setTargetAtTime(targetGain, t, 0.04);
+      if (this.bgmFilter) {
+        this.bgmFilter.frequency.setTargetAtTime(stage === 1 ? 760 : 18000, t, stage === 1 ? 0.08 : 0.035);
+      }
+
+      this.bgmActiveStage = stage;
+      if (isCustom) {
+        const cb = this.customBgm;
+        if (!cb.src) {
+          const src = ctx.createBufferSource();
+          src.buffer = cb.buffer;
+          src.loop = true;
+          src.connect(this.bgmFilter || this.bgmDuckGain);
+          const off = cb.buffer.duration > 0 ? cb.offset % cb.buffer.duration : 0;
+          cb.startedAt = t;
+          cb.src = src;
+          src.start(t, off);
+        }
+        return;
+      }
+
+      // Lookahead scheduler (85ms window) keeps Phonk groove tight during 30fps REC.
+      this.stopCustomSource(false);
+      const bpm = stage >= 3 ? 144 : 136;
+      const stepDur = 60 / (bpm * 4);
+      if (!this.bgmNextTime || this.bgmNextTime < t - 0.12) {
+        this.bgmNextTime = t + 0.015;
+      }
+      while (this.bgmNextTime < t + 0.085) {
+        this.schedulePhonkStep(this.bgmNextTime, this.bgmStep, stage);
+        this.bgmNextTime += stepDur;
+        this.bgmStep = (this.bgmStep + 1) % 32;
+      }
     }
 
     stepPulse(rawDt, intensity = 0) {
@@ -1571,6 +1906,7 @@
     playBlackFlash() {
       if (!this.allow("blackFlash", 180)) return;
       this.duckPulse(0.10);
+      this.duckBgm(0.18, 0.28);
       const ok = this.sfx("subDrop", { rate: 0.96, vol: 0.62, maxDur: 0.65 });
       this.sfx("crunch", { rate: 1.05, vol: 0.46 });
       this.sfx("punch", { rate: 0.78, vol: 0.5 });
@@ -1580,6 +1916,7 @@
 
     // A phase is a shell of the core breaking: crunch + real glass on top.
     playPhaseBreak() {
+      this.duckBgm(0.16, 0.34);
       const ok = this.sfx("crunch", { rate: 0.95, vol: 0.52 });
       this.sfx("shield", { rate: 1.25, vol: 0.36 });
       this.sfx("glassShatter", { rate: 1.08, jitter: 0.08, vol: 0.4, maxDur: 0.75 });
@@ -1616,6 +1953,7 @@
 
     playClashBurst() {
       this.duckPulse(0.10);
+      this.duckBgm(0.20, 0.32);
       const ok = this.sfx("clashMetal", { rate: 1.0, vol: 0.60, maxDur: 1.35 });
       this.sfx("lowBoom", { rate: 0.94, vol: 0.44 });
       if (!ok) {
@@ -1627,6 +1965,7 @@
     playComboBreaker() {
       if (!this.allow("comboBreaker", 160)) return;
       this.duckPulse(0.08);
+      this.duckBgm(0.14, 0.40);
       const ok = this.sfx("subDrop", { rate: 1.15, vol: 0.46, maxDur: 0.45 });
       this.sfx("draw", { rate: 1.18, vol: 0.38 });
       if (!ok) {
@@ -1650,6 +1989,7 @@
     }
 
     playKO() {
+      this.stopBgm(true);
       const ok = this.sfx("koSlam", { rate: 0.96, vol: 0.66, maxDur: 1.45 });
       this.sfx("lowBoom", { rate: 0.88, vol: 0.46 });
       this.sfx("glassShatter", { rate: 0.86, vol: 0.58 });
@@ -1688,6 +2028,7 @@
       if (!dur) return false;
       this.voiceUntil = now + dur;
       this.duckPulse(Math.min(1.4, dur));
+      this.duckBgm(Math.min(1.2, dur), 0.38);
       return true;
     }
 
@@ -1735,7 +2076,7 @@
     // softer "dub": the sine body is felt on headphones, the triangle an octave up
     // keeps it audible on phone speakers, which cannot play 60 Hz.
     playHeartbeat(strength = 0.5) {
-      if (!this.enabled || !this.pulseEnabled) return;
+      if (!this.enabled || !this.pulseEnabled || this.isBgmPlaying()) return;
       const ctx = this.ensure();
       if (!ctx || !this.pulseGain || ctx.state !== "running") return;
       const s = Math.max(0, Math.min(1, strength));

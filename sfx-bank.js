@@ -74,7 +74,31 @@
     return st;
   }
 
-  /** Preload and decode all CC0 SFX assets cleanly for the given AudioContext. */
+  const rawByteCache = new Map();
+  let rawPrefetchStarted = false;
+
+  function fetchRawFile(file) {
+    if (typeof fetch !== "function") return Promise.resolve(null);
+    if (typeof location !== "undefined" && location.protocol === "file:") return Promise.resolve(null);
+    if (rawByteCache.has(file)) return rawByteCache.get(file);
+    const p = fetch(BASE_PATH + file)
+      .then((res) => (res.ok ? res.arrayBuffer() : null))
+      .catch(() => null);
+    rawByteCache.set(file, p);
+    return p;
+  }
+
+  function prefetchBytes() {
+    if (rawPrefetchStarted || typeof fetch !== "function") return;
+    if (typeof location !== "undefined" && location.protocol === "file:") return;
+    rawPrefetchStarted = true;
+    for (const spec of Object.values(CATALOG)) {
+      for (const file of spec.files) fetchRawFile(file);
+    }
+  }
+  if (typeof window !== "undefined") setTimeout(prefetchBytes, 450);
+
+  /** Preload and decode all CC0 SFX assets in small chunks so recording startup stays smooth. */
   function preload(ctx) {
     if (!ctx || typeof fetch !== "function") return;
     if (typeof location !== "undefined" && location.protocol === "file:") return;
@@ -82,25 +106,31 @@
     if (st.started) return;
     st.started = true;
 
-    const tasks = [];
+    const queue = [];
     for (const spec of Object.values(CATALOG)) {
       for (const file of spec.files) {
         if (st.entries.has(file)) continue;
         st.entries.set(file, null);
-        tasks.push(
-          fetch(BASE_PATH + file)
-            .then((res) => (res.ok ? res.arrayBuffer() : null))
-            .then((ab) => (ab ? ctx.decodeAudioData(ab) : null))
-            .then((decoded) => {
-              if (decoded) {
-                st.entries.set(file, { buffer: decoded, onset: detectOnset(decoded, spec.trim) });
-              }
-            })
-            .catch(() => null)
-        );
+        queue.push([file, spec.trim]);
       }
     }
-    Promise.allSettled(tasks).catch(() => null);
+
+    (async () => {
+      for (let i = 0; i < queue.length; i += 4) {
+        const batch = queue.slice(i, i + 4);
+        await Promise.allSettled(
+          batch.map(async ([file, trim]) => {
+            try {
+              const ab = await fetchRawFile(file);
+              if (!ab) return;
+              const decoded = await ctx.decodeAudioData(ab.slice(0));
+              if (decoded) st.entries.set(file, { buffer: decoded, onset: detectOnset(decoded, trim) });
+            } catch {}
+          })
+        );
+        if (i + 4 < queue.length) await new Promise((r) => setTimeout(r, 0));
+      }
+    })();
   }
 
   /**

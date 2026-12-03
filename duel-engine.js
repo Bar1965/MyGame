@@ -57,7 +57,7 @@
   let HEADLESS = false;
 
   const canvas = document.getElementById("duelCanvas");
-  const ctx = canvas.getContext("2d");
+  const ctx = canvas.getContext("2d", { alpha: false });
   const sound = new DuelSoundEngine();
 
   // Persistent Battle Scars Layer (cleared on resetMatch)
@@ -76,64 +76,83 @@
     scarCtx.beginPath();
     scarCtx.rect(WALL_PAD + 2, WALL_PAD + 2, ARENA_SIZE - WALL_PAD * 2 - 4, ARENA_SIZE - WALL_PAD * 2 - 4);
     scarCtx.clip();
-    scarCtx.lineCap = "round";
     if (kind === "line") {
-      scarCtx.globalAlpha = 0.24;
+      scarCtx.lineCap = "round";
+      scarCtx.globalAlpha = 0.22;
       scarCtx.strokeStyle = color;
-      scarCtx.lineWidth = Math.max(4, radius * 0.26);
+      scarCtx.lineWidth = Math.max(3, radius * 0.2);
       scarCtx.beginPath();
       scarCtx.moveTo(x1, y1);
       scarCtx.lineTo(x2, y2);
       scarCtx.stroke();
-      scarCtx.globalAlpha = 0.34;
-      scarCtx.strokeStyle = "#0f172a";
-      scarCtx.lineWidth = 1.6;
+      scarCtx.globalAlpha = 0.36;
+      scarCtx.strokeStyle = "#020617";
+      scarCtx.lineWidth = 1.1;
       scarCtx.stroke();
     } else if (kind === "scorch") {
-      scarCtx.globalAlpha = 0.22;
-      scarCtx.fillStyle = color;
-      scarCtx.beginPath();
-      scarCtx.arc(x1, y1, radius * 0.62, 0, TWO_PI);
-      scarCtx.fill();
       const g = scarCtx.createRadialGradient(x1, y1, 2, x1, y1, radius);
-      g.addColorStop(0, "rgba(15,23,42,0.44)");
-      g.addColorStop(0.55, "rgba(15,23,42,0.16)");
-      g.addColorStop(1, "rgba(0,0,0,0)");
+      g.addColorStop(0, "rgba(2, 6, 23, 0.52)");
+      g.addColorStop(0.45, "rgba(15, 23, 42, 0.20)");
+      g.addColorStop(1, "rgba(0, 0, 0, 0)");
       scarCtx.globalAlpha = 1;
       scarCtx.fillStyle = g;
       scarCtx.beginPath();
       scarCtx.arc(x1, y1, radius, 0, TWO_PI);
       scarCtx.fill();
+      scarCtx.globalAlpha = 0.14;
+      scarCtx.fillStyle = color;
+      scarCtx.beginPath();
+      scarCtx.arc(x1, y1, radius * 0.42, 0, TWO_PI);
+      scarCtx.fill();
+      // Asymmetric hairline radial fractures rather than uniform spoke lines
+      scarCtx.lineCap = "butt";
+      scarCtx.lineJoin = "miter";
       scarCtx.strokeStyle = color;
-      scarCtx.globalAlpha = 0.30;
-      scarCtx.lineWidth = 1.5;
-      for (let k = 0; k < 5; k++) {
-        const a = (k / 5) * TWO_PI + Math.random() * 0.4;
+      scarCtx.globalAlpha = 0.24;
+      scarCtx.lineWidth = 1.1;
+      for (let k = 0; k < 6; k++) {
+        const a = Math.random() * TWO_PI;
+        const r0 = 5 + Math.random() * 6;
+        const r1 = radius * (0.42 + Math.random() * 0.44);
+        const midA = a + (Math.random() - 0.5) * 0.28;
         scarCtx.beginPath();
-        scarCtx.moveTo(x1 + Math.cos(a) * 6, y1 + Math.sin(a) * 6);
-        scarCtx.lineTo(x1 + Math.cos(a) * radius * 0.72, y1 + Math.sin(a) * radius * 0.72);
+        scarCtx.moveTo(x1 + Math.cos(a) * r0, y1 + Math.sin(a) * r0);
+        scarCtx.lineTo(x1 + Math.cos(midA) * ((r0 + r1) * 0.52), y1 + Math.sin(midA) * ((r0 + r1) * 0.52));
+        scarCtx.lineTo(x1 + Math.cos(a + (Math.random() - 0.5) * 0.18) * r1, y1 + Math.sin(a + (Math.random() - 0.5) * 0.18) * r1);
         scarCtx.stroke();
       }
     } else if (kind === "crack") {
-      scarCtx.strokeStyle = "#1e293b";
-      scarCtx.globalAlpha = 0.42;
-      scarCtx.lineWidth = 2.1;
+      scarCtx.lineCap = "butt";
+      scarCtx.lineJoin = "miter";
+      const baseAng = x2 || 0;
+      const veins = [];
       for (let k = 0; k < 5; k++) {
-        const a = (k - 2) * 0.42 + (x2 || 0);
-        const len = 18 + Math.random() * 24;
-        scarCtx.beginPath();
-        scarCtx.moveTo(x1, y1);
-        const mx = x1 + Math.cos(a + 0.14) * len * 0.55;
-        const my = y1 + Math.sin(a + 0.14) * len * 0.55;
-        scarCtx.lineTo(mx, my);
-        scarCtx.lineTo(mx + Math.cos(a - 0.18) * len * 0.5, my + Math.sin(a - 0.18) * len * 0.5);
-        scarCtx.stroke();
+        let a = baseAng + (k - 2) * 0.44 + (Math.random() - 0.5) * 0.22;
+        const segs = 3;
+        const total = 18 + Math.random() * 28;
+        const pts = [[x1, y1]];
+        let px = x1;
+        let py = y1;
+        for (let s = 0; s < segs; s++) {
+          a += (Math.random() - 0.5) * 0.55;
+          px += Math.cos(a) * (total / segs);
+          py += Math.sin(a) * (total / segs);
+          pts.push([px, py]);
+        }
+        veins.push(pts);
       }
-      scarCtx.strokeStyle = color;
-      scarCtx.globalAlpha = 0.25;
-      scarCtx.lineWidth = 1.2;
       scarCtx.beginPath();
-      scarCtx.arc(x1, y1, 14, 0, TWO_PI);
+      for (const v of veins) {
+        scarCtx.moveTo(v[0][0], v[0][1]);
+        for (let s = 1; s < v.length; s++) scarCtx.lineTo(v[s][0], v[s][1]);
+      }
+      scarCtx.strokeStyle = "#0f172a";
+      scarCtx.globalAlpha = 0.46;
+      scarCtx.lineWidth = 1.6;
+      scarCtx.stroke();
+      scarCtx.strokeStyle = color;
+      scarCtx.globalAlpha = 0.22;
+      scarCtx.lineWidth = 0.85;
       scarCtx.stroke();
     }
     scarCtx.restore();
@@ -141,8 +160,7 @@
 
   let DPR = 1;
   // Clip mode composites the arena into an 840px-wide region of a 1080x1920 frame.
-  // 1.5x (870px) already covers those 840px one to one; 2x (1160px) has 78% more
-  // pixels to fill on every frame for no visible gain.
+  // 1.5x (870px) covers those 840px one to one while avoiding 2x pixel-fill stutter.
   let forceHiDpiArena = false;
   function setupCanvas() {
     const want = forceHiDpiArena ? 1.5 : Math.min(window.devicePixelRatio || 1, 2);
@@ -187,6 +205,10 @@
     modPulse: document.getElementById("modPulse"),
     modSkillIntro: document.getElementById("modSkillIntro"),
     modAnnouncer: document.getElementById("modAnnouncer"),
+    modBgm: document.getElementById("modBgm"),
+    btnBgmFile: document.getElementById("btnBgmFile"),
+    btnBgmSynth: document.getElementById("btnBgmSynth"),
+    bgmFileInput: document.getElementById("bgmFileInput"),
     btnShuffle: document.getElementById("btnShuffle"),
 
     liveDot: document.getElementById("liveDot"),
@@ -233,6 +255,8 @@
     valUltMul: document.getElementById("valUltMul"),
     cCritRate: document.getElementById("cCritRate"),
     valCritRate: document.getElementById("valCritRate"),
+    cFighterCount: document.getElementById("cFighterCount"),
+    valFighterCount: document.getElementById("valFighterCount"),
     btnSavePreset: document.getElementById("btnSavePreset"),
     btnLoadPreset: document.getElementById("btnLoadPreset"),
     btnExportCode: document.getElementById("btnExportCode"),
@@ -264,6 +288,59 @@
     tourneySub: document.getElementById("tourneySub"),
     tourneyBracketGrid: document.getElementById("tourneyBracketGrid"),
 
+    // Battle Royale & Matchup Controls
+    royaleBar: document.getElementById("royaleBar"),
+    royaleSizeGroup: document.getElementById("royaleSizeGroup"),
+    btnRoyaleMinus: document.getElementById("btnRoyaleMinus"),
+    royaleCountInput: document.getElementById("royaleCountInput"),
+    btnRoyalePlus: document.getElementById("btnRoyalePlus"),
+    btnShuffleRoyale: document.getElementById("btnShuffleRoyale"),
+    duelPickerBox: document.getElementById("duelPickerBox"),
+    royaleRosterBox: document.getElementById("royaleRosterBox"),
+    royaleLineupPills: document.getElementById("royaleLineupPills"),
+    btnSetupShuffleRoyale: document.getElementById("btnSetupShuffleRoyale"),
+
+    // Auto Thumbnail Maker controls
+    btnThumb: document.getElementById("btnThumb"),
+    btnWinThumb: document.getElementById("btnWinThumb"),
+    btnWinCaptions: document.getElementById("btnWinCaptions"),
+    btnLeagueCaptions: document.getElementById("btnLeagueCaptions"),
+    btnThumbCaptions: document.getElementById("btnThumbCaptions"),
+    thumbModal: document.getElementById("thumbModal"),
+    socialModal: document.getElementById("socialModal"),
+    btnCloseSocial: document.getElementById("btnCloseSocial"),
+    socialTitle: document.getElementById("socialTitle"),
+    socialSub: document.getElementById("socialSub"),
+    socialSpoilerGroup: document.getElementById("socialSpoilerGroup"),
+    scTitleOptGroup: document.getElementById("scTitleOptGroup"),
+    scYtTitle: document.getElementById("scYtTitle"),
+    scYtDesc: document.getElementById("scYtDesc"),
+    scIg: document.getElementById("scIg"),
+    scTt: document.getElementById("scTt"),
+    scPin: document.getElementById("scPin"),
+    btnCopyYtTitle: document.getElementById("btnCopyYtTitle"),
+    btnCopyYtDesc: document.getElementById("btnCopyYtDesc"),
+    btnCopyIg: document.getElementById("btnCopyIg"),
+    btnCopyTt: document.getElementById("btnCopyTt"),
+    btnCopyPin: document.getElementById("btnCopyPin"),
+    btnCopyAllSocial: document.getElementById("btnCopyAllSocial"),
+    scStatus: document.getElementById("scStatus"),
+    btnCloseThumb: document.getElementById("btnCloseThumb"),
+    thumbPeakBadge: document.getElementById("thumbPeakBadge"),
+    thumbCanvas: document.getElementById("thumbCanvas"),
+    thumbRatioGroup: document.getElementById("thumbRatioGroup"),
+    thumbStyleGroup: document.getElementById("thumbStyleGroup"),
+    thumbSourceGroup: document.getElementById("thumbSourceGroup"),
+    tEyebrow: document.getElementById("tEyebrow"),
+    tHeadline: document.getElementById("tHeadline"),
+    tSubhook: document.getElementById("tSubhook"),
+    btnRandHook: document.getElementById("btnRandHook"),
+    tShowPortraits: document.getElementById("tShowPortraits"),
+    btnRegenThumb: document.getElementById("btnRegenThumb"),
+    btnCopyThumb: document.getElementById("btnCopyThumb"),
+    btnDownloadThumb: document.getElementById("btnDownloadThumb"),
+    thumbStatus: document.getElementById("thumbStatus"),
+
     // Seeds, Find Best Duel & League
     seedPill: document.getElementById("seedPill"),
     btnScan: document.getElementById("btnScan"),
@@ -276,14 +353,21 @@
     leagueEpisodes: document.getElementById("leagueEpisodes"),
     btnLeaguePlay: document.getElementById("btnLeaguePlay"),
     btnLeagueRec: document.getElementById("btnLeagueRec"),
+    btnLeagueRedoEp: document.getElementById("btnLeagueRedoEp"),
     btnLeagueReset: document.getElementById("btnLeagueReset"),
     btnLeagueRestart: document.getElementById("btnLeagueRestart"),
+    btnWinRedoEp: document.getElementById("btnWinRedoEp"),
+    leagueSaveStatus: document.getElementById("leagueSaveStatus"),
+    btnLeagueExport: document.getElementById("btnLeagueExport"),
+    btnLeagueImport: document.getElementById("btnLeagueImport"),
+    leagueImportInput: document.getElementById("leagueImportInput"),
   };
 
   function defaultCustomConfig() {
     return {
       p1: { kit: 0, name: "AETHER", color: "#38bdf8", phases: 3, hpPerPhase: 150, trait: "none" },
       p2: { kit: 1, name: "CRIMSON", color: "#f43f5e", phases: 3, hpPerPhase: 150, trait: "none" },
+      fighterCount: 2,
       speedMul: 1.0,
       ultMul: 1.0,
       critRate: 12,
@@ -340,7 +424,10 @@
     cleanMode: false,
     setupTab: "roster",
     duelPair: [0, 1],
-    pickedSide: null, // 0 or 1
+    royaleCount: 4,
+    royaleOrder: [0, 1, 2, 3, 4, 5],
+    koCount: 0,
+    pickedSide: null, // 0..N-1
     mods: {
       orbs: true,
       shrink: true,
@@ -410,6 +497,8 @@
       maxTime: 8.0,
       p1Id: null,
       p2Id: null,
+      owner1: -1,
+      owner2: -1,
       clash: false,
       cleaveTimer: 0,
       pullTimer: 0,
@@ -421,11 +510,16 @@
 
     clash: {
       active: false,
+      p1Idx: 0,
+      p2Idx: 1,
       timer: 0,
       duration: 2.2,
       balance: 0, // -1 (P1 loses) to +1 (P1 wins)
+      bias: 0, // seeded + stat-weighted target momentum for Act 2 tug-of-war
       resolvedWinner: null,
       tickAudioTimer: 0,
+      lockImpactDone: false,
+      preBreakTriggered: false,
       midX: ARENA_SIZE * 0.5,
       midY: ARENA_SIZE * 0.5,
       axisAng: 0,
@@ -567,10 +661,12 @@
   // Called every frame by the real-time driver, never by the off-screen simulation.
   function stepTension(rawDt) {
     if (HEADLESS) return;
-    const fs = state.fighters;
-    const live = tensionLive() && fs.length === 2 && fs[0].alive && fs[1].alive;
-    const s0 = live ? lastLegsShare(fs[0]) : 1;
-    const s1 = live ? lastLegsShare(fs[1]) : 1;
+    const alive = state.fighters.filter((f) => f.alive);
+    const live = tensionLive() && alive.length === 2;
+    const f0 = alive[0];
+    const f1 = alive[1];
+    const s0 = live && f0 ? lastLegsShare(f0) : 1;
+    const s1 = live && f1 ? lastLegsShare(f1) : 1;
     let heart = 0;
     if (Math.min(s0, s1) < TENSION.danger) {
       heart = clamp((TENSION.danger - Math.min(s0, s1)) / (TENSION.danger - 0.05), 0.2, 1);
@@ -582,11 +678,13 @@
     if (tensionFx.level < 0.003) tensionFx.level = 0;
 
     if (live) {
-      [s0, s1].forEach((s, slot) => {
+      [[f0, s0], [f1, s1]].forEach(([f, s]) => {
+        if (!f) return;
+        const slot = f.slot;
         if (s <= TENSION.lethal && !tensionFx.lethalSeen[slot]) {
           tensionFx.lethalSeen[slot] = true;
           tensionFx.lethalAt[slot] = animNow();
-          fxMoment("lethal", { target: fs[slot], slot });
+          fxMoment("lethal", { target: f, slot });
         }
       });
       if (!tensionFx.lastHitShown && s0 <= TENSION.lastHit && s1 <= TENSION.lastHit) {
@@ -614,9 +712,9 @@
 
   // Impact dressing for walls, body slams and knockbacks. Presentation only like
   // reelFx: spawned from the physics step but never in HEADLESS, Math.random only,
-  // and nothing here is read back by the match. Floor layer: skid marks, dust and the
-  // hot cracks of a wall slam. Top layer: rubble, half-ring shockwaves, the glowing
-  // strip of struck wall and the comic "WALL SLAM!" burst.
+  // and nothing here is read back by the match. Floor layer: plasma gouge wakes,
+  // feathered shock vapor and structural cracks. Top layer: kinetic splinters,
+  // razor shockwaves, localized wall laser flare and sleek tactical callout tags.
   const impactFx = { debris: [], dust: [], skids: [], glows: [], cracks: [], rings: [], bursts: [], lastPos: [null, null] };
 
   function resetImpactFx() {
@@ -626,28 +724,27 @@
 
   const rndIn = (a, b) => a + Math.random() * (b - a);
 
-  // Oriented squash on a core's body (drawn by drawCoreFighter, wobbles back).
+  // Oriented kinetic compression on a core's body (drawn by drawCoreFighter).
   function setSquash(f, ang, amt) {
     if (HEADLESS || !f) return;
     const age = (performance.now() - (f.squashAt || -1e9)) / 1000;
-    if (age < 0.12 && (f.squashAmt || 0) > amt) return; // a weaker hit never cuts a stronger one
+    if (age < 0.10 && (f.squashAmt || 0) > amt) return; // a weaker hit never cuts a stronger one
     f.squashAt = performance.now();
     f.squashAng = ang;
     f.squashAmt = amt;
   }
 
-  function rubblePoly(size) {
-    const n = 4 + Math.floor(Math.random() * 2);
-    const pts = [];
-    for (let i = 0; i < n; i++) {
-      const a = (i / n) * TWO_PI + rndIn(-0.3, 0.3);
-      const rr = size * rndIn(0.6, 1);
-      pts.push([Math.cos(a) * rr, Math.sin(a) * rr]);
-    }
-    return pts;
+  // Razor metallic/crystal splinter diamond instead of blocky cartoon rubble.
+  function kineticSplinterPoly(len, w) {
+    return [
+      [len, 0],
+      [-len * 0.25, w],
+      [-len * 0.85, 0],
+      [-len * 0.25, -w],
+    ];
   }
 
-  // Jagged crack polylines fanning out from an impact point, around a normal.
+  // Sharp angular stress fracture polylines fanning out from an impact point.
   function crackBranches(nx, ny, count, lenMin, lenMax) {
     const base = Math.atan2(ny, nx);
     const out = [];
@@ -659,7 +756,7 @@
       let x = 0;
       let y = 0;
       for (let s = 0; s < segs; s++) {
-        ang += rndIn(-0.45, 0.45);
+        ang += rndIn(-0.48, 0.48);
         x += Math.cos(ang) * (len / segs);
         y += Math.sin(ang) * (len / segs);
         pts.push([x, y]);
@@ -667,6 +764,29 @@
       out.push(pts);
     }
     return out;
+  }
+
+  // Cached feathered mist sprites per theme (avoids per-particle gradient overhead in 30fps REC).
+  const dustSpriteCache = { dark: null, light: null };
+  function getDustSprite(isLight) {
+    const key = isLight ? "light" : "dark";
+    if (dustSpriteCache[key]) return dustSpriteCache[key];
+    const sz = 48;
+    const c = document.createElement("canvas");
+    c.width = sz;
+    c.height = sz;
+    const dg = c.getContext("2d");
+    if (dg && typeof dg.createRadialGradient === "function") {
+      const rgb = isLight ? "100, 116, 139" : "203, 213, 225";
+      const grad = dg.createRadialGradient(sz / 2, sz / 2, 1, sz / 2, sz / 2, sz / 2);
+      grad.addColorStop(0, `rgba(${rgb}, 0.55)`);
+      grad.addColorStop(0.45, `rgba(${rgb}, 0.22)`);
+      grad.addColorStop(1, `rgba(${rgb}, 0)`);
+      dg.fillStyle = grad;
+      dg.fillRect(0, 0, sz, sz);
+    }
+    dustSpriteCache[key] = c;
+    return c;
   }
 
   // A core hits a wall at (wx, wy); (inX, inY) points back into the arena.
@@ -679,44 +799,57 @@
     const ty = nx;
     const ang = Math.atan2(ny, nx);
     const power = slam ? 1 : clamp((speed - 140) / 520, 0.12, 0.7);
-    setSquash(f, ang, slam ? 0.3 : 0.1 + 0.12 * power);
-    // The glow sits just inside the wall line so the rim stroke drawn later doesn't hide it.
-    impactFx.glows.push({ x: wx + nx * 4, y: wy + ny * 4, tx, ty, len: slam ? 200 : 60 + 100 * power, color: f.color, life: slam ? 0.65 : 0.34, maxLife: slam ? 0.65 : 0.34 });
+    setSquash(f, ang, slam ? 0.15 : 0.035 + 0.055 * power);
+    // Localized wall strike flare flush inside the arena rim + optional inward shock cone on slam.
+    impactFx.glows.push({
+      x: wx + nx * 3, y: wy + ny * 3, nx, ny, tx, ty,
+      len: slam ? 210 : 54 + 86 * power, color: f.color,
+      life: slam ? 0.48 : 0.24, maxLife: slam ? 0.48 : 0.24, slam: !!slam,
+    });
     if (impactFx.glows.length > 10) impactFx.glows.shift();
-    const puffs = slam ? 7 : power > 0.35 ? 2 : 1;
-    for (let i = 0; i < puffs; i++) {
-      const life = rndIn(0.45, 0.8) * (slam ? 1.15 : 0.8);
+    if (!slam && power > 0.36) {
+      impactFx.rings.push({ x: wx, y: wy, ang, r0: 5, r1: 38 + 26 * power, width: 2.8, color: f.color, life: 0.20, maxLife: 0.20 });
+    }
+    const wisps = slam ? 6 : power > 0.42 ? 2 : 0;
+    for (let i = 0; i < wisps; i++) {
+      const life = rndIn(0.32, 0.54) * (slam ? 1.15 : 0.8);
+      const side = rndIn(-145, 145);
       impactFx.dust.push({
-        x: wx + tx * rndIn(-18, 18) + nx * 5, y: wy + ty * rndIn(-18, 18) + ny * 5,
-        vx: nx * rndIn(30, 110) + tx * rndIn(-90, 90), vy: ny * rndIn(30, 110) + ty * rndIn(-90, 90),
-        r0: rndIn(4, 8), r1: rndIn(14, 26) * (slam ? 1.3 : 0.85), alpha: slam ? 0.22 : 0.16, life, maxLife: life,
+        x: wx + tx * rndIn(-16, 16) + nx * 5, y: wy + ty * rndIn(-16, 16) + ny * 5,
+        vx: nx * rndIn(24, 82) + tx * side, vy: ny * rndIn(24, 82) + ty * side,
+        r0: rndIn(5, 9), r1: rndIn(18, 30) * (slam ? 1.25 : 0.85), alpha: slam ? 0.28 : 0.16, life, maxLife: life,
       });
     }
     if (impactFx.dust.length > 60) impactFx.dust.splice(0, impactFx.dust.length - 60);
     if (!slam) return;
-    for (let i = 0; i < 14; i++) {
-      const spd = rndIn(170, 500);
-      const side = rndIn(-0.95, 0.95);
-      const life = rndIn(0.55, 0.95);
+    for (let i = 0; i < 12; i++) {
+      const spd = rndIn(210, 560);
+      const side = rndIn(-1.05, 1.05);
+      const life = rndIn(0.32, 0.62);
+      const vx = nx * spd * rndIn(0.45, 1.0) + tx * spd * side;
+      const vy = ny * spd * rndIn(0.45, 1.0) + ty * spd * side;
       impactFx.debris.push({
-        x: wx + tx * rndIn(-10, 10) + nx * 3, y: wy + ty * rndIn(-10, 10) + ny * 3,
-        vx: nx * spd * rndIn(0.5, 1) + tx * spd * side, vy: ny * spd * rndIn(0.5, 1) + ty * spd * side,
-        rot: rndIn(0, TWO_PI), vr: rndIn(-15, 15), pts: rubblePoly(rndIn(4.5, 10)),
-        color: i % 3 === 0 ? f.color : i % 3 === 1 ? "#64748b" : "#cbd5e1",
+        x: wx + tx * rndIn(-8, 8) + nx * 3, y: wy + ty * rndIn(-8, 8) + ny * 3,
+        vx, vy,
+        rot: Math.atan2(vy, vx), vr: rndIn(-8, 8),
+        pts: kineticSplinterPoly(rndIn(6, 13), rndIn(1.3, 2.6)),
+        color: i % 3 === 0 ? "#ffffff" : i % 3 === 1 ? f.color : "#94a3b8",
+        glow: i % 3 !== 2,
         life, maxLife: life,
       });
     }
     if (impactFx.debris.length > 70) impactFx.debris.splice(0, impactFx.debris.length - 70);
-    impactFx.rings.push({ x: wx, y: wy, ang, r0: 10, r1: 130, width: 13, color: f.color, life: 0.45, maxLife: 0.45 });
-    impactFx.rings.push({ x: wx, y: wy, ang, r0: 6, r1: 80, width: 6, color: "#ffffff", life: 0.32, maxLife: 0.32 });
-    impactFx.cracks.push({ x: wx, y: wy, color: f.color, branches: crackBranches(nx, ny, 6, 22, 58), life: 3.2, maxLife: 3.2 });
+    impactFx.rings.push({ x: wx, y: wy, ang, r0: 10, r1: 145, width: 5.5, color: f.color, life: 0.36, maxLife: 0.36 });
+    impactFx.rings.push({ x: wx, y: wy, ang, r0: 7, r1: 96, width: 2.8, color: "#ffffff", life: 0.25, maxLife: 0.25 });
+    impactFx.cracks.push({ x: wx, y: wy, color: f.color, branches: crackBranches(nx, ny, 7, 24, 66), life: 3.0, maxLife: 3.0 });
     if (impactFx.cracks.length > 8) impactFx.cracks.shift();
     impactFx.bursts.push({
-      x: clamp(wx + nx * 54, 84, ARENA_SIZE - 84), y: clamp(wy + ny * 46, 58, ARENA_SIZE - 58),
-      text: "WALL SLAM!", color: "#f97316", rot: rndIn(-0.16, 0.16), life: 0.95, maxLife: 0.95,
+      x: clamp(wx + nx * 88 + tx * (wx > ARENA_SIZE * 0.5 ? -18 : 18), 86, ARENA_SIZE - 86),
+      y: clamp(wy + ny * 72, 58, ARENA_SIZE - 78),
+      text: "WALL SLAM", color: f.color, rot: rndIn(-0.04, 0.04), life: 0.78, maxLife: 0.78,
     });
     if (impactFx.bursts.length > 3) impactFx.bursts.shift();
-    spawnParticles(wx, wy, "#fde047", 10, 420, true, ang, 1.1);
+    spawnParticles(wx, wy, "#ffffff", 8, 460, true, ang, 0.9);
     fxMoment("wallSlam", { x: wx, y: wy });
   }
 
@@ -726,28 +859,33 @@
     const power = clamp((closing - 60) / 380, 0, 1);
     if (power <= 0.05) return;
     const ang = Math.atan2(ny, nx);
-    setSquash(a, ang, 0.08 + 0.16 * power);
-    setSquash(b, ang, 0.08 + 0.16 * power);
+    setSquash(a, ang, 0.04 + 0.08 * power);
+    setSquash(b, ang, 0.04 + 0.08 * power);
     const cx = a.x + nx * a.radius;
     const cy = a.y + ny * a.radius;
-    impactFx.rings.push({ x: cx, y: cy, ang, r0: 6, r1: 40 + 50 * power, width: 3 + 5 * power, color: "#ffffff", life: 0.24, maxLife: 0.24, full: true });
+    impactFx.rings.push({ x: cx, y: cy, ang, r0: 6, r1: 44 + 50 * power, width: 2.4 + 2.6 * power, color: "#ffffff", life: 0.22, maxLife: 0.22, full: true });
     spawnImpact(cx, cy, power > 0.55 ? "#fde047" : "#e2e8f0", 22 + 26 * power, 6 + Math.round(4 * power));
     const side = ang + Math.PI / 2;
     spawnParticles(cx, cy, a.color, 3 + Math.round(5 * power), 200 + 240 * power, true, side, 0.4);
     spawnParticles(cx, cy, b.color, 3 + Math.round(5 * power), 200 + 240 * power, true, side + Math.PI, 0.4);
     sound.playBodyBump(power);
     if (power > 0.55) {
-      impactFx.dust.push({ x: cx, y: cy, vx: 0, vy: 0, r0: 6, r1: 36, alpha: 0.2, life: 0.5, maxLife: 0.5 });
+      for (const sgn of [-1, 1]) {
+        impactFx.dust.push({
+          x: cx, y: cy,
+          vx: Math.cos(side) * sgn * rndIn(70, 140), vy: Math.sin(side) * sgn * rndIn(70, 140),
+          r0: 6, r1: 28, alpha: 0.16, life: 0.34, maxLife: 0.34,
+        });
+      }
       if (power > 0.8) fxMoment("bodySlam", { x: cx, y: cy });
     }
   }
 
-  // Per frame (render side): move the rubble and dust, age everything, and leave skid
-  // marks behind a core that has been sent flying.
+  // Per frame (render side): move kinetic splinters/vapor, age everything, and leave a
+  // single centered kinetic heat-gouge wake behind a core launched at high speed.
   function updateImpactFx(dt) {
     if (HEADLESS) return;
     state.fighters.forEach((f, slot) => {
-      if (slot > 1) return;
       const last = impactFx.lastPos[slot];
       const spd = Math.hypot(f.vx || 0, f.vy || 0);
       if (last && f.alive && f.knockedTimer > 0 && spd > 330) {
@@ -756,35 +894,35 @@
         const d = Math.hypot(dx, dy);
         if (d < 7) return;
         if (d < 80) {
-          const px = -dy / d;
-          const py = dx / d;
-          const off = f.radius * 0.42;
-          const w = clamp(spd / 240, 1.4, 3.4);
-          for (const sgn of [1, -1]) {
-            impactFx.skids.push({ x1: last.x + px * off * sgn, y1: last.y + py * off * sgn, x2: f.x + px * off * sgn, y2: f.y + py * off * sgn, w, color: f.color, life: 1.5, maxLife: 1.5 });
-          }
+          const w = clamp(spd / 260, 1.3, 3.0);
+          impactFx.skids.push({ x1: last.x, y1: last.y, x2: f.x, y2: f.y, w, color: f.color, life: 0.85, maxLife: 0.85 });
           if (Math.random() < 0.35) {
-            impactFx.dust.push({ x: f.x - (dx / d) * f.radius, y: f.y - (dy / d) * f.radius, vx: -dx / d * 30, vy: -dy / d * 30, r0: 3, r1: rndIn(12, 20), alpha: 0.16, life: 0.45, maxLife: 0.45 });
+            impactFx.dust.push({
+              x: f.x - (dx / d) * f.radius, y: f.y - (dy / d) * f.radius,
+              vx: -(dx / d) * 65, vy: -(dy / d) * 65, r0: 4, r1: rndIn(14, 22), alpha: 0.14, life: 0.36, maxLife: 0.36,
+            });
           }
         }
       }
       impactFx.lastPos[slot] = { x: f.x, y: f.y };
     });
-    if (impactFx.skids.length > 140) impactFx.skids.splice(0, impactFx.skids.length - 140);
-    const drag = Math.pow(0.05, dt);
+    if (impactFx.skids.length > 100) impactFx.skids.splice(0, impactFx.skids.length - 100);
+    const drag = Math.pow(0.03, dt);
     const lo = WALL_PAD + 2;
     const hi = ARENA_SIZE - WALL_PAD - 2;
     for (const d of impactFx.debris) {
       d.x += d.vx * dt;
       d.y += d.vy * dt;
-      if (d.x < lo || d.x > hi) { d.vx = -d.vx * 0.5; d.x = clamp(d.x, lo, hi); }
-      if (d.y < lo || d.y > hi) { d.vy = -d.vy * 0.5; d.y = clamp(d.y, lo, hi); }
+      if (d.x < lo || d.x > hi) { d.vx = -d.vx * 0.35; d.x = clamp(d.x, lo, hi); }
+      if (d.y < lo || d.y > hi) { d.vy = -d.vy * 0.35; d.y = clamp(d.y, lo, hi); }
       d.vx *= drag;
       d.vy *= drag;
-      d.rot += d.vr * dt;
+      const sp = Math.hypot(d.vx, d.vy);
+      if (sp > 65) d.rot = Math.atan2(d.vy, d.vx);
+      else d.rot += d.vr * dt;
       d.vr *= drag;
     }
-    const dustDrag = Math.pow(0.2, dt);
+    const dustDrag = Math.pow(0.14, dt);
     for (const p of impactFx.dust) {
       p.x += p.vx * dt;
       p.y += p.vy * dt;
@@ -804,67 +942,69 @@
   function drawImpactFloor(g, isLight, useGlow) {
     if (impactFx.skids.length) {
       g.save();
+      if (useGlow) g.globalCompositeOperation = "lighter";
       g.lineCap = "round";
       for (const s of impactFx.skids) {
         const a = clamp(s.life / s.maxLife, 0, 1);
         g.beginPath();
         g.moveTo(s.x1, s.y1);
         g.lineTo(s.x2, s.y2);
-        g.globalAlpha = 0.45 * a;
+        g.globalAlpha = 0.24 * a;
         g.strokeStyle = isLight ? "#475569" : s.color;
-        g.lineWidth = s.w + 0.6;
+        g.lineWidth = s.w + 1.2;
         g.stroke();
-        if (!isLight) {
-          g.globalAlpha = 0.28 * a;
-          g.strokeStyle = "#e2e8f0";
-          g.lineWidth = Math.max(0.8, s.w * 0.35);
-          g.stroke();
-        }
+        g.globalAlpha = 0.36 * a;
+        g.strokeStyle = isLight ? "#0f172a" : "#ffffff";
+        g.lineWidth = Math.max(0.75, s.w * 0.32);
+        g.stroke();
       }
       g.restore();
     }
     if (impactFx.dust.length) {
+      const sprite = getDustSprite(isLight);
       g.save();
-      g.fillStyle = isLight ? "#94a3b8" : "#cbd5e1";
       for (const p of impactFx.dust) {
         const t = 1 - p.life / p.maxLife;
         const rr = lerp(p.r0, p.r1, easeOutCubic(t));
-        g.globalAlpha = p.alpha * (1 - t);
-        g.beginPath();
-        g.arc(p.x, p.y, rr, 0, TWO_PI);
-        g.arc(p.x + rr * 0.45, p.y - rr * 0.3, rr * 0.7, 0, TWO_PI);
-        g.fill();
+        if (p.ang === undefined) p.ang = Math.hypot(p.vx, p.vy) > 1 ? Math.atan2(p.vy, p.vx) : 0;
+        g.save();
+        g.translate(p.x, p.y);
+        g.rotate(p.ang);
+        g.scale(1.65, 0.64);
+        g.globalAlpha = p.alpha * (isLight ? 0.72 : 1) * (1 - t);
+        g.drawImage(sprite, -rr, -rr, rr * 2, rr * 2);
+        g.restore();
       }
       g.restore();
     }
     for (const cr of impactFx.cracks) {
       const age = cr.maxLife - cr.life;
-      const grow = clamp(age / 0.12, 0, 1);
-      const heat = clamp(1 - age / 0.9, 0, 1);
+      const grow = clamp(age / 0.10, 0, 1);
+      const heat = clamp(1 - age / 0.85, 0, 1);
       const fade = clamp(cr.life / 0.8, 0, 1);
       g.save();
       g.translate(cr.x, cr.y);
-      g.lineCap = "round";
-      g.lineJoin = "round";
+      g.lineCap = "butt";
+      g.lineJoin = "miter";
       g.beginPath();
       for (const br of cr.branches) {
         const n = Math.max(1, Math.ceil((br.length - 1) * grow));
         g.moveTo(br[0][0], br[0][1]);
         for (let k = 1; k <= n; k++) g.lineTo(br[k][0], br[k][1]);
       }
-      g.globalAlpha = 0.6 * fade;
+      g.globalAlpha = 0.65 * fade;
       g.strokeStyle = isLight ? "#334155" : "#020617";
-      g.lineWidth = 3.4;
+      g.lineWidth = 2.0;
       g.stroke();
       if (heat > 0) {
         if (useGlow) g.globalCompositeOperation = "lighter";
-        g.globalAlpha = heat * fade;
+        g.globalAlpha = heat * fade * 0.9;
         g.strokeStyle = cr.color;
-        g.lineWidth = 2.4;
+        g.lineWidth = 1.4;
         g.stroke();
-        g.globalAlpha = heat * heat * fade;
+        g.globalAlpha = heat * heat * fade * 0.85;
         g.strokeStyle = "#ffffff";
-        g.lineWidth = 1;
+        g.lineWidth = 0.7;
         g.stroke();
       }
       g.restore();
@@ -875,108 +1015,156 @@
   function drawImpactTop(g, isLight, useGlow) {
     for (const wg of impactFx.glows) {
       const a = clamp(wg.life / wg.maxLife, 0, 1);
-      const half = (wg.len / 2) * (0.65 + 0.35 * (1 - a));
+      const half = (wg.len / 2) * (0.68 + 0.32 * (1 - a));
       const x1 = wg.x - wg.tx * half;
       const y1 = wg.y - wg.ty * half;
       const x2 = wg.x + wg.tx * half;
       const y2 = wg.y + wg.ty * half;
       const rgb = hexToRgb(wg.color).join(",");
+      g.save();
+      if (useGlow) g.globalCompositeOperation = "lighter";
+      if (wg.slam && useGlow) {
+        const coneR = wg.len * 0.42;
+        const cg = g.createRadialGradient(wg.x, wg.y, 2, wg.x + wg.nx * 18, wg.y + wg.ny * 18, coneR);
+        cg.addColorStop(0, `rgba(${rgb}, ${(0.42 * a).toFixed(3)})`);
+        cg.addColorStop(1, `rgba(${rgb}, 0)`);
+        g.fillStyle = cg;
+        g.beginPath();
+        g.arc(wg.x, wg.y, coneR, 0, TWO_PI);
+        g.fill();
+      }
       const grad = g.createLinearGradient(x1, y1, x2, y2);
       grad.addColorStop(0, `rgba(${rgb}, 0)`);
       grad.addColorStop(0.5, `rgba(${rgb}, 1)`);
       grad.addColorStop(1, `rgba(${rgb}, 0)`);
-      g.save();
-      if (useGlow) g.globalCompositeOperation = "lighter";
       g.lineCap = "round";
-      g.globalAlpha = a;
+      g.globalAlpha = a * 0.9;
       g.strokeStyle = grad;
-      g.lineWidth = 4 + 10 * a;
+      g.lineWidth = (wg.slam ? 4.5 : 3) + (wg.slam ? 8 : 5) * a;
       g.beginPath();
       g.moveTo(x1, y1);
       g.lineTo(x2, y2);
       g.stroke();
       const core = g.createLinearGradient(x1, y1, x2, y2);
-      core.addColorStop(0.2, "rgba(255, 255, 255, 0)");
+      core.addColorStop(0.22, "rgba(255, 255, 255, 0)");
       core.addColorStop(0.5, "rgba(255, 255, 255, 1)");
-      core.addColorStop(0.8, "rgba(255, 255, 255, 0)");
+      core.addColorStop(0.78, "rgba(255, 255, 255, 0)");
       g.strokeStyle = core;
-      g.lineWidth = 1 + 2.5 * a;
+      g.lineWidth = 1.2 + (wg.slam ? 2.8 : 1.6) * a;
       g.stroke();
       g.restore();
     }
     for (const rg of impactFx.rings) {
       const p = 1 - clamp(rg.life / rg.maxLife, 0, 1);
       const rr = lerp(rg.r0, rg.r1, easeOutCubic(p));
+      const a0 = rg.full ? 0 : rg.ang - Math.PI * 0.44;
+      const a1 = rg.full ? TWO_PI : rg.ang + Math.PI * 0.44;
+      const mainCol = isLight && rg.color === "#ffffff" ? "#0f172a" : rg.color;
       g.save();
       if (useGlow) g.globalCompositeOperation = "lighter";
-      g.globalAlpha = 1 - p * p;
-      g.strokeStyle = isLight && rg.color === "#ffffff" ? "#0f172a" : rg.color;
-      g.lineWidth = Math.max(1, rg.width * (1 - p));
+      g.lineCap = "round";
+      g.globalAlpha = (1 - p * p) * 0.85;
+      g.strokeStyle = mainCol;
+      g.lineWidth = Math.max(1.2, rg.width * (1 - p));
       g.beginPath();
-      if (rg.full) g.arc(rg.x, rg.y, rr, 0, TWO_PI);
-      else g.arc(rg.x, rg.y, rr, rg.ang - Math.PI / 2, rg.ang + Math.PI / 2);
+      g.arc(rg.x, rg.y, rr, a0, a1);
       g.stroke();
+      // Razor bright filament inside the shockwave front
+      g.globalAlpha = (1 - p) * 0.72;
+      g.strokeStyle = isLight ? mainCol : "#ffffff";
+      g.lineWidth = Math.max(0.8, rg.width * 0.28 * (1 - p));
+      g.beginPath();
+      g.arc(rg.x, rg.y, Math.max(4, rr * 0.94), a0, a1);
+      g.stroke();
+      if (rg.width >= 4.5 && rr > 18) {
+        g.globalAlpha = (1 - p) * 0.35;
+        g.strokeStyle = mainCol;
+        g.lineWidth = 1;
+        g.beginPath();
+        g.arc(rg.x, rg.y, rr * 0.76, a0, a1);
+        g.stroke();
+      }
       g.restore();
     }
     for (const d of impactFx.debris) {
       const a = clamp(d.life / d.maxLife, 0, 1);
       g.save();
+      if (useGlow && d.glow) g.globalCompositeOperation = "lighter";
       g.translate(d.x, d.y);
       g.rotate(d.rot);
-      g.globalAlpha = clamp(a * 1.6, 0, 1);
+      g.globalAlpha = clamp(a * 1.4, 0, 1);
       g.beginPath();
       d.pts.forEach(([px, py], k) => (k ? g.lineTo(px, py) : g.moveTo(px, py)));
       g.closePath();
       g.fillStyle = d.color;
       g.fill();
-      g.lineWidth = 1.2;
-      g.strokeStyle = "#0f172a";
+      g.restore();
+    }
+    for (const b of impactFx.bursts) drawImpactBurst(g, b, isLight, useGlow);
+  }
+
+  // Sleek cyber/anime kinetic callout plaque (replaces chunky comic sticker starburst).
+  function drawImpactBurst(g, b, isLight = false, useGlow = true) {
+    const age = b.maxLife - b.life;
+    const enter = clamp(age / 0.08, 0, 1);
+    const fade = clamp(b.life / 0.22, 0, 1);
+    const sc = lerp(1.18, 1.0, easeOutCubic(enter));
+    const slideX = (1 - easeOutCubic(enter)) * -18;
+    const accent = b.color || "#38bdf8";
+    g.save();
+    g.translate(b.x + slideX, b.y);
+    g.rotate(b.rot);
+    g.scale(sc, sc);
+    g.globalAlpha = fade * clamp(enter * 2.2, 0, 1);
+    g.font = "italic 900 13px 'Segoe UI', sans-serif";
+    const w = Math.max(108, g.measureText(b.text).width + 32);
+    const hw = w * 0.5;
+    const hh = 13;
+    const skew = 7;
+
+    // Brief horizontal laser slash sweep behind plaque on entry
+    if (age < 0.22) {
+      const sp = age / 0.22;
+      g.save();
+      if (useGlow) g.globalCompositeOperation = "lighter";
+      g.globalAlpha = (1 - sp) * 0.85 * fade;
+      g.strokeStyle = accent;
+      g.lineWidth = 2 * (1 - sp);
+      g.beginPath();
+      g.moveTo(-hw - 36 * sp, 0);
+      g.lineTo(hw + 36 * sp, 0);
       g.stroke();
       g.restore();
     }
-    for (const b of impactFx.bursts) drawImpactBurst(g, b);
-  }
 
-  // Comic sticker: a jagged starburst with the label on it, popped in with overshoot.
-  function drawImpactBurst(g, b) {
-    const age = b.maxLife - b.life;
-    const sc = age < 0.09 ? 0.45 + 0.8 * (age / 0.09) : age < 0.17 ? 1.25 - 0.25 * ((age - 0.09) / 0.08) : 1;
-    g.save();
-    g.translate(b.x, b.y);
-    g.rotate(b.rot);
-    g.scale(sc, sc);
-    g.globalAlpha = clamp(b.life / 0.25, 0, 1);
-    g.font = "italic 900 17px 'Segoe UI', sans-serif";
-    const rx = g.measureText(b.text).width / 2 + 18;
-    const ry = 24;
+    // Angled parallelogram backing
     g.beginPath();
-    const n = 18;
-    for (let k = 0; k < n * 2; k++) {
-      const a = (k / (n * 2)) * TWO_PI;
-      const rr = k % 2 === 0 ? 1 : k % 4 === 1 ? 0.72 : 0.8;
-      const x = Math.cos(a) * rx * rr;
-      const y = Math.sin(a) * ry * rr;
-      if (k) g.lineTo(x, y);
-      else g.moveTo(x, y);
-    }
+    g.moveTo(-hw + skew, -hh);
+    g.lineTo(hw + skew, -hh);
+    g.lineTo(hw - skew, hh);
+    g.lineTo(-hw - skew, hh);
     g.closePath();
-    g.fillStyle = b.color;
+    g.fillStyle = isLight ? "rgba(15, 23, 42, 0.90)" : "rgba(6, 10, 22, 0.88)";
     g.fill();
-    g.lineWidth = 3;
-    g.lineJoin = "round";
-    g.strokeStyle = "#0f172a";
+    g.lineWidth = 1.5;
+    g.strokeStyle = accent;
     g.stroke();
+
+    // Accent left edge notch
     g.beginPath();
-    g.ellipse(0, -ry * 0.18, rx * 0.62, ry * 0.42, 0, 0, TWO_PI);
-    g.fillStyle = "rgba(255, 237, 213, 0.35)";
+    g.moveTo(-hw + skew, -hh);
+    g.lineTo(-hw + skew + 5, -hh);
+    g.lineTo(-hw - skew + 5, hh);
+    g.lineTo(-hw - skew, hh);
+    g.closePath();
+    g.fillStyle = accent;
     g.fill();
+
+    // Crisp text
     g.textAlign = "center";
     g.textBaseline = "middle";
-    g.lineWidth = 4;
-    g.strokeStyle = "#0f172a";
-    g.strokeText(b.text, 0, 1);
     g.fillStyle = "#ffffff";
-    g.fillText(b.text, 0, 1);
+    g.fillText(b.text, 2, 0.5);
     g.restore();
   }
 
@@ -1175,6 +1363,412 @@
     return [REEL_ARENA.x + (x * REEL_ARENA.size) / W, REEL_ARENA.y + (y * REEL_ARENA.size) / W];
   }
 
+  const thumbState = {
+    ratio: "16:9",
+    style: "cyber",
+    source: "peak",
+    hookIdx: 0,
+    peakPriority: 0,
+    peakTag: "",
+    peakCanvas: null,
+    liveCanvas: null,
+    pendingTag: null,
+    pendingPriority: 0,
+  };
+
+  function queueThumbPeak(tag, priority) {
+    if (HEADLESS) return;
+    if (priority >= thumbState.pendingPriority) {
+      thumbState.pendingPriority = priority;
+      thumbState.pendingTag = tag;
+    }
+  }
+
+  function copyArenaToCanvas(dst) {
+    if (!canvas || !canvas.width || !canvas.height) return dst;
+    const target = dst || document.createElement("canvas");
+    if (target.width !== canvas.width || target.height !== canvas.height) {
+      target.width = canvas.width;
+      target.height = canvas.height;
+    }
+    const tg = target.getContext("2d");
+    if (tg && typeof tg.drawImage === "function") {
+      tg.clearRect(0, 0, target.width, target.height);
+      tg.drawImage(canvas, 0, 0);
+    }
+    return target;
+  }
+
+  function flushThumbPeak() {
+    if (HEADLESS || !thumbState.pendingPriority) return;
+    if (thumbState.pendingPriority >= thumbState.peakPriority) {
+      thumbState.peakPriority = thumbState.pendingPriority;
+      thumbState.peakTag = thumbState.pendingTag || "";
+      thumbState.peakCanvas = copyArenaToCanvas(thumbState.peakCanvas);
+    }
+    thumbState.pendingPriority = 0;
+    thumbState.pendingTag = null;
+  }
+
+  function buildThumbMatchInfo() {
+    const champ = state.finished ? (state.fighters.find((f) => f.alive) || state.fighters[0]) : null;
+    const leagueEp = currentLeagueEpisode();
+    const modeLabel = leagueEp
+      ? `AURA LEAGUE S${league.season} • ${leagueStageLabel(leagueEp)}`
+      : state.fighters.length > 2
+        ? `${state.fighters.length}P ROYALE`
+        : state.tourney?.kind === "gauntlet"
+          ? "GAUNTLET 1v5"
+          : state.tourney?.kind === "bracket"
+            ? "4-CORE BRACKET"
+            : ({ standard: "DUEL 3P", boss: "BOSS 5P", hyper: "HYPER", custom: "CUSTOM" }[state.mode] || "AURA CLASH");
+    const finishTag = state.lastHitSource ? formatFinishTag(state.lastHitSource).split("//").pop().trim() : "";
+    return {
+      mode: state.mode,
+      modeLabel,
+      seed: state.seed,
+      fighters: state.fighters,
+      clashes: state.clashes,
+      parries: state.parries,
+      finished: state.finished,
+      winnerName: champ ? champ.name : null,
+      finishTag,
+      peakMomentTag: thumbState.peakTag,
+      hasPeak: Boolean(thumbState.peakCanvas && thumbState.peakPriority > 0),
+      hasLive: Boolean(state.running || state.elapsed > 0.1 || state.finished),
+    };
+  }
+
+  function syncThumbGroupButtons() {
+    ui.thumbRatioGroup?.querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("active", b.dataset.ratio === thumbState.ratio));
+    ui.thumbStyleGroup?.querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("active", b.dataset.style === thumbState.style));
+    ui.thumbSourceGroup?.querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("active", b.dataset.source === thumbState.source));
+  }
+
+  function renderThumbPreview() {
+    if (HEADLESS || !ui.thumbCanvas || !window.AC_THUMB) return;
+    const info = buildThumbMatchInfo();
+    syncThumbGroupButtons();
+    if (ui.thumbPeakBadge) {
+      ui.thumbPeakBadge.textContent = info.hasPeak ? `⚡ PEAK CAPTURED: ${thumbState.peakTag}` : (info.hasLive ? "🎯 LIVE ARENA READY" : "🎬 STUDIO POSTER READY");
+    }
+    window.AC_THUMB.renderThumbnail(ui.thumbCanvas, {
+      ratio: thumbState.ratio,
+      style: thumbState.style,
+      source: thumbState.source,
+      eyebrow: ui.tEyebrow ? ui.tEyebrow.value : info.modeLabel,
+      headline: ui.tHeadline ? ui.tHeadline.value : "",
+      subhook: ui.tSubhook ? ui.tSubhook.value : "",
+      showPortraits: ui.tShowPortraits ? ui.tShowPortraits.checked : true,
+      fighters: state.fighters,
+      peakCanvas: info.hasPeak ? thumbState.peakCanvas : null,
+      liveCanvas: thumbState.liveCanvas,
+    });
+  }
+
+  function applyThumbAutoPreset() {
+    if (!window.AC_THUMB) return;
+    const info = buildThumbMatchInfo();
+    const preset = window.AC_THUMB.buildAutoPreset(info);
+    if (ui.tEyebrow) ui.tEyebrow.value = preset.eyebrow;
+    if (ui.tHeadline) ui.tHeadline.value = preset.headline;
+    if (ui.tSubhook) ui.tSubhook.value = preset.subhook;
+    thumbState.source = preset.source;
+    if (ui.thumbStatus) ui.thumbStatus.textContent = "";
+    renderThumbPreview();
+  }
+
+  function openThumbMaker() {
+    if (HEADLESS || !ui.thumbModal) return;
+    thumbState.liveCanvas = copyArenaToCanvas(thumbState.liveCanvas);
+    ui.winnerOverlay?.classList.add("hidden");
+    ui.thumbModal.classList.remove("hidden");
+    setToggleVisual(ui.btnThumb, true);
+    applyThumbAutoPreset();
+  }
+
+  function closeThumbMaker() {
+    ui.thumbModal?.classList.add("hidden");
+    setToggleVisual(ui.btnThumb, false);
+  }
+
+  // Creator Social Upload Pack (YouTube Shorts, Instagram Reels, TikTok, Pinned Comment)
+  const socialState = { titleIdx: 0, includeWinner: false, pack: null, copiedBtn: null, copiedBaseLabel: "" };
+
+  function buildSocialPack(includeWinner = false) {
+    const ep = currentLeagueEpisode();
+    const rosterLine = ARCHETYPES.map((a) => a.name).join(" • ");
+    const rosterComma = ARCHETYPES.map((a, i) => (i === ARCHETYPES.length - 1 ? `or ${a.name}` : a.name)).join(", ");
+
+    if (ep) {
+      const s = league.season;
+      const stage = leagueStageLabel(ep);
+      const epIdx = league.episodes.indexOf(ep);
+      const k1 = ARCHETYPES[ep.a] || ARCHETYPES[0];
+      const k2 = ARCHETYPES[ep.b] || ARCHETYPES[1];
+      const afterEp = epIdx >= 0 ? league.episodes[epIdx + 1] : null;
+      const rival = findRivalry(k1.id, k2.id);
+
+      const res = ep.result || (state.finished ? {
+        w: ARCHETYPES.indexOf((state.fighters.find((f) => f.alive) || state.fighters[0]).kit),
+        margin: null,
+        finish: state.lastHitSource,
+      } : null);
+      const winnerName = res && ARCHETYPES[res.w] ? ARCHETYPES[res.w].name : null;
+      const finishLabel = res && res.finish ? formatFinishTag(res.finish).split("//").pop().trim() : "";
+      const marginStr = res && Number.isFinite(res.margin) ? ` (+${res.margin}% HP)` : "";
+      const hasResult = Boolean(winnerName);
+      const showWinner = Boolean(includeWinner && winnerName);
+
+      let upNextYt = "";
+      let upNextPin = "";
+      let upNextTt = "";
+      if (afterEp) {
+        const nextStage = leagueStageLabel(afterEp);
+        const n1 = ARCHETYPES[afterEp.a].name;
+        const n2 = ARCHETYPES[afterEp.b].name;
+        upNextYt = `Up Next (${nextStage}): ${n1} vs ${n2} 🔥`;
+        upNextPin = `Next up in ${nextStage}: ${n1} vs ${n2} 🔥`;
+        upNextTt = `(${nextStage}: ${n1} vs ${n2} next!)`;
+      } else if (ep.stage === "RR") {
+        upNextYt = "Up Next (PLAYOFFS): Top 4 Semifinals! 🔥";
+        upNextPin = "Next up: Top 4 Semifinals! 🔥";
+        upNextTt = "(Top 4 Semifinals next!)";
+      } else if (ep.stage === "SF1") {
+        upNextYt = "Up Next (SEMIFINAL 2): Next battle for the Grand Final! 🔥";
+        upNextPin = "Next up: Semifinal 2! 🔥";
+        upNextTt = "(Semifinal 2 next!)";
+      } else if (ep.stage === "SF2") {
+        upNextYt = `Up Next (GRAND FINAL): Season ${s} Championship! 🏆`;
+        upNextPin = `Next up: Season ${s} Grand Final! 🏆`;
+        upNextTt = "(Grand Final next!)";
+      } else {
+        upNextYt = `Season ${s} Finale! Follow for Aura League Season ${s + 1} 🏆`;
+        upNextPin = `Follow for Aura League Season ${s + 1}! 🔥`;
+        upNextTt = `(Follow for Season ${s + 1}!)`;
+      }
+
+      const heroLine = ep.ep === 1
+        ? `Aura League • Season ${s} officially begins! ⚡🏆`
+        : ep.stage === "FINAL"
+          ? `Aura League • Season ${s} GRAND FINAL! 🏆🔥`
+          : ep.stage.startsWith("SF")
+            ? `Aura League • Season ${s} Playoffs are here! 🏆⚡`
+            : `Aura League • Season ${s} continues! ⚡🏆`;
+
+      const titleOpener = ep.ep === 1
+        ? "Begins!"
+        : ep.stage === "FINAL"
+          ? "GRAND FINAL!"
+          : `${stage}!`;
+
+      const titles = [
+        showWinner
+          ? `${winnerName} Wins?! ${k1.name} vs ${k2.name} | Aura League S${s} — ${stage} 🏆 #shorts`
+          : `${k1.name} vs ${k2.name} | Aura League S${s} — ${stage} ⚡ #shorts`,
+        `Aura League Season ${s} ${titleOpener} ${k1.name} vs ${k2.name}${showWinner ? ` (${winnerName} 🏆)` : ""} ⚡ #shorts`,
+        `${stage}: ${k1.title} vs ${k2.title} ⚡ #shorts`,
+      ];
+
+      const winnerYtLine = showWinner
+        ? `\nWinner: 🏆 ${winnerName}${marginStr}${finishLabel ? ` (${finishLabel})` : ""}`
+        : "";
+      const ytDesc = [
+        heroLine,
+        "6 Aura Cores battle in a 15-match round-robin league. Top 4 advance to the Semifinals (1v4, 2v3) and Grand Final — 18 episodes total, fixed seed, first result only.",
+        "",
+        `${stage}: ${k1.name} (${k1.title}) vs ${k2.name} (${k2.title})${rival ? ` • ${rival.tag}` : ""}${winnerYtLine}`,
+        upNextYt,
+        "",
+        `Who is your pick to win Season ${s}? Drop your champion below! 👇`,
+        `Roster: ${rosterLine}`,
+        "",
+        "#shorts #battlesimulation #physicsgame #weaponball #indiegame #auraclash #tournament",
+      ].join("\n");
+
+      const igLead = ep.ep === 1
+        ? `${k1.name} vs ${k2.name} kicks off the season.`
+        : ep.stage === "FINAL"
+          ? `${k1.name} vs ${k2.name} battles for the Season ${s} crown!`
+          : ep.stage.startsWith("SF")
+            ? `${k1.name} vs ${k2.name} collides in ${stage}!`
+            : `${k1.name} vs ${k2.name} clashes in Episode ${ep.ep}/18.`;
+      const winnerIgLine = showWinner
+        ? `\n🏆 Winner: ${winnerName}${marginStr}${finishLabel ? ` • ${finishLabel}` : ""}`
+        : "";
+      const igCaption = [
+        `Aura League • Season ${s} — ${stage} 🏆⚡`,
+        "",
+        `${igLead}${winnerIgLine}`,
+        "6 Cores. 15 round-robin matches. Top 4 make Playoffs.",
+        "",
+        `Who are you backing to win Season ${s}? 👇`,
+        upNextPin,
+        "",
+        "#battlesimulation #physicsgame #weaponball #indiegame #auraclash #tournament #simulation #reelsgaming",
+      ].join("\n");
+
+      const winnerTtBit = showWinner ? ` (${winnerName} wins${finishLabel ? ` via ${finishLabel}` : ""}!)` : "";
+      const ttCaption = `Aura League S${s} (${stage}) 🏆⚡ ${k1.name} vs ${k2.name}!${winnerTtBit} 6 Cores fight for Top 4 Playoffs — who's your pick to win it all? ${upNextTt} #battlesimulation #physicsgame #weaponball #tournament #indiegame`;
+
+      const pinPrefix = showWinner ? `${stage}: ${winnerName} takes it! 🏆` : `${stage} is live! 🏆`;
+      const pinComment = `${pinPrefix} Who's your pick to win Aura League Season ${s} — ${rosterComma}? Drop your pick below! (${upNextPin})`;
+
+      return {
+        heading: `AURA LEAGUE S${s} • ${stage}`,
+        sub: `${k1.name} (${k1.title}) vs ${k2.name} (${k2.title}) • Playlist: Aura League • Season ${s}`,
+        hasResult,
+        titles,
+        ytDesc,
+        igCaption,
+        ttCaption,
+        pinComment,
+      };
+    }
+
+    // Fallback for non-League modes (1v1, Boss, Hyper, Royale, Gauntlet, Bracket, Custom)
+    const fs = state.fighters;
+    const isMulti = fs.length > 2;
+    const f1 = fs[0] || { name: "AETHER", title: "Limitless Core", id: "aether" };
+    const f2 = fs[1] || { name: "CRIMSON", title: "Cleave Core", id: "crimson" };
+    const modeTitle = isMulti
+      ? `${fs.length}-Core Battle Royale`
+      : ({ standard: "1v1 Force Duel", boss: "Boss 5-Phase Duel", hyper: "Hyper Duel", gauntlet: "Gauntlet 1v5", bracket: "4-Core Tournament", custom: "Custom Clash" }[state.mode] || "Aura Clash");
+    const champ = state.finished ? (fs.find((f) => f.alive) || fs[0]) : null;
+    const finishLabel = state.lastHitSource ? formatFinishTag(state.lastHitSource).split("//").pop().trim() : "";
+    const hasResult = Boolean(champ);
+    const showWinner = Boolean(includeWinner && champ);
+    const rival = !isMulti && f1 && f2 ? findRivalry(f1.id, f2.id) : null;
+    const matchupHeadline = isMulti ? `${fs.length} CORES BATTLE ROYALE` : `${f1.name} vs ${f2.name}`;
+
+    const titles = isMulti
+      ? [
+          `${fs.length} Cores Enter — Only 1 Survives! ⚡ #shorts`,
+          `Aura Clash ${modeTitle} Chaos! ${showWinner ? `(${champ.name} 🏆)` : "Who Wins?"} #shorts`,
+          `${fs.map((x) => x.name).slice(0, 4).join(" vs ")} & More! ⚡ #shorts`,
+        ]
+      : [
+          showWinner ? `${champ.name} Wins! ${matchupHeadline} | ${modeTitle} 🏆 #shorts` : `${matchupHeadline} | Aura Clash ${modeTitle} ⚡ #shorts`,
+          `${f1.title} vs ${f2.title}${rival ? ` (${rival.tag})` : ""} ⚡ #shorts`,
+          `Who Breaks First? ${matchupHeadline} ⚡ #shorts`,
+        ];
+
+    const winnerLine = showWinner ? `\nWinner: 🏆 ${champ.name}${finishLabel ? ` (${finishLabel})` : ""}` : "";
+    const ytDesc = [
+      `Aura Clash • ${modeTitle}! ⚡`,
+      `${isMulti ? `${fs.length} physics-driven Aura Cores collide in the arena.` : `${f1.name} (${f1.title}) vs ${f2.name} (${f2.title})${rival ? ` — ${rival.tag}` : ""}.`}${winnerLine}`,
+      "",
+      "Who did you predict to win? Drop your next matchup idea below! 👇",
+      "",
+      "#shorts #battlesimulation #physicsgame #weaponball #indiegame #auraclash",
+    ].join("\n");
+
+    const igCaption = [
+      `Aura Clash • ${modeTitle} ⚡`,
+      "",
+      `${matchupHeadline}!${showWinner ? `\n🏆 ${champ.name} takes the win!` : ""}`,
+      "Who's your pick for the next battle? 👇",
+      "",
+      "#battlesimulation #physicsgame #weaponball #indiegame #auraclash #reelsgaming",
+    ].join("\n");
+
+    const ttCaption = `Aura Clash ${modeTitle} ⚡ ${matchupHeadline}!${showWinner ? ` 🏆 ${champ.name} wins!` : " Who wins this clash?"} #battlesimulation #physicsgame #weaponball #indiegame`;
+    const pinComment = `Who are you backing here? 👇 Drop which two Cores should fight next! ⚡`;
+
+    return {
+      heading: matchupHeadline,
+      sub: `${modeTitle} • Seed #${state.seed}`,
+      hasResult,
+      titles,
+      ytDesc,
+      igCaption,
+      ttCaption,
+      pinComment,
+    };
+  }
+
+  function renderSocialModal() {
+    if (!ui.socialModal) return;
+    const pack = buildSocialPack(socialState.includeWinner);
+    socialState.pack = pack;
+    if (!pack.hasResult && socialState.includeWinner) socialState.includeWinner = false;
+
+    if (ui.socialTitle) ui.socialTitle.textContent = pack.heading;
+    if (ui.socialSub) ui.socialSub.textContent = pack.sub;
+    if (ui.socialSpoilerGroup) {
+      ui.socialSpoilerGroup.querySelectorAll(".seg-btn").forEach((b) => {
+        const sp = b.dataset.spoiler === "1";
+        b.disabled = sp && !pack.hasResult;
+        b.title = sp && !pack.hasResult ? "Finish or select a completed episode to include the winner" : "";
+        b.classList.toggle("active", sp === socialState.includeWinner);
+      });
+    }
+    if (ui.scTitleOptGroup) {
+      ui.scTitleOptGroup.querySelectorAll(".seg-btn").forEach((b) => {
+        b.classList.toggle("active", Number(b.dataset.tidx) === socialState.titleIdx);
+      });
+    }
+    if (ui.scYtTitle) ui.scYtTitle.value = pack.titles[socialState.titleIdx] || pack.titles[0] || "";
+    if (ui.scYtDesc) ui.scYtDesc.value = pack.ytDesc;
+    if (ui.scIg) ui.scIg.value = pack.igCaption;
+    if (ui.scTt) ui.scTt.value = pack.ttCaption;
+    if (ui.scPin) ui.scPin.value = pack.pinComment;
+  }
+
+  function openSocialModal() {
+    if (HEADLESS || !ui.socialModal) return;
+    closeThumbMaker();
+    if (ui.scStatus) ui.scStatus.textContent = "";
+    renderSocialModal();
+    ui.socialModal.classList.remove("hidden");
+  }
+
+  function closeSocialModal() {
+    ui.socialModal?.classList.add("hidden");
+  }
+
+  async function copySocialText(text, btn, label) {
+    let ok = false;
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        await navigator.clipboard.writeText(text);
+        ok = true;
+      }
+    } catch {}
+    if (!ok) {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        ok = document.execCommand("copy");
+        ta.remove();
+      } catch {}
+    }
+    if (ui.scStatus) {
+      ui.scStatus.textContent = ok ? `Copied ${label} to clipboard!` : `Copy blocked — select and Ctrl+C ${label}.`;
+    }
+    if (ok && btn) {
+      if (socialState.copiedBtn && socialState.copiedBtn !== btn) {
+        socialState.copiedBtn.textContent = socialState.copiedBaseLabel;
+        socialState.copiedBtn.classList.remove("is-copied");
+      }
+      if (!btn.dataset.baseLabel) btn.dataset.baseLabel = btn.textContent;
+      socialState.copiedBtn = btn;
+      socialState.copiedBaseLabel = btn.dataset.baseLabel;
+      btn.textContent = "✓ Copied!";
+      btn.classList.add("is-copied");
+      clearTimeout(btn._copyTimer);
+      btn._copyTimer = setTimeout(() => {
+        btn.textContent = btn.dataset.baseLabel;
+        btn.classList.remove("is-copied");
+      }, 1500);
+    }
+  }
+
   // Sound and frame effects for the big moments of a match. Called from the
   // simulation, but it only plays audio and records render-side effects.
   function fxMoment(kind, d = {}) {
@@ -1215,6 +1809,7 @@
         }
         break;
       case "blackFlash":
+        queueThumbPeak("BLACK FLASH", 4);
         triggerCamFocus(ax, ay, 0.20, 0.42, (ax < ARENA_SIZE * 0.5 ? 1 : -1) * 0.032);
         triggerDramaSlow(0.26, 0.36);
         if (reel) {
@@ -1233,6 +1828,7 @@
         }
         break;
       case "phaseBreak": {
+        queueThumbPeak("PHASE BREAK", 3);
         const f = d.target;
         if (!f) break;
         triggerCamFocus(f.x, f.y, 0.17, 0.38, (f.slot === 0 ? -1 : 1) * 0.026);
@@ -1341,14 +1937,33 @@
       case "clashStart":
         triggerCamFocus(state.clash.midX, state.clash.midY, 0.12, 0.35, (Math.random() < 0.5 ? 1 : -1) * 0.020);
         if (reel) {
+          const [rx, ry] = arenaToReel(state.clash.midX, state.clash.midY);
           fxFlash("#ffffff", 0.2, 0.15);
+          fxRing(reelFx, rx, ry, "#fde047", 180, 34, 0.32, 8);
           fxShake(8, 0.2);
         } else if (desktop) {
           fxFlash("#fde047", 0.24, 0.22, "edge", arenaFx);
-          fxRing(arenaFx, state.clash.midX, state.clash.midY, "#fde047", 28, 280, 0.30, 6);
+          fxRing(arenaFx, state.clash.midX, state.clash.midY, "#fde047", 120, 24, 0.30, 6);
+        }
+        break;
+      case "clashLock":
+        queueThumbPeak("CLASH", 2);
+        if (reel) {
+          const [rx, ry] = arenaToReel(ax, ay);
+          fxFlash("#ffffff", 0.34, 0.16);
+          fxRing(reelFx, rx, ry, "#fde047", 28, 420, 0.30, 10);
+          fxSpeedBurst(reelFx, "#fde047", 0.24, rx, ry);
+          fxShake(12, 0.22);
+          fxPunch(0.045, 0.20, ax, ay);
+        } else if (desktop) {
+          fxFlash("#ffffff", 0.24, 0.14, "full", arenaFx);
+          fxRing(arenaFx, ax, ay, "#fde047", 18, 250, 0.28, 7);
+          fxSpeedBurst(arenaFx, "#fde047", 0.22, ax, ay);
+          pushPunch(arenaFx, 0.042, 0.20, ax, ay);
         }
         break;
       case "guardBreak":
+        queueThumbPeak("GUARD BREAK", 4);
         triggerCamFocus(ax, ay, 0.22, 0.46, (Math.random() < 0.5 ? 1 : -1) * 0.038);
         triggerDramaSlow(0.24, 0.42);
         if (reel) {
@@ -1370,6 +1985,7 @@
         sound.playSkillFire(d.f && d.f.slot === 0 ? -0.55 : 0.55);
         break;
       case "wallSlam":
+        queueThumbPeak("WALL SLAM", 1);
         // Camera kick toward the struck wall (the rubble and cracks live in impactFx).
         if (reel) {
           fxShake(9, 0.2);
@@ -1418,10 +2034,12 @@
         break;
       }
       case "ko": {
+        queueThumbPeak("FINAL KO", 5);
         const f = d.target;
         if (!f) break;
-        // Silence before the slam: heartbeat and drone stop dead, and the frame holds.
+        // Silence before the slam: heartbeat, drone and BGM stop dead, and the frame holds.
         sound.stopTensionBed(true);
+        if (sound.stopBgm) sound.stopBgm(true);
         tensionFx.heart = 0;
         tensionFx.koFreeze = TENSION.koFreeze;
         triggerCamFocus(f.x, f.y, 0.18, 0.50, (f.slot === 0 ? 1 : -1) * 0.034);
@@ -1498,27 +2116,82 @@
     return state.animClock || performance.now();
   }
 
+  const HAS_LOCAL_SAVE = !HEADLESS && typeof window !== "undefined" && Boolean(window.__AC_LOCAL_SAVE__);
+  let localSaveDirty = false;
+  let diskSaveReached = false;
+  let leagueStatusHoldUntil = 0;
+
+  function defaultLeagueSaveText() {
+    if (!HAS_LOCAL_SAVE) return "Saved in browser (Export JSON to back up)";
+    return diskSaveReached ? "Auto-saved (disk + browser)" : "Auto-save ready (disk + browser)";
+  }
+
+  function syncSaveToDisk(patch, useBeacon = false) {
+    if (HEADLESS || !HAS_LOCAL_SAVE) return;
+    try {
+      const json = JSON.stringify(patch);
+      if (useBeacon && typeof navigator !== "undefined" && typeof navigator.sendBeacon === "function") {
+        navigator.sendBeacon("/api/save", new Blob([json], { type: "application/json" }));
+        return;
+      }
+      fetch("/api/save", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: json,
+        keepalive: useBeacon,
+      })
+        .then((res) => {
+          if (res.ok) {
+            diskSaveReached = true;
+            if (performance.now() >= leagueStatusHoldUntil) setLeagueSaveStatus(defaultLeagueSaveText());
+          }
+        })
+        .catch(() => {});
+    } catch {}
+  }
+
+  function setLeagueSaveStatus(text, isError = false, holdMs = 0) {
+    if (holdMs > 0) leagueStatusHoldUntil = performance.now() + holdMs;
+    if (!ui.leagueSaveStatus) return;
+    ui.leagueSaveStatus.textContent = text;
+    ui.leagueSaveStatus.classList.toggle("is-error", Boolean(isError));
+  }
+
   function createEmptyStats() {
     return { totalMatches: 0, predictTotal: 0, predictWins: 0, blackFlashes: 0, clashes: 0, history: [] };
+  }
+
+  function normalizeStats(parsed) {
+    const base = createEmptyStats();
+    if (!parsed || typeof parsed !== "object") return base;
+    return {
+      totalMatches: boundedInt(parsed.totalMatches, 0, 999999, 0),
+      predictTotal: boundedInt(parsed.predictTotal, 0, 999999, 0),
+      predictWins: boundedInt(parsed.predictWins, 0, 999999, 0),
+      blackFlashes: boundedInt(parsed.blackFlashes, 0, 999999, 0),
+      clashes: boundedInt(parsed.clashes, 0, 999999, 0),
+      history: Array.isArray(parsed.history) ? parsed.history.slice(0, 12) : [],
+    };
   }
 
   function loadStats() {
     try {
       const raw = localStorage.getItem(STATS_KEY);
       if (!raw) return createEmptyStats();
-      const parsed = JSON.parse(raw);
-      return { ...createEmptyStats(), ...parsed, history: Array.isArray(parsed.history) ? parsed.history.slice(0, 12) : [] };
+      return normalizeStats(JSON.parse(raw));
     } catch {
       return createEmptyStats();
     }
   }
 
-  function saveStats(stats) {
+  function saveStats(stats, syncDisk = true) {
+    if (syncDisk) localSaveDirty = true;
     try {
       localStorage.setItem(STATS_KEY, JSON.stringify(stats));
     } catch {
       // ignore quota
     }
+    if (syncDisk) syncSaveToDisk({ stats });
   }
 
   let persistentStats = loadStats();
@@ -1659,37 +2332,34 @@
     if (state.texts.length > 9) state.texts.shift();
   }
 
-  function spawnShatter(f, count = 8, speedMax = 240, life = 0.75) {
+  function spawnShatter(f, count = 8, speedMax = 240, life = 0.65) {
     if (HEADLESS) return;
     const baseRot = Math.random() * TWO_PI;
     state.shatterCracks.push({
       x: f.x, y: f.y, r: f.radius * 1.4,
       baseRot, count, color: f.color,
-      life: 0.36, maxLife: 0.36,
+      life: 0.32, maxLife: 0.32,
     });
     const slice = TWO_PI / count;
     for (let i = 0; i < count; i++) {
-      const a0 = baseRot + i * slice;
-      const a1 = a0 + slice * 0.88;
-      const mid = (a0 + a1) * 0.5;
-      const rIn = f.radius * 0.25;
-      const rOut = f.radius * (0.95 + Math.random() * 0.35);
-      const ox = (rIn + rOut) * 0.5 * Math.cos(mid);
-      const oy = (rIn + rOut) * 0.5 * Math.sin(mid);
+      const mid = baseRot + i * slice + (Math.random() - 0.5) * slice * 0.45;
+      const len = f.radius * (0.42 + Math.random() * 0.48);
+      const wid = f.radius * (0.12 + Math.random() * 0.14);
       const pts = [
-        { x: Math.cos(a0) * rIn - ox, y: Math.sin(a0) * rIn - oy },
-        { x: Math.cos(a0) * rOut - ox, y: Math.sin(a0) * rOut - oy },
-        { x: Math.cos(a1) * rOut - ox, y: Math.sin(a1) * rOut - oy },
-        { x: Math.cos(a1) * rIn - ox, y: Math.sin(a1) * rIn - oy },
+        { x: len, y: 0 },
+        { x: -len * 0.22, y: wid },
+        { x: -len * 0.72, y: (Math.random() - 0.5) * wid * 0.4 },
+        { x: -len * 0.22, y: -wid },
       ];
-      const spd = 120 + Math.random() * speedMax;
+      const spd = 150 + Math.random() * speedMax;
       state.shatterShards.push({
-        x: f.x + ox, y: f.y + oy,
+        x: f.x + Math.cos(mid) * f.radius * 0.45,
+        y: f.y + Math.sin(mid) * f.radius * 0.45,
         vx: Math.cos(mid) * spd, vy: Math.sin(mid) * spd,
-        rot: 0, vRot: (Math.random() < 0.5 ? -1 : 1) * (3 + Math.random() * 6),
+        rot: mid, vRot: (Math.random() < 0.5 ? -1 : 1) * (4 + Math.random() * 8),
         pts,
         color: i % 3 === 0 ? "#ffffff" : f.color,
-        stroke: "#0f172a",
+        stroke: "rgba(255, 255, 255, 0.7)",
         life, maxLife: life,
       });
     }
@@ -1709,18 +2379,79 @@
     return total;
   }
 
-  function createFighter(slot, opts) {
+  const ROYALE_EXTRA_COLORS = [
+    "#22d3ee", "#fb7185", "#facc15", "#34d399", "#818cf8", "#e879f9",
+    "#fb923c", "#a3e635", "#2dd4bf", "#f472b6", "#38bdf8", "#f87171",
+    "#c084fc", "#fde047", "#4ade80", "#f43f5e",
+  ];
+
+  function nearestEnemy(f, maxRange = Infinity) {
+    if (!f) return null;
+    let best = null;
+    let bestD2 = maxRange * maxRange;
+    for (const o of state.fighters) {
+      if (!o || o === f || !o.alive) continue;
+      const dx = o.x - f.x;
+      const dy = o.y - f.y;
+      const d2 = dx * dx + dy * dy;
+      if (d2 <= bestD2) {
+        bestD2 = d2;
+        best = o;
+      }
+    }
+    return best;
+  }
+
+  function buildRoyaleFighterConfigs(count, opts = {}) {
+    const n = clamp(Math.round(count) || 4, 3, 16);
+    const phases = opts.phases ?? (n <= 6 ? 2 : n <= 9 ? 2 : 1);
+    const hpPerPhase = opts.hpPerPhase ?? (n <= 4 ? 120 : n <= 6 ? 100 : n <= 9 ? 75 : 100);
+    const sizeScale = n >= 11 ? 0.76 : n >= 7 ? 0.85 : n >= 5 ? 0.92 : 1.0;
+    const order = state.royaleOrder && state.royaleOrder.length ? state.royaleOrder : [0, 1, 2, 3, 4, 5];
+    const usedNames = new Map();
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      const kitIdx = order[i % order.length] % ARCHETYPES.length;
+      const kit = ARCHETYPES[kitIdx] || ARCHETYPES[0];
+      const copyIdx = usedNames.get(kit.id) || 0;
+      usedNames.set(kit.id, copyIdx + 1);
+      const roman = copyIdx === 0 ? "" : copyIdx === 1 ? " II" : copyIdx === 2 ? " III" : ` #${copyIdx + 1}`;
+      const col = copyIdx === 0 ? kit.color : ROYALE_EXTRA_COLORS[(i + copyIdx * 3) % ROYALE_EXTRA_COLORS.length];
+      out.push({
+        kit: kitIdx,
+        name: `${kit.name}${roman}`,
+        color: col,
+        phases,
+        hpPerPhase,
+        trait: "none",
+        sizeScale,
+      });
+    }
+    return out;
+  }
+
+  function createFighter(slot, opts, totalCount = 2) {
     const kit = ARCHETYPES[opts.kit] || ARCHETYPES[0];
     const trait = opts.trait || "none";
-    const x = slot === 0 ? ARENA_SIZE * 0.26 : ARENA_SIZE * 0.74;
-    const y = ARENA_SIZE * 0.5 + (slot === 0 ? -36 : 36);
-    const startAng = slot === 0 ? -0.45 : Math.PI - 0.45;
+    let x; let y; let startAng;
+    if (totalCount <= 2) {
+      x = slot === 0 ? ARENA_SIZE * 0.26 : ARENA_SIZE * 0.74;
+      y = ARENA_SIZE * 0.5 + (slot === 0 ? -36 : 36);
+      startAng = slot === 0 ? -0.45 : Math.PI - 0.45;
+    } else {
+      const ringR = ARENA_SIZE * (totalCount >= 9 ? 0.34 : 0.30);
+      const a = -Math.PI * 0.5 + (slot / totalCount) * TWO_PI;
+      x = ARENA_SIZE * 0.5 + Math.cos(a) * ringR;
+      y = ARENA_SIZE * 0.5 + Math.sin(a) * ringR;
+      startAng = a + Math.PI + (slot % 2 === 0 ? 0.32 : -0.32);
+    }
     const baseSpd = kit.speed * opts.speedMul;
     const angles = Array.from({ length: kit.weaponCount }, (_, i) => (i * TWO_PI) / kit.weaponCount);
     const effHp = trait === "glass_cannon" ? Math.max(60, Math.round(opts.hpPerPhase * 0.75)) : opts.hpPerPhase;
     const hpShape = Boolean(opts.hpShape) && opts.phases > 1;
     const startHp = hpShape ? Math.round(effHp * EARLY_PHASE_HP_MUL) : effHp;
-    const effRadius = trait === "juggernaut" ? kit.radius + 4 : kit.radius;
+    const szScale = opts.sizeScale || 1;
+    const effRadius = Math.max(14, Math.round((trait === "juggernaut" ? kit.radius + 4 : kit.radius) * szScale));
     const effKb = trait === "juggernaut" ? Math.round(kit.knockback * 1.30) : kit.knockback;
     return {
       slot,
@@ -1747,9 +2478,9 @@
       knockback: effKb,
       reverseOnParry: kit.reverseOnParry,
       speedOnParry: kit.speedOnParry,
-      weaponReach: kit.weaponReach,
+      weaponReach: Math.round(kit.weaponReach * szScale),
       weaponSpin: kit.weaponSpin,
-      spinDir: slot === 0 ? 1 : -1,
+      spinDir: slot % 2 === 0 ? 1 : -1,
       weaponAngles: angles,
       auraSpin: Math.random() * TWO_PI,
 
@@ -1820,6 +2551,8 @@
       clashesWon: 0,
       critsLanded: 0,
       secretsTriggered: 0,
+      kills: 0,
+      eliminatedOrder: 0,
       alive: true,
     };
   }
@@ -1866,7 +2599,35 @@
   }
 
   function getActiveConfig() {
-    if (state.mode === "custom") return state.custom;
+    if (state.mode === "custom") {
+      const c = state.custom;
+      const cnt = clamp(c.fighterCount || 2, 2, 16);
+      if (cnt <= 2) return c;
+      const extra = buildRoyaleFighterConfigs(cnt, { phases: clamp(Math.min(c.p1.phases, cnt >= 7 ? 2 : c.p1.phases), 1, 5), hpPerPhase: clamp(Math.round(c.p1.hpPerPhase * (cnt >= 7 ? 0.65 : 0.8)), 60, 400) });
+      const sizeScale = extra[0]?.sizeScale || 1;
+      const list = [
+        { ...c.p1, sizeScale },
+        { ...c.p2, sizeScale },
+        ...extra.slice(2),
+      ];
+      return {
+        fighters: list,
+        speedMul: c.speedMul,
+        ultMul: c.ultMul,
+        critRate: c.critRate,
+        hpShape: true,
+      };
+    }
+    if (state.mode === "royale") {
+      const n = clamp(state.royaleCount || 4, 3, 16);
+      return {
+        fighters: buildRoyaleFighterConfigs(n),
+        speedMul: n >= 7 ? 1.07 : 1.04,
+        ultMul: 1.25,
+        critRate: 14,
+        hpShape: true,
+      };
+    }
     if (state.tourney && state.tourney.kind === "gauntlet") {
       const oppIdx = state.tourney.queue[state.tourney.round] ?? 1;
       const k1 = ARCHETYPES[state.tourney.p1Cfg.kit] || ARCHETYPES[0];
@@ -1940,6 +2701,7 @@
     }
     if (ui.tourneyOverlay) ui.tourneyOverlay.classList.add("hidden");
     if (!keepTourney) initTourneyState();
+    if (!HEADLESS && sound.resetBgm) sound.resetBgm();
 
     // A locked seed only belongs to the setup it was found with; any change to the
     // fighters, mode, map or rules makes it a different duel, so drop the lock.
@@ -1949,10 +2711,13 @@
     state.stepAcc = 0;
 
     const cfg = getActiveConfig();
-    state.fighters = [
-      createFighter(0, { ...cfg.p1, speedMul: cfg.speedMul, ultMul: cfg.ultMul, critRate: cfg.critRate, hpShape: cfg.hpShape }),
-      createFighter(1, { ...cfg.p2, speedMul: cfg.speedMul, ultMul: cfg.ultMul, critRate: cfg.critRate, hpShape: cfg.hpShape }),
-    ];
+    const specs = cfg.fighters ? cfg.fighters : [cfg.p1, cfg.p2];
+    const totalCount = specs.length;
+    state.fighters = specs.map((sp, slot) =>
+      createFighter(slot, { ...sp, speedMul: cfg.speedMul, ultMul: cfg.ultMul, critRate: cfg.critRate, hpShape: cfg.hpShape }, totalCount)
+    );
+    state.koCount = 0;
+    if (state.pickedSide !== null && state.pickedSide >= state.fighters.length) state.pickedSide = null;
 
     if (keepTourney && state.tourney?.kind === "gauntlet" && state.tourney.p1Carry) {
       const c = state.tourney.p1Carry;
@@ -1967,7 +2732,7 @@
       }
     }
 
-    const rivalry = state.fighters[0] && state.fighters[1]
+    const rivalry = state.fighters.length === 2 && state.fighters[0] && state.fighters[1]
       ? findRivalry(state.fighters[0].id, state.fighters[1].id)
       : null;
     if (rivalry) {
@@ -1984,6 +2749,7 @@
     state.elapsed = 0;
     state.wallInset = WALL_PAD;
     state.wallFlash = 0;
+    state.wallFlashCol = "#38bdf8";
     state.parries = 0;
     state.parryStreak = 0;
     state.clashes = 0;
@@ -1999,11 +2765,16 @@
     state.overdriveZoneShown = false;
     state.finalShowdownTriggered = false;
     state.finalShowdownAt = null;
-    state.leadSwing = [0, 0];
+    state.leadSwing = state.fighters.map(() => 0);
     state.lastPhaseBreak = null;
     state.promptAt = null;
     state.leagueOutro = null;
+    thumbState.peakPriority = 0;
+    thumbState.peakTag = "";
+    thumbState.pendingPriority = 0;
+    thumbState.pendingTag = null;
     resetReelFx();
+    impactFx.lastPos = state.fighters.map(() => null);
     state.secretBanner = null;
     state.duelAlertTimer = 0;
     state.lastHitSource = "melee";
@@ -2024,12 +2795,15 @@
       maxTime: 8.0,
       p1Id: null,
       p2Id: null,
+      owner1: -1,
+      owner2: -1,
       clash: false,
       cleaveTimer: 0,
       pullTimer: 0,
     };
     state.clash = {
-      active: false, timer: 0, duration: 2.2, balance: 0, resolvedWinner: null, tickAudioTimer: 0,
+      active: false, p1Idx: 0, p2Idx: 1, timer: 0, duration: 2.2, balance: 0, bias: 0, resolvedWinner: null, tickAudioTimer: 0,
+      lockImpactDone: false, preBreakTriggered: false,
       midX: ARENA_SIZE * 0.5, midY: ARENA_SIZE * 0.5, axisAng: 0,
     };
     clearScars();
@@ -2415,15 +3189,16 @@
 
       // Phase 3 Awakened Domain / Field Shift & DOMAIN CLASH!
       if (target.phaseStage >= 3) {
-        const pA = state.fighters[0];
-        const pB = state.fighters[1];
-        if (pA && pB && pA.phaseStage >= 3 && pB.phaseStage >= 3) {
+        const curDomOwner = state.domain.owner1 >= 0 ? state.fighters[state.domain.owner1] : null;
+        if (state.domain.active && curDomOwner && curDomOwner.alive && curDomOwner !== target) {
           state.domain = {
             active: true,
             timer: 8.0,
             maxTime: 8.0,
-            p1Id: pA.id,
-            p2Id: pB.id,
+            p1Id: curDomOwner.id,
+            p2Id: target.id,
+            owner1: curDomOwner.slot,
+            owner2: target.slot,
             clash: true,
             cleaveTimer: 1.2,
             pullTimer: 1.4,
@@ -2436,8 +3211,10 @@
             active: true,
             timer: 8.0,
             maxTime: 8.0,
-            p1Id: target.slot === 0 ? target.id : null,
-            p2Id: target.slot === 1 ? target.id : null,
+            p1Id: target.id,
+            p2Id: null,
+            owner1: target.slot,
+            owner2: -1,
             clash: false,
             cleaveTimer: 1.2,
             pullTimer: 1.4,
@@ -2448,8 +3225,8 @@
         }
       }
 
-      const oppFinal = state.fighters.find((f) => f !== target && f.alive);
-      if (oppFinal && target.phasesLeft === 1 && oppFinal.phasesLeft === 1 && !state.finalShowdownTriggered) {
+      const aliveAfterBreak = state.fighters.filter((f) => f.alive);
+      if (aliveAfterBreak.length === 2 && aliveAfterBreak[0].phasesLeft === 1 && aliveAfterBreak[1].phasesLeft === 1 && !state.finalShowdownTriggered) {
         state.finalShowdownTriggered = true;
         state.finalShowdownAt = state.elapsed;
         state.hitStop = Math.max(state.hitStop, 0.05);
@@ -2478,22 +3255,48 @@
       pushKillFeed(`💥 ${label}`);
       triggerAlertBanner(label);
 
-      // Push rival back on Phase Break explosion
-      const opp = state.fighters.find((x) => x !== target && x.alive);
-      if (opp) {
-        const dx = opp.x - target.x;
-        const dy = opp.y - target.y;
+      // Push rivals back on Phase Break explosion
+      for (const foe of state.fighters) {
+        if (!foe.alive || foe === target) continue;
+        const dx = foe.x - target.x;
+        const dy = foe.y - target.y;
         const d = Math.hypot(dx, dy) || 1;
-        opp.vx = (dx / d) * 420;
-        opp.vy = (dy / d) * 420;
+        if (state.fighters.length > 2 && d > 210) continue;
+        foe.vx = (dx / d) * 420;
+        foe.vy = (dy / d) * 420;
       }
       state.hudDirty = true;
       return;
     }
 
-    // Final Phase KO!
+    // Final Phase Elimination / KO!
     target.alive = false;
     target.hp = 0;
+    state.koCount += 1;
+    target.eliminatedOrder = state.koCount;
+    if (attacker && attacker !== target) attacker.kills = (attacker.kills || 0) + 1;
+    const survivors = state.fighters.filter((f) => f.alive);
+
+    if (survivors.length > 1) {
+      // Mid-match elimination in multi-fighter Royale: keep remaining survivors fighting!
+      state.projectiles = state.projectiles.filter((p) => p.owner !== target);
+      state.wells = state.wells.filter((w) => w.owner !== target);
+      sound.playCrystalBreak();
+      spawnShatter(target, 14, 340, 1.3);
+      spawnImpact(target.x, target.y, target.color, 72, 12);
+      state.shockwaves.push({ x: target.x, y: target.y, r: target.radius, maxR: 165, color: target.color, life: 0.38, maxLife: 0.38 });
+      triggerShake(11, 0.22);
+      flashVignette(target.rgb.join(","));
+      spawnText(target.x, target.y, `${target.name} OUT!`, "#f43f5e", 1.24);
+      pushKillFeed(`💀 ${attacker && attacker !== target ? attacker.name : "ARENA"} eliminated ${target.name}! (${survivors.length} left)`);
+      if (survivors.length === 2 && state.fighters.length > 2) {
+        triggerAlertBanner(`FINAL 2 // ${survivors[0].name} vs ${survivors[1].name}!`);
+      }
+      state.hudDirty = true;
+      syncTransport();
+      return;
+    }
+
     state.projectiles = []; // strict cleanup of all projectiles on KO
     state.wells = [];
     state.koFocus = { x: target.x, y: target.y };
@@ -2510,7 +3313,7 @@
     state.koPending = true;
     state.koDuration = 2.0;
     state.koTimer = 2.0;
-    const champ = state.fighters.find((f) => f.alive) || attacker || target;
+    const champ = survivors[0] || attacker || target;
     state.wonSplash = {
       winnerName: champ.name,
       color: champ.color,
@@ -2526,7 +3329,8 @@
 
   function applyDamage(attacker, target, rawAmt, hitX, hitY, kbDirX, kbDirY, isMelee = true, pierceRatio = 0, sourceKind = "melee") {
     if (!target || !target.alive || state.koPending || state.finished) return;
-    const opp = attacker && attacker !== target ? attacker : state.fighters.find((f) => f !== target);
+    if (attacker && attacker !== target) target.lastAttackerSlot = attacker.slot;
+    const opp = attacker && attacker !== target ? attacker : nearestEnemy(target);
 
     // Phase 3 overdrive / 45s Sudden Overdrive damage escalation
     // The escalation restarts from 1x when the Final Showdown begins, so the last
@@ -2736,10 +3540,23 @@
     state.hudDirty = true;
   }
 
-  function startForceClash(forced = false) {
+  function startForceClash(forced = false, p1Idx = null, p2Idx = null) {
     if (state.clash.active || state.koPending || state.finished) return;
-    const [p1, p2] = state.fighters;
-    if (!p1 || !p2 || !p1.alive || !p2.alive) return;
+    const alive = state.fighters.filter((f) => f.alive);
+    if (alive.length < 2) return;
+    let p1; let p2;
+    if (p1Idx !== null && p2Idx !== null && p1Idx !== p2Idx) {
+      p1 = state.fighters[p1Idx];
+      p2 = state.fighters[p2Idx];
+    } else if (alive.length === 2) {
+      p1 = alive[0];
+      p2 = alive[1];
+    } else {
+      const sorted = [...alive].sort((a, b) => (b.tension - a.tension) || (a.slot - b.slot));
+      p1 = sorted[0];
+      p2 = sorted[1];
+    }
+    if (!p1 || !p2 || !p1.alive || !p2.alive || p1 === p2) return;
     state.intro.active = false;
 
     // Clear stale arena projectiles & wells during In-Place Blade Storm Clash
@@ -2750,11 +3567,22 @@
     const cl = state.clash;
     const pad = state.wallInset + Math.max(p1.radius, p2.radius) + 42;
     cl.active = true;
+    cl.p1Idx = p1.slot;
+    cl.p2Idx = p2.slot;
     cl.timer = 0;
     cl.duration = 2.2;
-    cl.balance = (rng() - 0.5) * 0.25;
+    cl.balance = 0;
+    const phaseEdge = (p1.phaseStage - p2.phaseStage) * 0.24;
+    const odEdge = (p1.overdriveTimer > 0 ? 0.36 : 0) - (p2.overdriveTimer > 0 ? 0.36 : 0);
+    const comebackEdge = (p1.comebackMul - p2.comebackMul) * 0.42;
+    const hpEdge = (p1.hp / Math.max(1, p1.maxHp) - p2.hp / Math.max(1, p2.maxHp)) * 0.14;
+    let rawBias = phaseEdge + odEdge + comebackEdge + hpEdge + (rng() - 0.5) * 0.85;
+    if (Math.abs(rawBias) < 0.52) rawBias = (rawBias >= 0 ? 1 : -1) * (0.54 + rng() * 0.28);
+    cl.bias = clamp(rawBias, -0.84, 0.84);
     cl.resolvedWinner = null;
     cl.tickAudioTimer = 0;
+    cl.lockImpactDone = false;
+    cl.preBreakTriggered = false;
     cl.midX = clamp((p1.x + p2.x) * 0.5, pad, ARENA_SIZE - pad);
     cl.midY = clamp((p1.y + p2.y) * 0.5, pad, ARENA_SIZE - pad);
     const cdx = p2.x - p1.x;
@@ -2782,7 +3610,12 @@
 
   function stepClash(dt) {
     const cl = state.clash;
-    const [p1, p2] = state.fighters;
+    const p1 = state.fighters[cl.p1Idx] || state.fighters[0];
+    const p2 = state.fighters[cl.p2Idx] || state.fighters[1];
+    if (!p1 || !p2 || !p1.alive || !p2.alive) {
+      cl.active = false;
+      return;
+    }
     const pad = state.wallInset + Math.max(p1.radius, p2.radius) + 26;
     const ux = Math.cos(cl.axisAng);
     const uy = Math.sin(cl.axisAng);
@@ -2804,11 +3637,16 @@
       p1.weaponAngles = p1.weaponAngles.map((a) => a + spin1 * dt);
       p2.weaponAngles = p2.weaponAngles.map((a) => a - spin1 * dt);
     } else if (cl.timer < 1.85) {
-      // Act 2 (0.35-1.85s): High-Frequency Blade Lock at r1+r2+12px
+      // Act 2 (0.35-1.85s): Brief initial tug-of-war wiggle then unidirectional surge into Guard Break
       const u = (cl.timer - 0.35) / 1.50;
-      const adv = (p1.phaseStage - p2.phaseStage) * 0.15 + (p1.overdriveTimer > 0 ? 0.35 : 0) - (p2.overdriveTimer > 0 ? 0.35 : 0);
-      cl.balance = clamp(cl.balance + (Math.sin(cl.timer * 8.5) * 0.72 + (rng() - 0.5) * 2.1 + adv) * dt, -0.88, 0.88);
-      const pushShift = cl.balance * (18 + u * 16);
+      const liveAdv = (p1.phaseStage - p2.phaseStage) * 0.10 + (p1.overdriveTimer > 0 ? 0.18 : 0) - (p2.overdriveTimer > 0 ? 0.18 : 0);
+      const peak = clamp(cl.bias + liveAdv * 0.30, -0.88, 0.88);
+      const wave = u < 0.48 ? Math.sin(u * Math.PI * 4.0) * Math.pow(1 - u / 0.48, 1.5) * 0.26 : 0;
+      const ramp = u * u * (3 - 2 * u);
+      const surgeTarget = clamp(peak * (0.16 + 0.86 * ramp) + wave, -0.88, 0.88);
+      const jitter = (rng() - 0.5) * 0.24 * Math.max(0, 1 - u * 1.45);
+      cl.balance = clamp(cl.balance + (surgeTarget - cl.balance) * Math.min(1, dt * (7.0 + 7.5 * u)) + jitter * dt, -0.88, 0.88);
+      const pushShift = cl.balance * (20 + u * 18);
       const lockX = clamp(cl.midX + ux * pushShift, pad, ARENA_SIZE - pad);
       const lockY = clamp(cl.midY + uy * pushShift, pad, ARENA_SIZE - pad);
       p1.x = lockX - ux * halfSep;
@@ -2816,47 +3654,114 @@
       p2.x = lockX + ux * halfSep;
       p2.y = lockY + uy * halfSep;
 
-      const lockSpin = 15.5;
+      if (!cl.lockImpactDone) {
+        cl.lockImpactDone = true;
+        if (!HEADLESS) {
+          const perp = cl.axisAng + Math.PI * 0.5;
+          sound.playParry(5);
+          sound.playClashTick();
+          setSquash(p1, cl.axisAng, 0.14);
+          setSquash(p2, cl.axisAng + Math.PI, 0.14);
+          impactFx.rings.push({ x: lockX, y: lockY, ang: 0, r0: 12, r1: 145, width: 5.5, color: "#fde047", life: 0.34, maxLife: 0.34, full: true });
+          spawnImpact(lockX, lockY, "#fde047", 62, 12);
+          spawnParticles(lockX, lockY, p1.color, 9, 410, true, perp, 0.48);
+          spawnParticles(lockX, lockY, p2.color, 9, 410, true, perp + Math.PI, 0.48);
+          spawnParticles(lockX, lockY, "#ffffff", 6, 360, true);
+          triggerShake(10, 0.20);
+          triggerCamFocus(lockX, lockY, 0.18, 0.45, 0);
+          fxMoment("clashLock", { x: lockX, y: lockY });
+        }
+      }
+
+      if (cl.timer >= 1.50 && !cl.preBreakTriggered) {
+        cl.preBreakTriggered = true;
+        if (!HEADLESS) {
+          sound.playParry(7);
+          const leadCol = cl.balance >= 0 ? p1.color : p2.color;
+          impactFx.rings.push({ x: lockX, y: lockY, ang: 0, r0: 18, r1: 160, width: 4.5, color: leadCol, life: 0.30, maxLife: 0.30, full: true });
+          triggerCamFocus(lockX, lockY, 0.24, 0.45, (cl.balance >= 0 ? 1 : -1) * 0.026);
+        }
+      }
+
+      const lockSpin = 15.5 + u * 7.5;
       p1.weaponAngles = p1.weaponAngles.map((a) => a + lockSpin * dt);
       p2.weaponAngles = p2.weaponAngles.map((a) => a - lockSpin * dt);
 
       cl.tickAudioTimer -= dt;
       if (cl.tickAudioTimer <= 0) {
-        cl.tickAudioTimer = 0.095;
+        cl.tickAudioTimer = lerp(0.095, 0.055, u);
         sound.playClashTick();
-        spawnParticles(lockX, lockY, Math.random() < 0.5 ? p1.color : p2.color, 6, 360, true);
-        state.slashes.push({
-          x: lockX + (Math.random() - 0.5) * 18,
-          y: lockY + (Math.random() - 0.5) * 18,
-          ang: cl.axisAng + (Math.random() < 0.5 ? 0.75 : -0.75),
-          color: Math.random() < 0.5 ? p1.color : p2.color,
-          life: 0.16,
-          maxLife: 0.16,
-          parry: true,
-        });
+        if (!HEADLESS) {
+          const perp = cl.axisAng + Math.PI * 0.5;
+          const jetSide = Math.random() < 0.5 ? 0 : Math.PI;
+          spawnParticles(lockX, lockY, Math.random() < 0.5 ? p1.color : p2.color, 5, 360 + 160 * u, true, perp + jetSide, 0.42);
+          spawnParticles(lockX, lockY, "#ffffff", 3, 400 + 120 * u, true, perp + jetSide + Math.PI, 0.35);
+          setSquash(p1, cl.axisAng, 0.035 + 0.04 * u);
+          setSquash(p2, cl.axisAng + Math.PI, 0.035 + 0.04 * u);
+          state.slashes.push({
+            x: lockX + (Math.random() - 0.5) * 26,
+            y: lockY + (Math.random() - 0.5) * 26,
+            ang: cl.axisAng + (Math.random() - 0.5) * 2.4,
+            color: Math.random() < 0.5 ? p1.color : p2.color,
+            life: 0.16,
+            maxLife: 0.16,
+            parry: true,
+            heavy: u > 0.65,
+          });
+          if (Math.random() < 0.55) {
+            const shoved = cl.balance >= 0 ? p2 : p1;
+            impactFx.dust.push({
+              x: shoved.x + (Math.random() - 0.5) * 18, y: shoved.y + (Math.random() - 0.5) * 18,
+              vx: (cl.balance >= 0 ? ux : -ux) * rndIn(40, 110), vy: (cl.balance >= 0 ? uy : -uy) * rndIn(40, 110),
+              r0: 4, r1: rndIn(13, 22), alpha: 0.18, life: 0.42, maxLife: 0.42,
+            });
+            if (impactFx.dust.length > 60) impactFx.dust.shift();
+          }
+        }
       }
-      triggerShake(3.8, 0.08);
+      triggerShake(3.8 + u * 3.5, 0.08);
     } else if (cl.resolvedWinner === null) {
-      // Act 3 (1.85-2.20s): Guard Break, Impact Frame & Wall-Slam Launch
-      const scoreP1 = cl.balance + (rng() - 0.5) * 0.35 + (p1.comebackMul - p2.comebackMul);
-      cl.resolvedWinner = scoreP1 >= 0 ? 0 : 1;
+      // Act 3 (1.85-2.20s): Guard Break — whoever holds the Clash bar ALWAYS wins it.
+      cl.resolvedWinner = cl.balance >= 0 ? 0 : 1;
       const winner = cl.resolvedWinner === 0 ? p1 : p2;
       const loser = cl.resolvedWinner === 0 ? p2 : p1;
       const lockX = (p1.x + p2.x) * 0.5;
       const lockY = (p1.y + p2.y) * 0.5;
       const launchDir = cl.resolvedWinner === 0 ? 1 : -1;
+      const launchAng = Math.atan2(launchDir * uy, launchDir * ux);
 
       cl.active = false;
-      spawnImpactBolts(lockX, lockY, 10);
-      state.impactFrameTimer = Math.max(state.impactFrameTimer, 0.09);
+      spawnImpactBolts(lockX, lockY, 12);
+      state.impactFrameTimer = Math.max(state.impactFrameTimer, 0.095);
       state.hitStop = Math.max(state.hitStop, 0.055);
       sound.playClashBurst();
       fxMoment("guardBreak", { x: lockX, y: lockY });
-      triggerShake(14, 0.28);
-      spawnImpact(lockX, lockY, "#fde047", 74, 14);
-      stampScar("scorch", lockX, lockY, 0, 0, winner.color, 44);
-      state.shockwaves.push({ x: lockX, y: lockY, r: 20, maxR: 220, color: "#fde047", life: 0.42, maxLife: 0.42 });
-      spawnText(winner.x, winner.y - winner.radius - 20, "GUARD BREAK!", "#fde047", 1.22);
+      triggerShake(15, 0.30);
+      spawnImpact(lockX, lockY, "#fde047", 82, 14);
+      stampScar("scorch", lockX, lockY, 0, 0, winner.color, 50);
+      if (!HEADLESS) {
+        setSquash(loser, launchAng, 0.20);
+        setSquash(winner, launchAng + Math.PI, 0.09);
+        spawnShatter(loser, 10, 320, 0.65);
+        state.shockwaves.push({ x: lockX, y: lockY, r: 20, maxR: 235, color: "#fde047", life: 0.44, maxLife: 0.44 });
+        state.beams.push({
+          kind: "plasma",
+          x1: lockX, y1: lockY,
+          x2: lockX + Math.cos(launchAng) * 230, y2: lockY + Math.sin(launchAng) * 230,
+          color: winner.color, width: 12, life: 0.32, maxLife: 0.32,
+        });
+        impactFx.rings.push({ x: lockX, y: lockY, ang: launchAng, r0: 14, r1: 185, width: 6.2, color: winner.color, life: 0.38, maxLife: 0.38 });
+        impactFx.rings.push({ x: lockX, y: lockY, ang: launchAng, r0: 8, r1: 120, width: 3.2, color: "#ffffff", life: 0.26, maxLife: 0.26 });
+        impactFx.cracks.push({ x: lockX, y: lockY, color: winner.color, branches: crackBranches(Math.cos(launchAng), Math.sin(launchAng), 6, 26, 68), life: 3.0, maxLife: 3.0 });
+        if (impactFx.cracks.length > 8) impactFx.cracks.shift();
+        impactFx.bursts.push({
+          x: clamp(winner.x, 86, ARENA_SIZE - 86), y: clamp(winner.y - winner.radius - 28, 54, ARENA_SIZE - 54),
+          text: "GUARD BREAK", color: winner.color, rot: rndIn(-0.035, 0.035), life: 0.80, maxLife: 0.80,
+        });
+        if (impactFx.bursts.length > 3) impactFx.bursts.shift();
+        spawnParticles(lockX, lockY, winner.color, 16, 480, true, launchAng, 0.55);
+        spawnParticles(lockX, lockY, "#ffffff", 10, 420, true, launchAng, 0.45);
+      }
 
       winner.clashesWon += 1;
       const clashDmg = Math.max(32, Math.round(loser.maxHp * 0.28));
@@ -2868,6 +3773,16 @@
       loser.knockedTimer = 0.45;
       winner.vx = -launchDir * ux * 190;
       winner.vy = -launchDir * uy * 190;
+      for (const b of state.fighters) {
+        if (!b.alive || b === p1 || b === p2) continue;
+        const bx = b.x - lockX;
+        const by = b.y - lockY;
+        const bd = Math.hypot(bx, by) || 1;
+        if (bd < 165) {
+          b.vx = (bx / bd) * 340;
+          b.vy = (by / bd) * 340;
+        }
+      }
       applyHeal(winner, Math.round(winner.maxHp * 0.08), true);
       syncTransport();
     }
@@ -3049,17 +3964,18 @@
       if (!w) continue;
       w.life -= dt;
       if (!w.owner || !w.owner.alive) { state.wells.splice(i, 1); continue; }
-      const opp = state.fighters.find((f) => f !== w.owner && f.alive);
-      if (opp) {
+      w.tick -= dt;
+      const fireWellTick = w.tick <= 0;
+      if (fireWellTick) w.tick = 0.35;
+      for (const opp of state.fighters) {
+        if (!opp.alive || opp === w.owner) continue;
         const dx = w.x - opp.x;
         const dy = w.y - opp.y;
         const d = Math.hypot(dx, dy);
         if (d < w.r + opp.radius && d > 1) {
           opp.vx += (dx / d) * 380 * dt;
           opp.vy += (dy / d) * 380 * dt;
-          w.tick -= dt;
-          if (w.tick <= 0) {
-            w.tick = 0.35;
+          if (fireWellTick) {
             applyDamage(w.owner, opp, 4.5, opp.x, opp.y, dx, dy, false, 0.4, "dot");
           }
         }
@@ -3080,15 +3996,19 @@
       }
     }
 
-    // Anti-Deadlock Tension check
-    const [p1, p2] = state.fighters;
-    if (p1 && p2 && p1.alive && p2.alive) {
-      p1.tension = Math.min(100, p1.tension + 1.2 * p1.ultMul * p1.comebackMul * (p2.overcharged ? 1.5 : 1) * dt);
-      p2.tension = Math.min(100, p2.tension + 1.2 * p2.ultMul * p2.comebackMul * (p1.overcharged ? 1.5 : 1) * dt);
-      p1.overcharged = p1.tension >= 100;
-      p2.overcharged = p2.tension >= 100;
-      if (p1.tension >= 100 && p2.tension >= 100) {
-        startForceClash(false);
+    // Anti-Deadlock Tension check across all alive contenders
+    const aliveList = state.fighters.filter((f) => f.alive);
+    if (aliveList.length >= 2) {
+      const anyOver = aliveList.filter((f) => f.overcharged);
+      const ready = [];
+      for (const tf of aliveList) {
+        const otherOver = anyOver.length > (tf.overcharged ? 1 : 0);
+        tf.tension = Math.min(100, tf.tension + 1.2 * tf.ultMul * tf.comebackMul * (otherOver ? 1.5 : 1) * dt);
+        tf.overcharged = tf.tension >= 100;
+        if (tf.overcharged) ready.push(tf);
+      }
+      if (ready.length >= 2) {
+        startForceClash(false, ready[0].slot, ready[1].slot);
         return;
       }
     }
@@ -3129,7 +4049,7 @@
         f.bleedTick -= dt;
         if (f.bleedTick <= 0) {
           f.bleedTick = 0.55;
-          const opp = state.fighters.find((x) => x !== f);
+          const opp = (f.lastAttackerSlot >= 0 && state.fighters[f.lastAttackerSlot] !== f ? state.fighters[f.lastAttackerSlot] : null) || nearestEnemy(f);
           applyDamage(opp, f, 3.5, f.x, f.y, 0, -1, false, 1.0, "dot");
           if (!f.alive) continue;
         }
@@ -3139,7 +4059,7 @@
         f.burnTick -= dt;
         if (f.burnTick <= 0) {
           f.burnTick = 0.55;
-          const opp = state.fighters.find((x) => x !== f);
+          const opp = (f.lastAttackerSlot >= 0 && state.fighters[f.lastAttackerSlot] !== f ? state.fighters[f.lastAttackerSlot] : null) || nearestEnemy(f);
           applyDamage(opp, f, 3.8, f.x, f.y, 0, -1, false, 0.5, "dot");
           if (!f.alive) continue;
         }
@@ -3159,7 +4079,7 @@
         f.shield = Math.min(18, f.shield + 2.0 * dt);
       }
 
-      const opp = state.fighters.find((x) => x !== f && x.alive);
+      const opp = nearestEnemy(f);
       f.moveTimer -= dt;
       const tempoPace = (f.overdriveTimer > 0 || state.elapsed >= 45) ? 0.74 : 1.0;
 
@@ -3319,8 +4239,12 @@
         }
         // Squash along the wall normal (visual only); the whole rim only flashes on a
         // slam, an ordinary bounce lights up the struck strip of wall instead.
-        if (wasWallSlam) state.wallFlash = 0.45;
-        else spawnWallImpact(f, wx, wy, inX, inY, false, curSpd);
+        if (wasWallSlam) {
+          state.wallFlash = 0.22;
+          state.wallFlashCol = f.color;
+        } else {
+          spawnWallImpact(f, wx, wy, inX, inY, false, curSpd);
+        }
         if (wasWallSlam && !phaseBrokeOnWall) sound.playWallSlam();
         else if (!phaseBrokeOnWall) sound.playBounce();
         spawnParticles(wx, wy, f.color, wasWallSlam ? 11 : 5, wasWallSlam ? 290 : 190, true, Math.atan2(inY, inX), 0.85);
@@ -3420,8 +4344,8 @@
               state.shockwaves.push({ x: cr.x, y: cr.y, r: cr.r, maxR: 230, color: "#38bdf8", life: 0.40, maxLife: 0.40 });
               spawnText(cr.x, cr.y - 26, "CORE OVERCHARGE!", "#38bdf8", 1.16);
               f.tension = Math.min(100, f.tension + 40);
-              const rival = state.fighters.find((x) => x !== f && x.alive);
-              if (rival) {
+              for (const rival of state.fighters) {
+                if (!rival.alive || rival === f) continue;
                 const kx = rival.x - cr.x; const ky = rival.y - cr.y;
                 const kd = Math.hypot(kx, ky) || 1;
                 rival.vx = (kx / kd) * 580;
@@ -3435,157 +4359,166 @@
       }
     }
 
-    // Core vs Core Body Bounce & Heavy Weapon/Weapon Parry + Weapon/Body Strikes
-    if (p1 && p2 && p1.alive && p2.alive) {
-      // 1. Body Collision (Elastic separation)
-      const bdx = p2.x - p1.x;
-      const bdy = p2.y - p1.y;
-      const bd = Math.hypot(bdx, bdy);
-      const minBody = p1.radius + p2.radius;
-      if (bd < minBody && bd > 0.001) {
-        const nx = bdx / bd; const ny = bdy / bd;
-        const ov = minBody - bd;
-        p1.x -= nx * ov * 0.5; p1.y -= ny * ov * 0.5;
-        p2.x += nx * ov * 0.5; p2.y += ny * ov * 0.5;
-        const vn = (p2.vx - p1.vx) * nx + (p2.vy - p1.vy) * ny;
-        if (vn < 0) {
-          p1.vx += vn * nx; p1.vy += vn * ny;
-          p2.vx -= vn * nx; p2.vy -= vn * ny;
+    // Core vs Core Body Bounce & Heavy Weapon/Weapon Parry + Weapon/Body Strikes (all pairs)
+    const allPts = state.fighters.map((f) => (f && f.alive ? getWeaponPoints(f) : []));
+    const nF = state.fighters.length;
+    for (let iF = 0; iF < nF; iF++) {
+      const p1 = state.fighters[iF];
+      if (!p1 || !p1.alive) continue;
+      for (let jF = iF + 1; jF < nF; jF++) {
+        const p2 = state.fighters[jF];
+        if (!p2 || !p2.alive) continue;
+
+        // 1. Body Collision (Elastic separation)
+        const bdx = p2.x - p1.x;
+        const bdy = p2.y - p1.y;
+        const bd = Math.hypot(bdx, bdy);
+        const minBody = p1.radius + p2.radius;
+        if (bd < minBody && bd > 0.001) {
+          const nx = bdx / bd; const ny = bdy / bd;
+          const ov = minBody - bd;
+          p1.x -= nx * ov * 0.5; p1.y -= ny * ov * 0.5;
+          p2.x += nx * ov * 0.5; p2.y += ny * ov * 0.5;
+          const vn = (p2.vx - p1.vx) * nx + (p2.vy - p1.vy) * ny;
+          if (vn < 0) {
+            p1.vx += vn * nx; p1.vy += vn * ny;
+            p2.vx -= vn * nx; p2.vy -= vn * ny;
+          }
+          if (p1.moveState === "dash" && p2.moveState === "dash" && p1.parryCooldown <= 0 && p2.parryCooldown <= 0) {
+            const hx = (p1.x + p2.x) * 0.5;
+            const hy = (p1.y + p2.y) * 0.5;
+            p1.parryCooldown = 0.20; p2.parryCooldown = 0.20;
+            state.parries += 1;
+            state.parryStreak += 1;
+            p1.parriesWon += 1; p2.parriesWon += 1;
+            p1.moveState = "recover"; p1.moveTimer = 0.20;
+            p2.moveState = "recover"; p2.moveTimer = 0.20;
+            p1.vx = -nx * 240; p1.vy = -ny * 240;
+            p2.vx = nx * 240; p2.vy = ny * 240;
+            p1.spinBoostTimer = 0.5; p2.spinBoostTimer = 0.5;
+            sound.playParry(Math.max(2, state.parryStreak));
+            spawnImpact(hx, hy, "#fde047", 48, 10);
+            spawnParticles(hx, hy, "#fde047", 14, 380, true);
+            spawnText(hx, hy - 18, "HEAD-ON PARRY!", "#fde047", 1.12);
+            setSquash(p1, Math.atan2(ny, nx), 0.14);
+            setSquash(p2, Math.atan2(ny, nx), 0.14);
+            state.hitStop = Math.max(state.hitStop, 0.045);
+            triggerShake(6.5, 0.14);
+            if (ui.parryPill) ui.parryPill.textContent = formatParryPill();
+            if (p1.comboCount >= 4) triggerComboBreaker(p2, p1, hx, hy);
+            else if (p2.comboCount >= 4) triggerComboBreaker(p1, p2, hx, hy);
+            state.hudDirty = true;
+          } else if (p1.bodyCooldown <= 0 && p2.bodyCooldown <= 0) {
+            p1.bodyCooldown = 0.25; p2.bodyCooldown = 0.25;
+            spawnRipple((p1.x + p2.x) * 0.5, (p1.y + p2.y) * 0.5, "#ffffff", 28);
+            // Contact flash, sideways sparks and squash scaled by the closing speed (visual only).
+            spawnBodyImpact(p1, p2, nx, ny, -vn);
+            if (p1.id === "solar") triggerConditionalSkill(p1, p2, "clash");
+            if (p2.id === "solar") triggerConditionalSkill(p2, p1, "clash");
+          }
         }
-        if (p1.moveState === "dash" && p2.moveState === "dash" && p1.parryCooldown <= 0 && p2.parryCooldown <= 0) {
-          const hx = (p1.x + p2.x) * 0.5;
-          const hy = (p1.y + p2.y) * 0.5;
-          p1.parryCooldown = 0.20; p2.parryCooldown = 0.20;
-          state.parries += 1;
-          state.parryStreak += 1;
-          p1.parriesWon += 1; p2.parriesWon += 1;
-          p1.moveState = "recover"; p1.moveTimer = 0.20;
-          p2.moveState = "recover"; p2.moveTimer = 0.20;
-          p1.vx = -nx * 240; p1.vy = -ny * 240;
-          p2.vx = nx * 240; p2.vy = ny * 240;
-          p1.spinBoostTimer = 0.5; p2.spinBoostTimer = 0.5;
-          sound.playParry(Math.max(2, state.parryStreak));
-          spawnImpact(hx, hy, "#fde047", 48, 10);
-          spawnParticles(hx, hy, "#fde047", 14, 380, true);
-          spawnText(hx, hy - 18, "HEAD-ON PARRY!", "#fde047", 1.12);
-          setSquash(p1, Math.atan2(ny, nx), 0.26);
-          setSquash(p2, Math.atan2(ny, nx), 0.26);
-          state.hitStop = Math.max(state.hitStop, 0.045);
-          triggerShake(6.5, 0.14);
-          if (ui.parryPill) ui.parryPill.textContent = formatParryPill();
-          if (p1.comboCount >= 4) triggerComboBreaker(p2, p1, hx, hy);
-          else if (p2.comboCount >= 4) triggerComboBreaker(p1, p2, hx, hy);
-          state.hudDirty = true;
-        } else if (p1.bodyCooldown <= 0 && p2.bodyCooldown <= 0) {
-          p1.bodyCooldown = 0.25; p2.bodyCooldown = 0.25;
-          spawnRipple((p1.x + p2.x) * 0.5, (p1.y + p2.y) * 0.5, "#ffffff", 28);
-          // Contact flash, sideways sparks and squash scaled by the closing speed (visual only).
-          spawnBodyImpact(p1, p2, nx, ny, -vn);
-          if (p1.id === "solar") triggerConditionalSkill(p1, p2, "clash");
-          if (p2.id === "solar") triggerConditionalSkill(p2, p1, "clash");
+
+        // 2. Weapon vs Weapon PARRY Check
+        const pts1 = allPts[iF];
+        const pts2 = allPts[jF];
+        if (p1.parryCooldown <= 0 && p2.parryCooldown <= 0) {
+          let parried = false;
+          for (const s1 of pts1) {
+            for (const s2 of pts2) {
+              const mx1 = (s1.x1 + s1.x2) * 0.5; const my1 = (s1.y1 + s1.y2) * 0.5;
+              const dA = distPointToSeg(s2.x2, s2.y2, s1.x1, s1.y1, s1.x2, s1.y2);
+              const dB = distPointToSeg(s1.x2, s1.y2, s2.x1, s2.y1, s2.x2, s2.y2);
+              const dM = distPointToSeg(mx1, my1, s2.x1, s2.y1, s2.x2, s2.y2);
+              if (Math.min(dA, dB, dM) <= 13) {
+                parried = true;
+                const px = (s1.x2 + s2.x2) * 0.5;
+                const py = (s1.y2 + s2.y2) * 0.5;
+                p1.parryCooldown = 0.16; p2.parryCooldown = 0.16;
+                state.parries += 1;
+                state.parryStreak += 1;
+                p1.parryLocalStreak += 1;
+                p2.parryLocalStreak += 1;
+                p1.parriesWon += 1; p2.parriesWon += 1;
+
+                if (p1.reverseOnParry) p1.spinDir *= -1;
+                if (p2.reverseOnParry) p2.spinDir *= -1;
+                if (p1.speedOnParry) p1.tempestSpeedStacks = Math.min(4, p1.tempestSpeedStacks + 1);
+                if (p2.speedOnParry) p2.tempestSpeedStacks = Math.min(4, p2.tempestSpeedStacks + 1);
+
+                // Tight Blade Exchange: Parry 1-2 stays close for multi-clash rally; Parry 3+ blasts apart!
+                const isFinisherParry = state.parryStreak >= 3;
+                const pushSep = isFinisherParry ? 270 : 105;
+                const dx = p2.x - p1.x; const dy = p2.y - p1.y;
+                const dl = Math.hypot(dx, dy) || 1;
+                const nx = dx / dl; const ny = dy / dl;
+                const tx = -ny; const ty = nx;
+                const t1 = (p1.vx * tx + p1.vy * ty) * 0.35;
+                const t2 = (p2.vx * tx + p2.vy * ty) * 0.35;
+                p1.vx = -nx * pushSep + tx * t1; p1.vy = -ny * pushSep + ty * t1;
+                p2.vx = nx * pushSep + tx * t2; p2.vy = ny * pushSep + ty * t2;
+                if (!isFinisherParry) {
+                  p1.spinBoostTimer = 0.50;
+                  p2.spinBoostTimer = 0.50;
+                }
+
+                p1.tension = Math.min(100, p1.tension + 7 * p1.ultMul);
+                p2.tension = Math.min(100, p2.tension + 7 * p2.ultMul);
+
+                sound.playParry(state.parryStreak);
+                spawnImpact(px, py, "#fde047", 38, 9);
+                if (!HEADLESS) state.slashes.push({ x: px, y: py, ang: Math.atan2(p2.y - p1.y, p2.x - p1.x) + (Math.random() - 0.5) * 0.7, color: "#fde047", life: 0.20, maxLife: 0.20, parry: true });
+                spawnParticles(px, py, "#fde047", 10, 340, true);
+                spawnText(px, py - 12, state.parryStreak >= 2 ? `PARRY x${state.parryStreak}!` : "PARRY!", "#fde047", 1.0);
+                state.hitStop = Math.max(state.hitStop, 0.022);
+                triggerShake(4.5, 0.09);
+
+                if (p1.id === "tempest") triggerConditionalSkill(p1, p2, "parry");
+                if (p2.id === "tempest") triggerConditionalSkill(p2, p1, "parry");
+                if (p1.id === "solar") triggerConditionalSkill(p1, p2, "clash");
+                if (p2.id === "solar") triggerConditionalSkill(p2, p1, "clash");
+                if (p1.id === "aether" && state.elapsed < 50) p1.shield = Math.min(20, p1.shield + 3);
+                if (p2.id === "aether" && state.elapsed < 50) p2.shield = Math.min(20, p2.shield + 3);
+                if (p1.id === "aegis" && p1.phaseStage >= 3 && state.elapsed < 50) p1.shield = Math.min(36, p1.shield + 5);
+                if (p2.id === "aegis" && p2.phaseStage >= 3 && state.elapsed < 50) p2.shield = Math.min(36, p2.shield + 5);
+
+                if (p1.comboCount >= 4) triggerComboBreaker(p2, p1, px, py);
+                else if (p2.comboCount >= 4) triggerComboBreaker(p1, p2, px, py);
+
+                if (state.parryStreak >= 3) {
+                  const score1 = Math.hypot(p1.vx, p1.vy) + (p1.phasesLeft < p2.phasesLeft ? 85 : 0) + (p1.hp < p2.hp ? 45 : 0);
+                  const score2 = Math.hypot(p2.vx, p2.vy) + (p2.phasesLeft < p1.phasesLeft ? 85 : 0) + (p2.hp < p1.hp ? 45 : 0);
+                  triggerBlackFlash(px, py, score1 >= score2 ? p1 : p2);
+                }
+                if (ui.parryPill) ui.parryPill.textContent = formatParryPill();
+                state.hudDirty = true;
+                break;
+              }
+            }
+            if (parried) break;
+          }
         }
-      }
 
-      // 2. Weapon vs Weapon PARRY Check
-      const pts1 = getWeaponPoints(p1);
-      const pts2 = getWeaponPoints(p2);
-      if (p1.parryCooldown <= 0 && p2.parryCooldown <= 0) {
-        let parried = false;
-        for (const s1 of pts1) {
-          for (const s2 of pts2) {
-            const mx1 = (s1.x1 + s1.x2) * 0.5; const my1 = (s1.y1 + s1.y2) * 0.5;
-            const dA = distPointToSeg(s2.x2, s2.y2, s1.x1, s1.y1, s1.x2, s1.y2);
-            const dB = distPointToSeg(s1.x2, s1.y2, s2.x1, s2.y1, s2.x2, s2.y2);
-            const dM = distPointToSeg(mx1, my1, s2.x1, s2.y1, s2.x2, s2.y2);
-            if (Math.min(dA, dB, dM) <= 13) {
-              parried = true;
-              const px = (s1.x2 + s2.x2) * 0.5;
-              const py = (s1.y2 + s2.y2) * 0.5;
-              p1.parryCooldown = 0.16; p2.parryCooldown = 0.16;
-              state.parries += 1;
-              state.parryStreak += 1;
-              p1.parryLocalStreak += 1;
-              p2.parryLocalStreak += 1;
-              p1.parriesWon += 1; p2.parriesWon += 1;
-
-              if (p1.reverseOnParry) p1.spinDir *= -1;
-              if (p2.reverseOnParry) p2.spinDir *= -1;
-              if (p1.speedOnParry) p1.tempestSpeedStacks = Math.min(4, p1.tempestSpeedStacks + 1);
-              if (p2.speedOnParry) p2.tempestSpeedStacks = Math.min(4, p2.tempestSpeedStacks + 1);
-
-              // Tight Blade Exchange: Parry 1-2 stays close for multi-clash rally; Parry 3+ blasts apart!
-              const isFinisherParry = state.parryStreak >= 3;
-              const pushSep = isFinisherParry ? 270 : 105;
-              const dx = p2.x - p1.x; const dy = p2.y - p1.y;
-              const dl = Math.hypot(dx, dy) || 1;
-              const nx = dx / dl; const ny = dy / dl;
-              const tx = -ny; const ty = nx;
-              const t1 = (p1.vx * tx + p1.vy * ty) * 0.35;
-              const t2 = (p2.vx * tx + p2.vy * ty) * 0.35;
-              p1.vx = -nx * pushSep + tx * t1; p1.vy = -ny * pushSep + ty * t1;
-              p2.vx = nx * pushSep + tx * t2; p2.vy = ny * pushSep + ty * t2;
-              if (!isFinisherParry) {
-                p1.spinBoostTimer = 0.50;
-                p2.spinBoostTimer = 0.50;
-              }
-
-              p1.tension = Math.min(100, p1.tension + 7 * p1.ultMul);
-              p2.tension = Math.min(100, p2.tension + 7 * p2.ultMul);
-
-              sound.playParry(state.parryStreak);
-              spawnImpact(px, py, "#fde047", 38, 9);
-              if (!HEADLESS) state.slashes.push({ x: px, y: py, ang: Math.atan2(p2.y - p1.y, p2.x - p1.x) + (Math.random() - 0.5) * 0.7, color: "#fde047", life: 0.20, maxLife: 0.20, parry: true });
-              spawnParticles(px, py, "#fde047", 10, 340, true);
-              spawnText(px, py - 12, state.parryStreak >= 2 ? `PARRY x${state.parryStreak}!` : "PARRY!", "#fde047", 1.0);
-              state.hitStop = Math.max(state.hitStop, 0.022);
-              triggerShake(4.5, 0.09);
-
-              if (p1.id === "tempest") triggerConditionalSkill(p1, p2, "parry");
-              if (p2.id === "tempest") triggerConditionalSkill(p2, p1, "parry");
-              if (p1.id === "solar") triggerConditionalSkill(p1, p2, "clash");
-              if (p2.id === "solar") triggerConditionalSkill(p2, p1, "clash");
-              if (p1.id === "aether" && state.elapsed < 50) p1.shield = Math.min(20, p1.shield + 3);
-              if (p2.id === "aether" && state.elapsed < 50) p2.shield = Math.min(20, p2.shield + 3);
-              if (p1.id === "aegis" && p1.phaseStage >= 3 && state.elapsed < 50) p1.shield = Math.min(36, p1.shield + 5);
-              if (p2.id === "aegis" && p2.phaseStage >= 3 && state.elapsed < 50) p2.shield = Math.min(36, p2.shield + 5);
-
-              if (p1.comboCount >= 4) triggerComboBreaker(p2, p1, px, py);
-              else if (p2.comboCount >= 4) triggerComboBreaker(p1, p2, px, py);
-
-              if (state.parryStreak >= 3) {
-                const score1 = Math.hypot(p1.vx, p1.vy) + (p1.phasesLeft < p2.phasesLeft ? 85 : 0) + (p1.hp < p2.hp ? 45 : 0);
-                const score2 = Math.hypot(p2.vx, p2.vy) + (p2.phasesLeft < p1.phasesLeft ? 85 : 0) + (p2.hp < p1.hp ? 45 : 0);
-                triggerBlackFlash(px, py, score1 >= score2 ? p1 : p2);
-              }
-              if (ui.parryPill) ui.parryPill.textContent = formatParryPill();
-              state.hudDirty = true;
+        // 3. Weapon vs Enemy Body Strike
+        if (p1.alive && p2.alive && p1.hitCooldown <= 0) {
+          for (const s1 of pts1) {
+            if (distPointToSeg(p2.x, p2.y, s1.x1, s1.y1, s1.x2, s1.y2) <= p2.radius + 7) {
+              p1.hitCooldown = 0.20;
+              applyDamage(p1, p2, p1.damage, (s1.x2 + p2.x) * 0.5, (s1.y2 + p2.y) * 0.5, p2.x - p1.x, p2.y - p1.y, true, 0, "melee");
+              state.parryStreak = 0;
+              p1.parryLocalStreak = 0;
               break;
             }
           }
-          if (parried) break;
         }
-      }
-
-      // 3. Weapon vs Enemy Body Strike
-      if (p1.hitCooldown <= 0) {
-        for (const s1 of pts1) {
-          if (distPointToSeg(p2.x, p2.y, s1.x1, s1.y1, s1.x2, s1.y2) <= p2.radius + 7) {
-            p1.hitCooldown = 0.20;
-            applyDamage(p1, p2, p1.damage, (s1.x2 + p2.x) * 0.5, (s1.y2 + p2.y) * 0.5, p2.x - p1.x, p2.y - p1.y, true, 0, "melee");
-            state.parryStreak = 0;
-            p1.parryLocalStreak = 0;
-            break;
-          }
-        }
-      }
-      if (p2.alive && p1.alive && p2.hitCooldown <= 0) {
-        for (const s2 of pts2) {
-          if (distPointToSeg(p1.x, p1.y, s2.x1, s2.y1, s2.x2, s2.y2) <= p1.radius + 7) {
-            p2.hitCooldown = 0.20;
-            applyDamage(p2, p1, p2.damage, (s2.x2 + p1.x) * 0.5, (s2.y2 + p1.y) * 0.5, p1.x - p2.x, p1.y - p2.y, true, 0, "melee");
-            state.parryStreak = 0;
-            p2.parryLocalStreak = 0;
-            break;
+        if (p2.alive && p1.alive && p2.hitCooldown <= 0) {
+          for (const s2 of pts2) {
+            if (distPointToSeg(p1.x, p1.y, s2.x1, s2.y1, s2.x2, s2.y2) <= p1.radius + 7) {
+              p2.hitCooldown = 0.20;
+              applyDamage(p2, p1, p2.damage, (s2.x2 + p1.x) * 0.5, (s2.y2 + p1.y) * 0.5, p1.x - p2.x, p1.y - p2.y, true, 0, "melee");
+              state.parryStreak = 0;
+              p2.parryLocalStreak = 0;
+              break;
+            }
           }
         }
       }
@@ -3639,9 +4572,10 @@
             sound.playBeam();
             state.shockwaves.push({ x: sx, y: sy, r: 16, maxR: 155, color: "#a855f7", life: 0.36, maxLife: 0.36 });
             spawnText(sx, sy - 16, "SINGULARITY!", "#e879f9", 1.2);
-            const opp = state.fighters.find((f) => f !== pr.owner && f.alive);
-            if (opp && Math.hypot(opp.x - sx, opp.y - sy) <= 155 + opp.radius) {
-              applyDamage(pr.owner, opp, 24, sx, sy, opp.x - sx, opp.y - sy, false, 0.55, "singularity");
+            for (const opp of state.fighters) {
+              if (opp.alive && opp !== pr.owner && Math.hypot(opp.x - sx, opp.y - sy) <= 155 + opp.radius) {
+                applyDamage(pr.owner, opp, 24, sx, sy, opp.x - sx, opp.y - sy, false, 0.55, "singularity");
+              }
             }
             i = Math.min(i, state.projectiles.length);
             continue;
@@ -4193,12 +5127,12 @@
       g.closePath();
       g.fill();
     } else if (bm.kind === "plasma") {
-      // Multi-layered Solar Plasma Beam + shock collars
+      // Multi-layered Kinetic Plasma Beam + shock collars
       const w = bm.width * (0.45 + 0.75 * a);
       g.lineCap = "round";
-      g.strokeStyle = "#fb923c";
-      g.globalAlpha = a * 0.42;
-      g.lineWidth = w * 2.2;
+      g.strokeStyle = bm.color || "#fb923c";
+      g.globalAlpha = a * 0.36;
+      g.lineWidth = w * 2.1;
       g.beginPath();
       g.moveTo(0, 0);
       g.lineTo(len, 0);
@@ -4210,18 +5144,18 @@
       g.stroke();
 
       g.strokeStyle = "#ffffff";
-      g.lineWidth = Math.max(2, w * 0.38);
+      g.lineWidth = Math.max(1.8, w * 0.36);
       g.stroke();
 
       // Traveling plasma rings along the beam
       const tProg = 1 - a;
       for (let k = 0; k < 3; k++) {
         const rx = ((tProg * 1.4 + k * 0.28) % 1) * len;
-        g.strokeStyle = "#fef08a";
-        g.globalAlpha = a * 0.75;
-        g.lineWidth = 2.4;
+        g.strokeStyle = "#ffffff";
+        g.globalAlpha = a * 0.68;
+        g.lineWidth = 1.8;
         g.beginPath();
-        g.ellipse(rx, 0, 4, w * 0.95, 0, 0, TWO_PI);
+        g.ellipse(rx, 0, 3.2, w * 0.88, 0, 0, TWO_PI);
         g.stroke();
       }
     } else {
@@ -4387,6 +5321,265 @@
     return floorCache;
   }
 
+  function drawBladeStormClash(g, cl, p1, p2, now, useGlow, isLight) {
+    if (!p1 || !p2) return;
+    const lockX = (p1.x + p2.x) * 0.5;
+    const lockY = (p1.y + p2.y) * 0.5;
+    const perp = cl.axisAng + Math.PI * 0.5;
+    const isAct1 = cl.timer < 0.35;
+
+    g.save();
+    if (useGlow) g.globalCompositeOperation = "lighter";
+
+    if (isAct1) {
+      // Act 1: Magnetic convergence tethers + contracting target lock ring
+      const p = clamp(cl.timer / 0.35, 0, 1);
+      const pullR = lerp(115, 24, easeOutCubic(p));
+      g.strokeStyle = "#fde047";
+      g.globalAlpha = 0.3 + 0.65 * p;
+      g.lineWidth = 2 + 2.5 * p;
+      g.beginPath();
+      g.arc(cl.midX, cl.midY, pullR, 0, TWO_PI);
+      g.stroke();
+
+      for (const f of [p1, p2]) {
+        g.strokeStyle = f.color;
+        g.globalAlpha = 0.75;
+        g.lineWidth = 3.2;
+        g.beginPath();
+        g.moveTo(f.x, f.y);
+        g.lineTo(cl.midX, cl.midY);
+        g.stroke();
+        g.strokeStyle = "#ffffff";
+        g.lineWidth = 1.3;
+        g.stroke();
+      }
+      g.restore();
+      return;
+    }
+
+    // Act 2: Escalating Blade Storm & Tug-of-War Pressure Domes
+    const u = clamp((cl.timer - 0.35) / 1.50, 0, 1);
+    const balFrac = clamp(0.5 + cl.balance * 0.46, 0.08, 0.92);
+    const p1Leads = cl.balance >= 0;
+    const decisive = Math.abs(cl.balance) >= 0.08;
+    const leadCol = decisive ? (p1Leads ? p1.color : p2.color) : "#fde047";
+
+    // Competing energy pressure domes pushing into the clash seam
+    const dome1R = 42 + balFrac * 46 + 10 * u;
+    const dome2R = 42 + (1 - balFrac) * 46 + 10 * u;
+    const drawDome = (fx, fy, r, col, dirSign, domShare) => {
+      const strong = domShare >= 0.52;
+      g.save();
+      g.globalAlpha = 0.08 + domShare * 0.28;
+      g.fillStyle = col;
+      g.beginPath();
+      g.arc(fx, fy, r, cl.axisAng + (dirSign > 0 ? -1.15 : Math.PI - 1.15), cl.axisAng + (dirSign > 0 ? 1.15 : Math.PI + 1.15));
+      g.closePath();
+      g.fill();
+
+      g.globalAlpha = strong ? (0.55 + domShare * 0.40) : (0.28 + domShare * 0.25);
+      g.strokeStyle = col;
+      g.lineWidth = strong ? 3.8 + domShare * 2.6 : 1.8 + domShare * 1.4;
+      g.beginPath();
+      g.arc(fx, fy, r, cl.axisAng + (dirSign > 0 ? -1.05 : Math.PI - 1.05), cl.axisAng + (dirSign > 0 ? 1.05 : Math.PI + 1.05));
+      g.stroke();
+      g.restore();
+    };
+    drawDome(p1.x, p1.y, dome1R, p1.color, 1, balFrac);
+    drawDome(p2.x, p2.y, dome2R, p2.color, -1, 1 - balFrac);
+
+    // Split tug-of-war perimeter ring biased cleanly by winner share
+    const splitAng = cl.axisAng + (balFrac - 0.5) * Math.PI * 1.5;
+    g.lineWidth = 4.6;
+    g.globalAlpha = p1Leads || !decisive ? 0.88 : 0.38;
+    g.strokeStyle = p1.color;
+    g.beginPath();
+    g.arc(lockX, lockY, 66 + 10 * u, cl.axisAng - Math.PI * 0.5, splitAng);
+    g.stroke();
+    g.globalAlpha = !p1Leads || !decisive ? 0.88 : 0.38;
+    g.strokeStyle = p2.color;
+    g.beginPath();
+    g.arc(lockX, lockY, 66 + 10 * u, splitAng, cl.axisAng + Math.PI * 1.5);
+    g.stroke();
+
+    // Multi-layered sweeping crescent blade-storm arcs
+    const bladeCount = 5;
+    for (let k = 0; k < bladeCount; k++) {
+      const dir = k % 2 === 0 ? 1 : -1;
+      const rad = 28 + k * 9.5 + Math.sin(now * 0.04 + k) * 4;
+      const ang = now * (0.011 + k * 0.0025) * dir + k * 1.25;
+      const span = 0.7 + 0.55 * u;
+      g.strokeStyle = k === 0 ? "#ffffff" : k === 4 && decisive ? leadCol : k % 2 === 0 ? p1.color : p2.color;
+      g.globalAlpha = 0.42 + 0.36 * u;
+      g.lineWidth = k === 0 ? 3.5 : 5.5 + 2.5 * u;
+      g.lineCap = "round";
+      g.beginPath();
+      g.arc(lockX, lockY, rad, ang, ang + span);
+      g.stroke();
+    }
+
+    // Crackling lightning bolts bridging P1 <-> P2 + pre-break flares tinted by leader
+    g.globalAlpha = 0.88;
+    for (let b = 0; b < 3; b++) {
+      g.strokeStyle = b === 0 ? leadCol : b === 1 ? "#fde047" : "#ffffff";
+      g.lineWidth = b === 0 ? 3.2 : 1.6;
+      g.beginPath();
+      g.moveTo(p1.x, p1.y);
+      for (let st = 1; st <= 4; st++) {
+        const f = st / 5;
+        const j = Math.sin(now * 0.075 + st * 2.3 + b * 1.9) * (12 + 9 * u);
+        g.lineTo(lerp(p1.x, p2.x, f) + Math.cos(perp) * j, lerp(p1.y, p2.y, f) + Math.sin(perp) * j);
+      }
+      g.lineTo(p2.x, p2.y);
+      g.stroke();
+    }
+
+    if (u > 0.68) {
+      const surge = (u - 0.68) / 0.32;
+      g.globalAlpha = 0.55 + 0.4 * surge;
+      for (let s = 0; s < 4; s++) {
+        const sa = now * 0.02 + s * (Math.PI * 0.5);
+        const sLen = 48 + 38 * surge + Math.sin(now * 0.09 + s) * 12;
+        g.strokeStyle = s % 2 === 0 ? leadCol : "#ffffff";
+        g.lineWidth = 2.4;
+        g.beginPath();
+        g.moveTo(lockX, lockY);
+        g.lineTo(lockX + Math.cos(sa) * sLen * 0.55 + Math.sin(sa) * 7, lockY + Math.sin(sa) * sLen * 0.55 - Math.cos(sa) * 7);
+        g.lineTo(lockX + Math.cos(sa) * sLen, lockY + Math.sin(sa) * sLen);
+        g.stroke();
+      }
+    }
+
+    // Anime 4-point star flare core at lock midpoint (aura shifts to dominant fighter)
+    const flare = 15 + 11 * u + Math.sin(now * 0.075) * 5;
+    const starR = flare * (1.7 + 0.5 * u);
+    g.save();
+    g.translate(lockX, lockY);
+    g.rotate(perp);
+    g.globalAlpha = 0.94;
+    g.fillStyle = decisive ? leadCol : "#fde047";
+    g.beginPath();
+    for (let p = 0; p < 8; p++) {
+      const a = (p * Math.PI) / 4;
+      const rr = p % 2 === 0 ? starR : flare * 0.55;
+      if (p === 0) g.moveTo(Math.cos(a) * rr, Math.sin(a) * rr);
+      else g.lineTo(Math.cos(a) * rr, Math.sin(a) * rr);
+    }
+    g.closePath();
+    g.fill();
+
+    g.beginPath();
+    g.arc(0, 0, flare, 0, TWO_PI);
+    g.fillStyle = "#ffffff";
+    g.fill();
+    g.lineWidth = 3.2;
+    g.strokeStyle = isLight && !useGlow ? "#0f172a" : leadCol;
+    g.stroke();
+    g.restore();
+
+    g.restore();
+  }
+
+  // Clear Clash HUD panel showing who is winning, live % share, 50% center notch & surge bar.
+  function drawClashHud(g, cl, cp1, cp2, W, H) {
+    if (!cp1 || !cp2) return;
+    const lockX = (cp1.x + cp2.x) * 0.5;
+    const lockY = (cp1.y + cp2.y) * 0.5;
+    const tagX = clamp(lockX, WALL_PAD + 118, W - WALL_PAD - 118);
+    const tagY = clamp(lockY > 185 ? lockY - 108 : lockY + 108, WALL_PAD + 34, H - WALL_PAD - 34);
+
+    const isAct1 = cl.timer < 0.35;
+    const u = isAct1 ? 0 : clamp((cl.timer - 0.35) / 1.50, 0, 1);
+    const bal = isAct1 ? 0.5 : clamp(0.5 + cl.balance * 0.46, 0.08, 0.92);
+    const p1Pct = Math.round(bal * 100);
+    const p2Pct = 100 - p1Pct;
+    const even = isAct1 || Math.abs(cl.balance) < 0.06;
+    const p1Leads = cl.balance >= 0;
+    const leader = p1Leads ? cp1 : cp2;
+    const accentCol = even ? "#fde047" : leader.color;
+
+    let statusText = "⚡ CLASH ENGAGED";
+    if (!isAct1) {
+      if (even) statusText = "⚡ BLADE STORM • EVEN";
+      else if (u > 0.56 && Math.abs(cl.balance) >= 0.24) statusText = `⚡ ${leader.name} OVERPOWERING!`;
+      else statusText = p1Leads ? `◀ ${leader.name} LEADING` : `${leader.name} LEADING ▶`;
+    }
+
+    const panelW = 220;
+    const panelH = 44;
+    const barW = 200;
+    const barH = 9;
+    const barX = -barW * 0.5;
+    const barY = 8;
+    const splitW = barW * bal;
+
+    g.save();
+    g.translate(tagX, tagY);
+
+    // Backing panel
+    g.fillStyle = "rgba(6, 10, 22, 0.94)";
+    g.fillRect(-panelW * 0.5, -24, panelW, panelH);
+    g.strokeStyle = accentCol;
+    g.lineWidth = 1.6;
+    g.strokeRect(-panelW * 0.5, -24, panelW, panelH);
+
+    // Status headline
+    g.fillStyle = accentCol;
+    g.font = "900 10px 'Segoe UI', sans-serif";
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.fillText(statusText, 0, -14.5);
+
+    // Fighter names & live percentage share
+    g.font = "900 9.5px 'Segoe UI', sans-serif";
+    g.textAlign = "left";
+    g.globalAlpha = even || p1Leads ? 1 : 0.55;
+    g.fillStyle = cp1.color;
+    g.fillText(`${cp1.name} ${p1Pct}%`, barX, -2.5);
+
+    g.textAlign = "right";
+    g.globalAlpha = even || !p1Leads ? 1 : 0.55;
+    g.fillStyle = cp2.color;
+    g.fillText(`${p2Pct}% ${cp2.name}`, barX + barW, -2.5);
+    g.globalAlpha = 1;
+
+    // Split Tug-of-War meter bar
+    g.fillStyle = "#020617";
+    g.fillRect(barX - 1, barY - 1, barW + 2, barH + 2);
+
+    // Left (P1) fill
+    g.globalAlpha = even || p1Leads ? 1 : 0.36;
+    g.fillStyle = cp1.color;
+    g.fillRect(barX, barY, splitW, barH);
+    if (p1Leads && !even) {
+      g.fillStyle = "rgba(255, 255, 255, 0.35)";
+      g.fillRect(barX, barY, splitW, 2.5);
+    }
+
+    // Right (P2) fill
+    g.globalAlpha = even || !p1Leads ? 1 : 0.36;
+    g.fillStyle = cp2.color;
+    g.fillRect(barX + splitW, barY, barW - splitW, barH);
+    if (!p1Leads && !even) {
+      g.fillStyle = "rgba(255, 255, 255, 0.35)";
+      g.fillRect(barX + splitW, barY, barW - splitW, 2.5);
+    }
+    g.globalAlpha = 1;
+
+    // Fixed 50% center benchmark notches (top & bottom)
+    g.fillStyle = "#fde047";
+    g.fillRect(-1, barY - 2, 2, 3);
+    g.fillRect(-1, barY + barH - 1, 2, 3);
+
+    // Moving clash divider needle
+    const curX = barX + splitW;
+    g.fillStyle = "#ffffff";
+    g.fillRect(curX - 1.5, barY - 2.5, 3, barH + 5);
+
+    g.restore();
+  }
+
   function render() {
     const W = ARENA_SIZE;
     const H = ARENA_SIZE;
@@ -4443,7 +5636,7 @@
         if (state.domain.clash) {
           renderDomainHalf(state.domain.p1Id, 0, W * 0.5, H, isLight);
           renderDomainHalf(state.domain.p2Id, W * 0.5, W * 0.5, H, isLight);
-          drawDomainClashSeam(ctx, W, H, state.fighters[0], state.fighters[1]);
+          drawDomainClashSeam(ctx, W, H, state.fighters[state.domain.owner1] || state.fighters[0], state.fighters[state.domain.owner2] || state.fighters[1]);
         } else {
           renderDomainHalf(state.domain.p1Id || state.domain.p2Id, 0, W, H, isLight);
         }
@@ -4623,84 +5816,9 @@
       ctx.restore();
     }
 
-    // In-Place Blade Storm Clash! (Tug-of-war balance ring + crackling electric bridge)
+    // In-Place Blade Storm Clash! (Magnetic Convergence, Pressure Domes, Blade Storm & Star Flare)
     if (state.clash.active) {
-      const [p1, p2] = state.fighters;
-      const cl = state.clash;
-      const lockX = (p1.x + p2.x) * 0.5;
-      const lockY = (p1.y + p2.y) * 0.5;
-      const flare = 20 + Math.sin(now * 0.055) * 6;
-      const perp = cl.axisAng + Math.PI * 0.5;
-
-      ctx.save();
-      if (useGlow) ctx.globalCompositeOperation = "lighter";
-
-      // Tug-of-war balance arc around the lock zone
-      const balFrac = clamp(0.5 + cl.balance * 0.45, 0.1, 0.9);
-      const splitAng = cl.axisAng + (balFrac - 0.5) * Math.PI * 1.4;
-      ctx.lineWidth = 4.2;
-      ctx.globalAlpha = 0.72;
-      ctx.strokeStyle = p1.color;
-      ctx.beginPath();
-      ctx.arc(lockX, lockY, 64, cl.axisAng - Math.PI * 0.5, splitAng);
-      ctx.stroke();
-      ctx.strokeStyle = p2.color;
-      ctx.beginPath();
-      ctx.arc(lockX, lockY, 64, splitAng, cl.axisAng + Math.PI * 1.5);
-      ctx.stroke();
-
-      for (let rIdx = 0; rIdx < 2; rIdx++) {
-        ctx.beginPath();
-        ctx.arc(lockX, lockY, 34 + rIdx * 18 + Math.sin(now * 0.03 + rIdx) * 4, 0, TWO_PI);
-        ctx.strokeStyle = rIdx === 0 ? p1.color : p2.color;
-        ctx.globalAlpha = 0.48;
-        ctx.lineWidth = 2.6;
-        ctx.setLineDash([12, 8]);
-        ctx.lineDashOffset = (rIdx === 0 ? 1 : -1) * now * 0.14;
-        ctx.stroke();
-      }
-      ctx.setLineDash([]);
-
-      // Crackling energy bolts bridging between P1 & P2
-      ctx.globalAlpha = 0.85;
-      for (let b = 0; b < 2; b++) {
-        ctx.strokeStyle = b === 0 ? "#fde047" : "#ffffff";
-        ctx.lineWidth = b === 0 ? 2.8 : 1.4;
-        ctx.beginPath();
-        ctx.moveTo(p1.x, p1.y);
-        for (let st = 1; st <= 4; st++) {
-          const f = st / 5;
-          const j = Math.sin(now * 0.06 + st * 2.1 + b * 1.7) * 14;
-          ctx.lineTo(lerp(p1.x, p2.x, f) + Math.cos(perp) * j, lerp(p1.y, p2.y, f) + Math.sin(perp) * j);
-        }
-        ctx.lineTo(p2.x, p2.y);
-        ctx.stroke();
-      }
-
-      ctx.globalAlpha = 0.92;
-      for (let k = -1; k <= 1; k += 2) {
-        const arcA = perp + k * 0.36 + Math.sin(now * 0.04) * 0.14;
-        const reachArc = 46 + Math.sin(now * 0.06 + k) * 10;
-        ctx.strokeStyle = k < 0 ? p1.color : p2.color;
-        ctx.lineWidth = 7.5;
-        ctx.lineCap = "round";
-        ctx.beginPath();
-        ctx.moveTo(lockX - Math.cos(arcA) * reachArc, lockY - Math.sin(arcA) * reachArc);
-        ctx.lineTo(lockX + Math.cos(arcA) * reachArc, lockY + Math.sin(arcA) * reachArc);
-        ctx.stroke();
-        ctx.strokeStyle = "#ffffff";
-        ctx.lineWidth = 2.6;
-        ctx.stroke();
-      }
-
-      ctx.beginPath();
-      ctx.arc(lockX, lockY, flare, 0, TWO_PI);
-      ctx.fillStyle = "#ffffff";
-      ctx.fill();
-      ctx.lineWidth = 3.8;
-      ctx.strokeStyle = "#fde047";
-      ctx.stroke();
-      ctx.restore();
+      drawBladeStormClash(ctx, state.clash, state.fighters[state.clash.p1Idx] || state.fighters[0], state.fighters[state.clash.p2Idx] || state.fighters[1], now, useGlow, isLight);
     }
 
     // Ripples & Double-Ring Shockwaves & Beams
@@ -4798,8 +5916,8 @@
         drawAfterimageGhost(ctx, { ...f, x: f.x - 5, y: f.y - 2, color: "#38bdf8", alpha: 0.48, life: 1, maxLife: 1 }, false);
         drawAfterimageGhost(ctx, { ...f, x: f.x + 5, y: f.y + 2, color: "#f43f5e", alpha: 0.48, life: 1, maxLife: 1 }, false);
       }
-      // AETHER's iris keeps its eye on the opponent (render-only field).
-      const foe = state.fighters.find((o) => o !== f && o.alive);
+      // AETHER's iris keeps its eye on the nearest alive opponent (render-only field).
+      const foe = nearestEnemy(f);
       if (foe) f.lookAng = Math.atan2(foe.y - f.y, foe.x - f.x);
       drawCoreFighter(ctx, f, isLight && !isImpactFrame);
       drawSkillPips(ctx, f);
@@ -4807,7 +5925,7 @@
 
       // Fighter Name + HP Label cleanly outlined beneath Core
       ctx.save();
-      ctx.font = "900 11px 'Segoe UI', sans-serif";
+      ctx.font = state.fighters.length >= 7 ? "900 9.5px 'Segoe UI', sans-serif" : "900 11px 'Segoe UI', sans-serif";
       ctx.textAlign = "center";
       ctx.lineJoin = "round";
       ctx.lineWidth = 3;
@@ -4868,10 +5986,10 @@
       for (const im of state.impacts) {
         const lr = clamp(im.life / im.maxLife, 0, 1);
         const t = 1 - lr;
-        const rOut = im.radius * (0.48 + 0.72 * t);
-        const rCore = Math.max(4, im.radius * 0.34 * lr);
-        const w = 3.6 * lr;
-        const r0 = rCore * 0.4;
+        const rOut = im.radius * (0.52 + 0.78 * t);
+        const rCore = Math.max(2.2, im.radius * 0.16 * lr);
+        const w = 2.6 * lr;
+        const r0 = rCore * 0.35;
         ctx.globalAlpha = Math.min(1, lr * 1.45);
         for (let pass = 0; pass < 2; pass++) {
           ctx.beginPath();
@@ -4912,21 +6030,26 @@
       ctx.stroke();
       ctx.restore();
     }
-    for (const sh of state.shatterShards) {
-      const lr = clamp(sh.life / sh.maxLife, 0, 1);
+    if (state.shatterShards.length) {
       ctx.save();
-      ctx.globalAlpha = clamp(lr * 1.35, 0, 1);
-      ctx.translate(sh.x, sh.y);
-      ctx.rotate(sh.rot);
-      ctx.fillStyle = sh.color;
-      ctx.strokeStyle = sh.stroke;
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(sh.pts[0].x, sh.pts[0].y);
-      for (let k = 1; k < sh.pts.length; k++) ctx.lineTo(sh.pts[k].x, sh.pts[k].y);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
+      if (useGlow) ctx.globalCompositeOperation = "lighter";
+      for (const sh of state.shatterShards) {
+        const lr = clamp(sh.life / sh.maxLife, 0, 1);
+        ctx.save();
+        ctx.globalAlpha = clamp(lr * 1.25, 0, 1);
+        ctx.translate(sh.x, sh.y);
+        ctx.rotate(sh.rot);
+        ctx.fillStyle = sh.color;
+        ctx.strokeStyle = isLight && sh.color === "#ffffff" ? "#0f172a" : sh.stroke;
+        ctx.lineWidth = 0.85;
+        ctx.beginPath();
+        ctx.moveTo(sh.pts[0].x, sh.pts[0].y);
+        for (let k = 1; k < sh.pts.length; k++) ctx.lineTo(sh.pts[k].x, sh.pts[k].y);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
       ctx.restore();
     }
 
@@ -4991,27 +6114,9 @@
       ctx.restore();
     }
 
-    // Blade Storm Clash Tag rendered cleanly above spinning weapons & cores
+    // Blade Storm Clash Banner + Live Tug-of-War Power Bar rendered cleanly above Clash
     if (state.clash.active) {
-      const [cp1, cp2] = state.fighters;
-      if (cp1 && cp2) {
-        const lockX = (cp1.x + cp2.x) * 0.5;
-        const lockY = (cp1.y + cp2.y) * 0.5;
-        const tagX = clamp(lockX, 92, W - 92);
-        const tagY = clamp(lockY > 165 ? lockY - 94 : lockY + 94, 54, H - 44);
-        ctx.save();
-        ctx.fillStyle = "rgba(15, 23, 42, 0.94)";
-        ctx.fillRect(tagX - 80, tagY - 12, 160, 24);
-        ctx.strokeStyle = "#fde047";
-        ctx.lineWidth = 1.6;
-        ctx.strokeRect(tagX - 80, tagY - 12, 160, 24);
-        ctx.fillStyle = "#fde047";
-        ctx.font = "900 10.5px 'Segoe UI', sans-serif";
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillText("BLADE STORM CLASH!", tagX, tagY);
-        ctx.restore();
-      }
+      drawClashHud(ctx, state.clash, state.fighters[state.clash.p1Idx] || state.fighters[0], state.fighters[state.clash.p2Idx] || state.fighters[1], W, H);
     }
 
     // Shrinking Hazard Wall Boundary (rendered inside world transform when shrunk)
@@ -5061,8 +6166,16 @@
         const age = (state.koDuration || 2) - state.koTimer;
         const koStr = clamp(1 - age / 1.5, 0, 1);
         if (koStr > sStr) { sStr = koStr; sCol = "#ffffff"; sX = state.koFocus.x; sY = state.koFocus.y; }
-      } else if (state.clash.active && 0.55 > sStr) {
-        sStr = 0.55; sCol = "#ffffff"; sX = state.clash.midX; sY = state.clash.midY;
+      } else if (state.clash.active) {
+        const u = clamp((state.clash.timer - 0.35) / 1.50, 0, 1);
+        const clashStr = state.clash.timer < 0.35 ? 0.36 : 0.52 + 0.38 * u;
+        if (clashStr > sStr) {
+          const lead = state.fighters[state.clash.balance >= 0 ? state.clash.p1Idx : state.clash.p2Idx];
+          sStr = clashStr;
+          sCol = u > 0.68 && lead ? lead.color : "#ffffff";
+          sX = state.clash.midX;
+          sY = state.clash.midY;
+        }
       }
       if (sStr > 0) {
         drawRadialSpeedLines(ctx, sX, sY, sStr, isLight && sCol === "#ffffff" ? "#0f172a" : sCol, 520, 130, 100);
@@ -5082,21 +6195,22 @@
     }
     ctx.restore();
 
-    if (state.wallFlash > 0 && useGlow) {
+    if (state.wallFlash > 0) {
+      const wRgb = hexToRgb(state.wallFlashCol || "#38bdf8").join(",");
       ctx.save();
-      ctx.globalCompositeOperation = "lighter";
-      ctx.strokeStyle = `rgba(253, 224, 71, ${(state.wallFlash * 0.45).toFixed(3)})`;
-      ctx.lineWidth = 10;
-      ctx.strokeRect(WALL_PAD + 2, WALL_PAD + 2, W - WALL_PAD * 2 - 4, H - WALL_PAD * 2 - 4);
+      if (useGlow) ctx.globalCompositeOperation = "lighter";
+      ctx.strokeStyle = `rgba(${wRgb}, ${(clamp(state.wallFlash * 2.2, 0, 0.55)).toFixed(3)})`;
+      ctx.lineWidth = 5.5;
+      ctx.strokeRect(WALL_PAD + 1, WALL_PAD + 1, W - WALL_PAD * 2 - 2, H - WALL_PAD * 2 - 2);
       ctx.restore();
     }
 
-    ctx.strokeStyle = state.wallFlash > 0 ? "#fde047" : pad > WALL_PAD + 1 ? "#ef4444" : isLight ? "#0f172a" : "#38bdf8";
+    ctx.strokeStyle = state.wallFlash > 0.08 ? (state.wallFlashCol || "#38bdf8") : pad > WALL_PAD + 1 ? "#ef4444" : isLight ? "#0f172a" : "#38bdf8";
     ctx.lineWidth = 3.5;
     ctx.strokeRect(WALL_PAD, WALL_PAD, W - WALL_PAD * 2, H - WALL_PAD * 2);
 
     // Subtle Arena Corner Tech Brackets
-    ctx.strokeStyle = state.wallFlash > 0 ? "#fde047" : isLight ? "rgba(15,23,42,0.45)" : "rgba(148,163,184,0.45)";
+    ctx.strokeStyle = state.wallFlash > 0.08 ? (state.wallFlashCol || "#38bdf8") : isLight ? "rgba(15,23,42,0.45)" : "rgba(148,163,184,0.45)";
     ctx.lineWidth = 2;
     const bLen = 14;
     const bIn = WALL_PAD + 7;
@@ -5112,10 +6226,10 @@
     for (const f of state.fighters) {
       if (!f.alive || f.comboCount < 4) continue;
       ctx.save();
-      const bx = f.slot === 0 ? 86 : W - 86;
-      const by = 68;
+      const bx = f.slot % 2 === 0 ? 86 : W - 86;
+      const by = Math.min(H - 60, 68 + Math.floor(f.slot / 2) * 26);
       ctx.translate(bx, by);
-      ctx.rotate(f.slot === 0 ? -0.07 : 0.07);
+      ctx.rotate(f.slot % 2 === 0 ? -0.07 : 0.07);
       ctx.fillStyle = "rgba(15, 23, 42, 0.92)";
       ctx.fillRect(-58, -11, 116, 22);
       ctx.strokeStyle = f.color;
@@ -5166,7 +6280,7 @@
 
         // The cores are frozen until the dash, so give them a render-only heartbeat.
         const beat = (animNow() % 600) / 600;
-        for (const f of [ip1, ip2]) {
+        for (const f of state.fighters) {
           ctx.beginPath();
           ctx.arc(f.x, f.y, f.radius + 6 + 16 * beat, 0, TWO_PI);
           ctx.strokeStyle = f.color;
@@ -5355,6 +6469,9 @@
   function buildScoreCards() {
     if (HEADLESS || !ui.duelCards || !ui.hpTugBar) return;
     ui.duelCards.innerHTML = "";
+    const count = state.fighters.length;
+    ui.duelCards.classList.toggle("is-multi", count > 2);
+    ui.duelCards.classList.toggle("is-dense", count >= 7);
     state.hudNodes = [];
 
     state.fighters.forEach((f, idx) => {
@@ -5443,52 +6560,55 @@
   function updateHud() {
     if (HEADLESS) return;
     trackLeadSwing();
-    const totals = state.fighters.map(remainingHp);
-    const sum = totals.reduce((a, b) => a + b, 0);
-    state.tugNodes.forEach(({ seg, pctEl }, i) => {
-      const pct = sum > 0 ? (totals[i] / sum) * 100 : 50;
-      seg.classList.toggle("is-empty", pct <= 0);
-      seg.style.width = `${pct}%`;
-      if (pct >= 14) {
-        pctEl.style.display = "";
-        pctEl.textContent = `${Math.round(pct)}%`;
-      } else {
-        pctEl.style.display = "none";
-      }
-    });
-
-    state.fighters.forEach((f, i) => {
-      const n = state.hudNodes[i];
-      if (!n) return;
-      const pct = clamp((f.hp / f.maxHp) * 100, 0, 100);
-      n.card.classList.toggle("dead", !f.alive);
-      n.card.classList.toggle("overdrive", f.overdriveTimer > 0);
-      n.card.classList.toggle("picked", state.pickedSide === i);
-      if (n.secretLine) n.secretLine.classList.toggle("is-awake", f.phaseStage >= 3 || f.overdriveTimer > 0);
-      n.stage.textContent = String(f.phaseStage);
-      n.hpBig.textContent = f.alive ? Math.ceil(f.hp) : "KO";
-      if (n.hpMax) n.hpMax.textContent = `/ ${f.maxHp} HP`;
-      n.fill.style.width = `${pct}%`;
-      n.trail.style.width = `${pct}%`;
-      n.tens.style.width = `${clamp(f.tension, 0, 100)}%`;
-      n.dmg.textContent = `DMG: ${Math.round(f.damageDealt)}`;
-      n.scaleMini.textContent = formatCondTracker(f);
-      n.phaseLabel.textContent = `${f.phasesLeft}/${f.totalPhases} Phases`;
-
-      // Toggle only changed .phase-pip classes (preserves CSS transition & avoids DOM thrashing!)
-      if (n.pipEls && n.lastPhasesLeft !== f.phasesLeft) {
-        n.lastPhasesLeft = f.phasesLeft;
-        for (let p = 0; p < n.pipEls.length; p++) {
-          n.pipEls[p].classList.toggle("broken", p >= f.phasesLeft);
+    if (!state.clipMode) {
+      const totals = state.fighters.map(remainingHp);
+      const sum = totals.reduce((a, b) => a + b, 0);
+      state.tugNodes.forEach(({ seg, pctEl }, i) => {
+        const pct = sum > 0 ? (totals[i] / sum) * 100 : 100 / Math.max(1, state.tugNodes.length);
+        seg.classList.toggle("is-empty", pct <= 0);
+        seg.style.width = `${pct}%`;
+        const minPctLabel = state.fighters.length >= 7 ? 11 : state.fighters.length > 2 ? 12 : 14;
+        if (pct >= minPctLabel) {
+          pctEl.style.display = "";
+          pctEl.textContent = `${Math.round(pct)}%`;
+        } else {
+          pctEl.style.display = "none";
         }
-      }
+      });
 
-      n.buff.className = `f-buff-pill ${f.overdriveTimer > 0 || f.overcharged ? "rage" : ""}`;
-      if (!f.alive) n.buff.textContent = "KO";
-      else if (f.overdriveTimer > 0) n.buff.textContent = `OVERDRIVE ${f.overdriveTimer.toFixed(1)}s`;
-      else if (f.overcharged) n.buff.textContent = "CLASH READY!";
-      else n.buff.textContent = `${Math.round(f.tension)}% TENS`;
-    });
+      state.fighters.forEach((f, i) => {
+        const n = state.hudNodes[i];
+        if (!n) return;
+        const pct = clamp((f.hp / f.maxHp) * 100, 0, 100);
+        n.card.classList.toggle("dead", !f.alive);
+        n.card.classList.toggle("overdrive", f.overdriveTimer > 0);
+        n.card.classList.toggle("picked", state.pickedSide === i);
+        if (n.secretLine) n.secretLine.classList.toggle("is-awake", f.phaseStage >= 3 || f.overdriveTimer > 0);
+        n.stage.textContent = String(f.phaseStage);
+        n.hpBig.textContent = f.alive ? Math.ceil(f.hp) : "KO";
+        if (n.hpMax) n.hpMax.textContent = `/ ${f.maxHp} HP`;
+        n.fill.style.width = `${pct}%`;
+        n.trail.style.width = `${pct}%`;
+        n.tens.style.width = `${clamp(f.tension, 0, 100)}%`;
+        n.dmg.textContent = state.fighters.length > 2 ? `DMG: ${Math.round(f.damageDealt)} · KO ${f.kills || 0}` : `DMG: ${Math.round(f.damageDealt)}`;
+        n.scaleMini.textContent = formatCondTracker(f);
+        n.phaseLabel.textContent = `${f.phasesLeft}/${f.totalPhases} Phases`;
+
+        // Toggle only changed .phase-pip classes (preserves CSS transition & avoids DOM thrashing!)
+        if (n.pipEls && n.lastPhasesLeft !== f.phasesLeft) {
+          n.lastPhasesLeft = f.phasesLeft;
+          for (let p = 0; p < n.pipEls.length; p++) {
+            n.pipEls[p].classList.toggle("broken", p >= f.phasesLeft);
+          }
+        }
+
+        n.buff.className = `f-buff-pill ${f.overdriveTimer > 0 || f.overcharged ? "rage" : ""}`;
+        if (!f.alive) n.buff.textContent = "KO";
+        else if (f.overdriveTimer > 0) n.buff.textContent = `OVERDRIVE ${f.overdriveTimer.toFixed(1)}s`;
+        else if (f.overcharged) n.buff.textContent = "CLASH READY!";
+        else n.buff.textContent = `${Math.round(f.tension)}% TENS`;
+      });
+    }
 
     if (ui.predictPill) {
       const show = persistentStats.predictTotal > 0;
@@ -5497,7 +6617,74 @@
     }
   }
 
+  function syncRoyaleControls() {
+    const inRoyale = state.mode === "royale" || (state.mode === "custom" && (state.custom.fighterCount || 2) > 2);
+    if (ui.royaleBar) ui.royaleBar.classList.toggle("hidden", state.mode !== "royale");
+    if (ui.duelPickerBox) ui.duelPickerBox.classList.toggle("hidden", inRoyale);
+    if (ui.royaleRosterBox) ui.royaleRosterBox.classList.toggle("hidden", !inRoyale);
+    const titleEl = document.getElementById("readyTitle");
+    if (titleEl) {
+      titleEl.textContent = inRoyale
+        ? `${state.fighters.length}P Free-For-All Battle Royale`
+        : "1v1 Multi-Phase Force Duel";
+    }
+    if (ui.royaleSizeGroup) {
+      ui.royaleSizeGroup.querySelectorAll(".seg-btn").forEach((b) => {
+        b.classList.toggle("active", Number(b.dataset.count) === state.royaleCount);
+      });
+    }
+    if (ui.royaleCountInput) ui.royaleCountInput.value = String(state.royaleCount);
+  }
+
+  function setRoyaleCount(n) {
+    state.royaleCount = clamp(Math.round(Number(n) || 4), 3, 16);
+    if (state.mode !== "royale") {
+      state.mode = "royale";
+      state.leagueEp = null;
+      syncModeButtons();
+    }
+    syncRoyaleControls();
+    resetMatch(false);
+    buildMatchupUI();
+  }
+
+  function shuffleRoyaleLineup() {
+    const arr = ARCHETYPES.map((_, i) => i);
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+    state.royaleOrder = arr;
+    resetMatch(false);
+    buildMatchupUI();
+  }
+
   function buildMatchupUI() {
+    syncRoyaleControls();
+    const inRoyale = state.mode === "royale" || (state.mode === "custom" && (state.custom.fighterCount || 2) > 2);
+    if (ui.royaleLineupPills && inRoyale) {
+      ui.royaleLineupPills.innerHTML = "";
+      state.fighters.forEach((f, idx) => {
+        const picked = state.pickedSide === idx;
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = `royale-chip ${picked ? "is-picked" : ""}`;
+        chip.style.setProperty("--f-color", f.color);
+        chip.title = `Predict ${f.name} as Royale Winner`;
+        chip.innerHTML = `
+          <span class="royale-chip-dot" style="background:${f.color}"></span>
+          <span class="royale-chip-name">#${idx + 1} ${escapeHtml(f.name)}</span>
+          <span class="royale-chip-pick">${picked ? "★" : "☆"}</span>
+        `;
+        chip.addEventListener("click", () => {
+          sound.playUiClick();
+          state.pickedSide = state.pickedSide === idx ? null : idx;
+          buildMatchupUI();
+          updateHud();
+        });
+        ui.royaleLineupPills.appendChild(chip);
+      });
+    }
     if (ui.duelP1Pills && ui.duelP2Pills) {
       const fill = (cont, slot) => {
         cont.innerHTML = "";
@@ -5561,6 +6748,13 @@
           </div>
         `;
         item.addEventListener("click", () => {
+          if (state.mode === "royale") {
+            const cur = state.royaleOrder.filter((x) => x !== idx);
+            state.royaleOrder = [idx, ...cur];
+            resetMatch(false);
+            buildMatchupUI();
+            return;
+          }
           state.duelPair[0] = idx;
           if (state.mode === "league") {
             state.mode = "standard";
@@ -5581,6 +6775,7 @@
     return {
       p1: sanitizeFighterConfig(raw.p1, def.p1),
       p2: sanitizeFighterConfig(raw.p2, def.p2),
+      fighterCount: clamp(parseInt(raw.fighterCount ?? def.fighterCount, 10) || 2, 2, 16),
       speedMul: clamp(parseFloat(raw.speedMul ?? def.speedMul) || 1, 0.75, 1.45),
       ultMul: clamp(parseFloat(raw.ultMul ?? def.ultMul) || 1, 0.5, 2.5),
       critRate: clamp(parseInt(raw.critRate ?? def.critRate, 10) || 12, 5, 35),
@@ -5634,6 +6829,11 @@
     if (ui.valUltMul) ui.valUltMul.textContent = `${Number(c.ultMul).toFixed(2)}×`;
     if (ui.cCritRate) ui.cCritRate.value = String(c.critRate);
     if (ui.valCritRate) ui.valCritRate.textContent = `${c.critRate}%`;
+    if (ui.cFighterCount) ui.cFighterCount.value = String(c.fighterCount || 2);
+    if (ui.valFighterCount) {
+      const fc = c.fighterCount || 2;
+      ui.valFighterCount.textContent = fc <= 2 ? "2 Fighters (1v1)" : `${fc} Fighters (Royale)`;
+    }
   }
 
   function readCustomFromInputs() {
@@ -5659,6 +6859,7 @@
       speedMul: ui.cSpeedMul?.value,
       ultMul: ui.cUltMul?.value,
       critRate: ui.cCritRate?.value,
+      fighterCount: ui.cFighterCount?.value,
     });
   }
 
@@ -5673,7 +6874,9 @@
     if (ui.introLeagueView) ui.introLeagueView.classList.toggle("hidden", tab !== "league");
     if (tab === "custom") syncCustomEditorFields();
     if (tab === "history") renderHistoryPanel();
-    if (tab === "league") renderLeaguePanel();
+    if (tab === "league") {
+      if (!((!state.running || state.finished) && enterLeagueMode(false))) renderLeaguePanel();
+    }
   }
 
   function renderHistoryPanel() {
@@ -5741,9 +6944,9 @@
     }
     persistentStats.history.unshift({
       winner: champ.name,
-      loser: loser.name,
+      loser: state.fighters.length > 2 ? `${state.fighters.length} Fighters` : loser.name,
       color: champ.color,
-      mode: state.mode,
+      mode: state.fighters.length > 2 ? `${state.fighters.length}P ${state.mode === "custom" ? "Custom" : "Royale"}` : state.mode,
       time: timeStr,
     });
     if (persistentStats.history.length > 12) persistentStats.history.length = 12;
@@ -5838,14 +7041,20 @@
       `;
     }
     if (ui.winnerBreakdown) {
-      ui.winnerBreakdown.innerHTML = state.fighters.map((f) => `
+      const ranked = [...state.fighters].sort((a, b) => {
+        if (a.alive !== b.alive) return a.alive ? -1 : 1;
+        if (a.eliminatedOrder !== b.eliminatedOrder) return (b.eliminatedOrder || 0) - (a.eliminatedOrder || 0);
+        return b.damageDealt - a.damageDealt;
+      });
+      ui.winnerBreakdown.innerHTML = ranked.map((f, rank) => `
         <div class="wb-row">
-          <span><strong style="color:${safeColor(f.color)}">${escapeHtml(f.name)}</strong> (${f.kit.skillName})</span>
-          <span>DMG ${Math.round(f.damageDealt)} • Heal ${Math.round(f.healedTotal)} • Crits ${f.critsLanded}</span>
+          <span>${state.fighters.length > 2 ? `#${rank + 1} ` : ""}<strong style="color:${safeColor(f.color)}">${escapeHtml(f.name)}</strong> (${f.kit.skillName})</span>
+          <span>DMG ${Math.round(f.damageDealt)} • ${state.fighters.length > 2 ? `KOs ${f.kills || 0}` : `Heal ${Math.round(f.healedTotal)}`} • Crits ${f.critsLanded}</span>
         </div>
       `).join("");
     }
     if (ui.btnRematch) ui.btnRematch.textContent = leagueEp && nextLeagueIndex() >= 0 ? "▶ NEXT EPISODE" : "↻ REMATCH";
+    if (ui.btnWinRedoEp) ui.btnWinRedoEp.classList.toggle("hidden", !leagueEp);
     if (ui.winnerOverlay) ui.winnerOverlay.classList.remove("hidden");
     updateHud();
     syncTransport();
@@ -5860,6 +7069,7 @@
     if (ui.modeGroup) {
       ui.modeGroup.querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("active", b.dataset.mode === state.mode));
     }
+    syncRoyaleControls();
   }
 
   // --- Event Bindings ---
@@ -5867,11 +7077,9 @@
     btn.addEventListener("click", () => {
       if (state.scanning) return;
       if (btn.dataset.mode === "league") {
+        enterLeagueMode(true);
         setSetupOpen(true);
         switchSetupTab("league");
-        const cur = currentLeagueEpisode();
-        const next = nextLeagueIndex();
-        loadLeagueEpisode(cur && !cur.result ? state.leagueEp : next >= 0 ? next : league.episodes.length - 1);
         return;
       }
       state.mode = btn.dataset.mode;
@@ -5884,6 +7092,38 @@
       resetMatch(false);
       buildMatchupUI();
     });
+  });
+
+  ui.royaleSizeGroup?.querySelectorAll(".seg-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (state.scanning) return;
+      sound.playUiClick();
+      setRoyaleCount(btn.dataset.count);
+    });
+  });
+  ui.btnRoyaleMinus?.addEventListener("click", () => {
+    if (state.scanning) return;
+    sound.playUiClick();
+    setRoyaleCount(state.royaleCount - 1);
+  });
+  ui.btnRoyalePlus?.addEventListener("click", () => {
+    if (state.scanning) return;
+    sound.playUiClick();
+    setRoyaleCount(state.royaleCount + 1);
+  });
+  ui.royaleCountInput?.addEventListener("change", () => {
+    if (state.scanning) return;
+    setRoyaleCount(ui.royaleCountInput.value);
+  });
+  ui.btnShuffleRoyale?.addEventListener("click", () => {
+    if (state.scanning) return;
+    sound.playUiClick();
+    shuffleRoyaleLineup();
+  });
+  ui.btnSetupShuffleRoyale?.addEventListener("click", () => {
+    if (state.scanning) return;
+    sound.playUiClick();
+    shuffleRoyaleLineup();
   });
 
   ui.speedGroup?.querySelectorAll(".seg-btn").forEach((btn) => {
@@ -5908,13 +7148,14 @@
     if (oldSvg) oldSvg.outerHTML = svg;
   });
 
-  function toggleClipMode() {
+  function toggleClipMode(skipInitialRender = false) {
     state.clipMode = !state.clipMode;
     document.body.classList.toggle("clip-mode", state.clipMode);
     setToggleVisual(ui.btnClip, state.clipMode);
     forceHiDpiArena = state.clipMode;
     setupCanvas();
-    if (state.clipMode) {
+    if (!state.clipMode) updateHud();
+    if (state.clipMode && !skipInitialRender) {
       render();
       renderReel();
     }
@@ -6021,7 +7262,7 @@
   // The skill intro only exists in the Reels frame, so it only runs when that frame
   // is on screen or being recorded.
   function armPreroll(on) {
-    const show = Boolean(on) && !HEADLESS && state.skillIntro && (state.clipMode || recorderState.active);
+    const show = Boolean(on) && !HEADLESS && state.fighters.length === 2 && state.skillIntro && (state.clipMode || recorderState.active);
     state.preroll = { active: show, t: 0, dur: PREROLL_DUR, used: show };
   }
 
@@ -6067,6 +7308,85 @@
     return { lines: [String(text)], size: 20 };
   }
 
+  const prerollCardCache = new Map();
+
+  function getCachedIntroCard(f, slot, bodyless, rankLabel) {
+    const key = `${slot}:${bodyless ? 1 : 0}:${f.id}:${f.color}:${rankLabel}`;
+    const cached = prerollCardCache.get(key);
+    if (cached) return cached;
+    const { x, w, h } = PREROLL_CARD;
+    const cy = PREROLL_CARD.cy[slot];
+    const top = cy - h / 2;
+    const padX = 8;
+    const padTop = 24;
+    const off = document.createElement("canvas");
+    off.width = w + padX * 2;
+    off.height = h + padTop + 16;
+    const og = off.getContext("2d");
+    const portraitLeft = slot === 0;
+    const px = portraitLeft ? x + 150 : x + w - 150;
+
+    og.save();
+    og.translate(padX - x, padTop - top);
+
+    if (!bodyless) {
+      reelRoundRect(og, x, top, w, h, 26);
+      og.fillStyle = "rgba(2, 6, 23, 0.94)";
+      og.fill();
+      og.lineWidth = 5;
+      og.strokeStyle = f.color;
+      og.stroke();
+    }
+
+    const glow = og.createRadialGradient(px, cy, 10, px, cy, 150);
+    glow.addColorStop(0, `rgba(${f.rgb.join(",")}, 0.35)`);
+    glow.addColorStop(1, "rgba(2, 6, 23, 0)");
+    og.fillStyle = glow;
+    og.fillRect(px - 150, top + 6, 300, h - 12);
+
+    if (rankLabel) {
+      og.font = `900 24px ${REEL_FONT}`;
+      const pw = og.measureText(rankLabel).width + 36;
+      const pillX = x + w - pw - 24;
+      reelRoundRect(og, pillX, top - 18, pw, 36, 18);
+      og.fillStyle = f.color;
+      og.fill();
+      og.fillStyle = "#0f172a";
+      og.textAlign = "center";
+      og.textBaseline = "middle";
+      og.fillText(rankLabel, pillX + pw / 2, top);
+    }
+
+    const tx = portraitLeft ? x + 300 : x + 30;
+    const tw = w - 330;
+    reelText(og, f.name, tx, top + 40, reelFitSize(og, f.name, tw, 52), f.color, "left");
+    reelText(og, String(f.kit.title || "").toUpperCase(), tx, top + 80, 22, "#94a3b8", "left", 800);
+    const skill = skillTitle(f.kit);
+    reelText(og, skill, tx, top + 118, reelFitSize(og, skill, tw, 34), "#ffffff", "left");
+    const { lines, size } = wrapReelText(og, skillBlurb(f.kit), tw, 24, 2);
+    lines.forEach((ln, i) => reelText(og, ln, tx, top + 156 + i * (size + 3), size, "#f1f5f9", "left", 700));
+    const secBaseY = top + 156 + lines.length * (size + 3) + 12;
+    const badgeW = 92;
+    const badgeH = 24;
+    reelRoundRect(og, tx, secBaseY - badgeH * 0.5, badgeW, badgeH, 6);
+    og.fillStyle = "#fde047";
+    og.fill();
+    og.font = `900 15px ${REEL_FONT}`;
+    og.textAlign = "center";
+    og.textBaseline = "middle";
+    og.fillStyle = "#020617";
+    og.fillText("SECRET", tx + badgeW * 0.5, secBaseY + 1);
+    const secText = String(f.kit.secretShort || f.kit.awakeDesc || "");
+    const sec = wrapReelText(og, secText, tw - badgeW - 14, 22, 2, 700);
+    sec.lines.forEach((ln, i) => reelText(og, ln, tx + badgeW + 12, secBaseY + i * (sec.size + 3), sec.size, "#fef08a", "left", 800));
+    og.restore();
+
+    if (prerollCardCache.size > 24) prerollCardCache.clear();
+    const entry = { canvas: off, padX, padTop };
+    prerollCardCache.set(key, entry);
+    return entry;
+  }
+
   // `bodyless`: contents only, drawn inside the ribbon card's body while it morphs.
   function drawSkillIntroCard(g, f, slot, dx, alpha, bodyless = false) {
     const { x, w, h } = PREROLL_CARD;
@@ -6074,71 +7394,19 @@
     const top = cy - h / 2;
     const portraitLeft = slot === 0;
     const px = portraitLeft ? x + 150 : x + w - 150;
-    g.save();
-    g.globalAlpha = clamp(alpha, 0, 1);
-    g.translate(dx, 0);
-
-    if (!bodyless) {
-      reelRoundRect(g, x, top, w, h, 26);
-      g.fillStyle = "rgba(2, 6, 23, 0.94)";
-      g.fill();
-      g.lineWidth = 5;
-      g.strokeStyle = f.color;
-      g.stroke();
-    }
-
-    // The fighter itself, weapons turning, on a soft glow in its colour. It is drawn
-    // offscreen first because drawCoreFighter sets absolute opacities internally,
-    // which would ignore the card's fade.
-    const glow = g.createRadialGradient(px, cy, 10, px, cy, 150);
-    glow.addColorStop(0, `rgba(${f.rgb.join(",")}, 0.35)`);
-    glow.addColorStop(1, "rgba(2, 6, 23, 0)");
-    g.fillStyle = glow;
-    g.fillRect(px - 150, top + 6, 300, h - 12);
-    drawPortrait(g, f, px, cy, 1.6);
-
-    // League episodes: rank and record on the card's top edge.
+    let rankLabel = "";
     if (currentLeagueEpisode()) {
       const table = leagueTable();
       const pos = table.findIndex((r) => r.i === ARCHETYPES.indexOf(f.kit));
-      if (pos >= 0) {
-        const label = `#${pos + 1}  •  ${table[pos].w}-${table[pos].l}`;
-        g.font = `900 24px ${REEL_FONT}`;
-        const pw = g.measureText(label).width + 36;
-        const pillX = x + w - pw - 24; // top-right edge on both cards, clear of the names
-        reelRoundRect(g, pillX, top - 18, pw, 36, 18);
-        g.fillStyle = f.color;
-        g.fill();
-        g.fillStyle = "#0f172a";
-        g.textAlign = "center";
-        g.textBaseline = "middle";
-        g.fillText(label, pillX + pw / 2, top);
-      }
+      if (pos >= 0) rankLabel = `#${pos + 1}  •  ${table[pos].w}-${table[pos].l}`;
     }
 
-    // Name, title, skill name, active description & secret skill with balanced padding.
-    const tx = portraitLeft ? x + 300 : x + 30;
-    const tw = w - 330;
-    reelText(g, f.name, tx, top + 40, reelFitSize(g, f.name, tw, 52), f.color, "left");
-    reelText(g, String(f.kit.title || "").toUpperCase(), tx, top + 80, 22, "#94a3b8", "left", 800);
-    const skill = skillTitle(f.kit);
-    reelText(g, skill, tx, top + 118, reelFitSize(g, skill, tw, 34), "#ffffff", "left");
-    const { lines, size } = wrapReelText(g, skillBlurb(f.kit), tw, 24, 2);
-    lines.forEach((ln, i) => reelText(g, ln, tx, top + 156 + i * (size + 3), size, "#f1f5f9", "left", 700));
-    const secBaseY = top + 156 + lines.length * (size + 3) + 12;
-    const badgeW = 92;
-    const badgeH = 24;
-    reelRoundRect(g, tx, secBaseY - badgeH * 0.5, badgeW, badgeH, 6);
-    g.fillStyle = "#fde047";
-    g.fill();
-    g.font = `900 15px ${REEL_FONT}`;
-    g.textAlign = "center";
-    g.textBaseline = "middle";
-    g.fillStyle = "#020617";
-    g.fillText("SECRET", tx + badgeW * 0.5, secBaseY + 1);
-    const secText = String(f.kit.secretShort || f.kit.awakeDesc || "");
-    const sec = wrapReelText(g, secText, tw - badgeW - 14, 22, 2, 700);
-    sec.lines.forEach((ln, i) => reelText(g, ln, tx + badgeW + 12, secBaseY + i * (sec.size + 3), sec.size, "#fef08a", "left", 800));
+    const cached = getCachedIntroCard(f, slot, bodyless, rankLabel);
+    g.save();
+    g.globalAlpha = clamp(alpha, 0, 1);
+    g.translate(dx, 0);
+    g.drawImage(cached.canvas, x - cached.padX, top - cached.padTop);
+    drawPortrait(g, f, px, cy, 1.6);
     g.restore();
   }
 
@@ -6204,7 +7472,24 @@
     if (crossed(INTRO_CARD_LAND)) sound.playIntroCue("lock", 0);
   }
   const reelCanvas = document.getElementById("reelCanvas");
-  const reelCtx = reelCanvas ? reelCanvas.getContext("2d") : null;
+  const reelCtx = reelCanvas ? reelCanvas.getContext("2d", { alpha: false }) : null;
+  let reelBaseCanvas = null;
+
+  function getReelBaseCanvas() {
+    if (reelBaseCanvas) return reelBaseCanvas;
+    const c = document.createElement("canvas");
+    c.width = REEL_W;
+    c.height = REEL_H;
+    const g = c.getContext("2d", { alpha: false });
+    const bg = g.createLinearGradient(0, 0, 0, REEL_H);
+    bg.addColorStop(0, "#050913");
+    bg.addColorStop(0.5, "#0a1020");
+    bg.addColorStop(1, "#050913");
+    g.fillStyle = bg;
+    g.fillRect(0, 0, REEL_W, REEL_H);
+    reelBaseCanvas = c;
+    return c;
+  }
 
   function reelRoundRect(g, x, y, w, h, r) {
     const rr = Math.max(0, Math.min(r, w / 2, h / 2));
@@ -6248,12 +7533,22 @@
   // Biggest deficit (share of own total HP) each fighter recovered from; feeds the
   // COMEBACK tag on the winner card.
   function trackLeadSwing() {
-    const [a, b] = state.fighters;
-    if (!a || !b || state.finished) return;
-    const fa = remainingHp(a) / totalHpFor(a);
-    const fb = remainingHp(b) / totalHpFor(b);
-    state.leadSwing[0] = Math.max(state.leadSwing[0], fb - fa);
-    state.leadSwing[1] = Math.max(state.leadSwing[1], fa - fb);
+    if (state.finished || state.fighters.length < 2) return;
+    if (state.fighters.length === 2) {
+      const [a, b] = state.fighters;
+      const fa = remainingHp(a) / totalHpFor(a);
+      const fb = remainingHp(b) / totalHpFor(b);
+      state.leadSwing[0] = Math.max(state.leadSwing[0], fb - fa);
+      state.leadSwing[1] = Math.max(state.leadSwing[1], fa - fb);
+      return;
+    }
+    const shares = state.fighters.map((f) => (f.alive ? remainingHp(f) / totalHpFor(f) : 0));
+    state.fighters.forEach((f, idx) => {
+      if (!f.alive) return;
+      let maxOther = 0;
+      for (let j = 0; j < shares.length; j++) if (j !== idx && shares[j] > maxOther) maxOther = shares[j];
+      state.leadSwing[idx] = Math.max(state.leadSwing[idx] || 0, maxOther - shares[idx]);
+    });
   }
 
   function drawReelFighterHud(g, f, slot) {
@@ -6497,6 +7792,72 @@
   // Live numbers under each skill card (crits, heals, damage) plus the skill's
   // active + secret descriptions, so viewers clearly see both kits.
   const REEL_STATS = { top: 1484, h: 278 };
+  const statsPanelCache = new Map();
+
+  function getCachedStatsBackdrop(f, w, h, grey, isAwake) {
+    const key = `${f.id}:${f.color}:${w}x${h}:${grey ? 1 : 0}:${isAwake ? 1 : 0}`;
+    const hit = statsPanelCache.get(key);
+    if (hit) return hit;
+    const off = document.createElement("canvas");
+    off.width = w + 8;
+    off.height = h + 8;
+    const og = off.getContext("2d");
+    const ox = 4;
+    const oy = 4;
+
+    reelRoundRect(og, ox, oy, w, h, 18);
+    og.fillStyle = "rgba(2, 6, 23, 0.84)";
+    og.fill();
+    og.lineWidth = 2;
+    og.strokeStyle = grey ? "rgba(148, 163, 184, 0.35)" : `rgba(${f.rgb.join(",")}, 0.55)`;
+    og.stroke();
+
+    const colW = w / 3;
+    ["DMG", "CRIT", "HEAL"].forEach((label, i) => {
+      reelText(og, label, ox + colW * (i + 0.5), oy + 70, 18, "#94a3b8", "center", 800);
+    });
+
+    og.beginPath();
+    og.moveTo(ox + 22, oy + 90);
+    og.lineTo(ox + w - 22, oy + 90);
+    og.lineWidth = 2;
+    og.strokeStyle = "rgba(148, 163, 184, 0.25)";
+    og.stroke();
+    const { lines, size } = wrapReelText(og, skillBlurb(f.kit), w - 40, 24, 2);
+    lines.forEach((ln, i) => reelText(og, ln, ox + w / 2, oy + 116 + i * (size + 5), size, grey ? "#94a3b8" : "#f1f5f9", "center", 700));
+
+    og.beginPath();
+    og.moveTo(ox + 22, oy + 174);
+    og.lineTo(ox + w - 22, oy + 174);
+    og.lineWidth = 1.5;
+    og.strokeStyle = grey ? "rgba(148, 163, 184, 0.2)" : "rgba(253, 224, 71, 0.28)";
+    og.stroke();
+
+    const pillW = 140;
+    const pillH = 24;
+    const pillY = oy + 183;
+    reelRoundRect(og, ox + w / 2 - pillW / 2, pillY, pillW, pillH, 6);
+    og.fillStyle = grey ? "rgba(148, 163, 184, 0.25)" : isAwake ? "#fde047" : "rgba(250, 204, 21, 0.22)";
+    og.fill();
+    if (!grey && !isAwake) {
+      og.lineWidth = 1.5;
+      og.strokeStyle = "rgba(253, 224, 71, 0.55)";
+      og.stroke();
+    }
+    og.font = `900 15px ${REEL_FONT}`;
+    og.textAlign = "center";
+    og.textBaseline = "middle";
+    og.fillStyle = grey ? "#cbd5e1" : isAwake ? "#020617" : "#fde047";
+    og.fillText("SECRET SKILL", ox + w / 2, pillY + pillH * 0.5 + 1);
+
+    const secBlur = String(f.kit.secretShort || f.kit.awakeDesc || "");
+    const sec = wrapReelText(og, secBlur, w - 36, 23, 2);
+    sec.lines.forEach((ln, i) => reelText(og, ln, ox + w / 2, pillY + 42 + i * (sec.size + 4), sec.size, grey ? "#94a3b8" : isAwake ? "#fde047" : "#fef9c3", "center", 700));
+
+    if (statsPanelCache.size > 32) statsPanelCache.clear();
+    statsPanelCache.set(key, off);
+    return off;
+  }
 
   function drawStatsPanel(g, f, slot, o = {}) {
     const w = REEL_SLOT.w;
@@ -6505,14 +7866,11 @@
     const h = REEL_STATS.h;
     const grey = Boolean(o.grey);
     const isAwake = (f.phaseStage || 1) >= 3 || (f.overdriveTimer || 0) > 0;
+    const backdrop = getCachedStatsBackdrop(f, w, h, grey, isAwake);
+
     g.save();
     g.globalAlpha = clamp(o.alpha ?? 1, 0, 1);
-    reelRoundRect(g, x, y, w, h, 18);
-    g.fillStyle = "rgba(2, 6, 23, 0.84)";
-    g.fill();
-    g.lineWidth = 2;
-    g.strokeStyle = grey ? "rgba(148, 163, 184, 0.35)" : `rgba(${f.rgb.join(",")}, 0.55)`;
-    g.stroke();
+    g.drawImage(backdrop, x - 4, y - 4);
 
     // Values pop in the fighter's colour for a moment when a crit or heal lands.
     const now = animNow();
@@ -6521,56 +7879,122 @@
     if (f.critsLanded !== memo.crit) { memo.crit = f.critsLanded; memo.critAt = now; }
     if (heal !== memo.heal) { memo.heal = heal; memo.healAt = now; }
     const stats = [
-      ["DMG", String(Math.round(f.damageDealt)), -1e9],
-      ["CRIT", String(f.critsLanded), memo.critAt],
-      ["HEAL", `+${heal}`, memo.healAt],
+      String(Math.round(f.damageDealt)),
+      String(f.critsLanded),
+      `+${heal}`,
     ];
+    const ats = [-1e9, memo.critAt, memo.healAt];
     const colW = w / 3;
-    stats.forEach(([label, value, at], i) => {
+    for (let i = 0; i < 3; i++) {
       const sx = x + colW * (i + 0.5);
-      const hot = !grey && now - at < 450;
-      reelText(g, value, sx, y + 38, hot ? 38 : 34, grey ? "#94a3b8" : hot ? f.color : "#ffffff");
-      reelText(g, label, sx, y + 70, 18, "#94a3b8", "center", 800);
-    });
-
-    g.beginPath();
-    g.moveTo(x + 22, y + 90);
-    g.lineTo(x + w - 22, y + 90);
-    g.lineWidth = 2;
-    g.strokeStyle = "rgba(148, 163, 184, 0.25)";
-    g.stroke();
-    const { lines, size } = wrapReelText(g, skillBlurb(f.kit), w - 40, 24, 2);
-    lines.forEach((ln, i) => reelText(g, ln, x + w / 2, y + 116 + i * (size + 5), size, grey ? "#94a3b8" : "#f1f5f9", "center", 700));
-
-    // Secret Skill section directly below active skill blurb
-    g.beginPath();
-    g.moveTo(x + 22, y + 174);
-    g.lineTo(x + w - 22, y + 174);
-    g.lineWidth = 1.5;
-    g.strokeStyle = grey ? "rgba(148, 163, 184, 0.2)" : "rgba(253, 224, 71, 0.28)";
-    g.stroke();
-
-    const pillW = 140;
-    const pillH = 24;
-    const pillY = y + 183;
-    reelRoundRect(g, x + w / 2 - pillW / 2, pillY, pillW, pillH, 6);
-    g.fillStyle = grey ? "rgba(148, 163, 184, 0.25)" : isAwake ? "#fde047" : "rgba(250, 204, 21, 0.22)";
-    g.fill();
-    if (!grey && !isAwake) {
-      g.lineWidth = 1.5;
-      g.strokeStyle = "rgba(253, 224, 71, 0.55)";
-      g.stroke();
+      const hot = !grey && now - ats[i] < 450;
+      reelText(g, stats[i], sx, y + 38, hot ? 38 : 34, grey ? "#94a3b8" : hot ? f.color : "#ffffff");
     }
-    g.font = `900 15px ${REEL_FONT}`;
-    g.textAlign = "center";
-    g.textBaseline = "middle";
-    g.fillStyle = grey ? "#cbd5e1" : isAwake ? "#020617" : "#fde047";
-    g.fillText("SECRET SKILL", x + w / 2, pillY + pillH * 0.5 + 1);
-
-    const secBlur = String(f.kit.secretShort || f.kit.awakeDesc || "");
-    const sec = wrapReelText(g, secBlur, w - 36, 23, 2);
-    sec.lines.forEach((ln, i) => reelText(g, ln, x + w / 2, pillY + 42 + i * (sec.size + 4), sec.size, grey ? "#94a3b8" : isAwake ? "#fde047" : "#fef9c3", "center", 700));
     g.restore();
+  }
+
+  function drawReelRoyaleLeaderboard(g) {
+    const fs = state.fighters;
+    const ranked = [...fs].sort((a, b) => {
+      if (a.alive !== b.alive) return a.alive ? -1 : 1;
+      if (a.alive && b.alive) {
+        const ra = remainingHp(a) / totalHpFor(a);
+        const rb = remainingHp(b) / totalHpFor(b);
+        if (Math.abs(rb - ra) > 0.001) return rb - ra;
+        return (b.kills || 0) - (a.kills || 0);
+      }
+      return (b.eliminatedOrder || 0) - (a.eliminatedOrder || 0);
+    });
+    const shown = ranked.slice(0, Math.min(16, ranked.length));
+    const cols = shown.length <= 4 ? 2 : shown.length <= 9 ? 3 : 4;
+    const rows = Math.ceil(shown.length / cols);
+    const padX = REEL_MARGIN_X;
+    const gap = cols >= 4 ? 12 : 16;
+    const cardW = (REEL_W - padX * 2 - gap * (cols - 1)) / cols;
+    const totalH = 420;
+    const rowGap = cols >= 4 ? 10 : 12;
+    const cardH = Math.min(128, (totalH - rowGap * (rows - 1)) / rows);
+    const startY = REEL_SLOT.top;
+
+    g.save();
+    shown.forEach((f, idx) => {
+      const c = idx % cols;
+      const r = Math.floor(idx / cols);
+      const x = padX + c * (cardW + gap);
+      const y = startY + r * (cardH + rowGap);
+      g.save();
+      g.globalAlpha = f.alive ? 1 : 0.42;
+      reelRoundRect(g, x, y, cardW, cardH, 14);
+      g.fillStyle = "rgba(2, 6, 23, 0.88)";
+      g.fill();
+      g.lineWidth = f.alive && idx === 0 ? 3 : 2;
+      g.strokeStyle = f.alive ? f.color : "rgba(148, 163, 184, 0.35)";
+      g.stroke();
+
+      const dense4 = cols >= 4;
+      const hpStr = f.alive ? `${Math.ceil(Math.max(0, f.hp))}${dense4 ? "" : " HP"}` : "OUT";
+      reelText(g, `#${idx + 1} ${f.name}`, x + 10, y + Math.round(cardH * 0.28), dense4 ? 17 : shown.length > 6 ? 20 : 25, f.color, "left");
+      reelText(g, hpStr, x + cardW - 10, y + Math.round(cardH * 0.28), dense4 ? 17 : shown.length > 6 ? 19 : 24, f.alive ? "#ffffff" : "#f43f5e", "right");
+
+      const barX = x + 10;
+      const barY = y + Math.round(cardH * 0.50);
+      const barW = cardW - 20;
+      const barH = dense4 ? 8 : 10;
+      reelRoundRect(g, barX, barY, barW, barH, 4);
+      g.fillStyle = "rgba(15, 23, 42, 0.9)";
+      g.fill();
+      const fillRatio = f.alive ? clamp(remainingHp(f) / totalHpFor(f), 0, 1) : 0;
+      if (fillRatio > 0) {
+        reelRoundRect(g, barX, barY, Math.max(8, barW * fillRatio), barH, 4);
+        g.fillStyle = f.color;
+        g.fill();
+      }
+      const foot = dense4 ? `P${f.phasesLeft}/${f.totalPhases} · ${Math.round(f.damageDealt)}D · ${f.kills || 0}K` : `P${f.phasesLeft}/${f.totalPhases}  •  DMG ${Math.round(f.damageDealt)}  •  KO ${f.kills || 0}`;
+      reelText(g, foot, x + 10, y + Math.round(cardH * 0.78), dense4 ? 14 : shown.length > 6 ? 16 : 19, "#cbd5e1", "left", 700);
+      g.restore();
+    });
+    g.restore();
+  }
+
+  function drawReelRoyaleHud(g) {
+    const fs = state.fighters;
+    const aliveCnt = fs.filter((f) => f.alive).length;
+    reelText(g, `ALIVE ${aliveCnt}/${fs.length}  •  ${formatTime(state.elapsed)}`, REEL_W / 2, 258, 24, "#fde047", "center", 900);
+    const cols = fs.length <= 4 ? 2 : fs.length <= 9 ? 3 : 4;
+    const shown = fs.slice(0, Math.min(16, fs.length));
+    const gapX = 10;
+    const gapY = 6;
+    const padX = REEL_MARGIN_X;
+    const cellW = (REEL_W - padX * 2 - gapX * (cols - 1)) / cols;
+    const rows = Math.ceil(shown.length / cols);
+    const cellH = Math.min(52, Math.floor((114 - gapY * (rows - 1)) / rows));
+    const baseY = 278;
+    shown.forEach((f, idx) => {
+      const c = idx % cols;
+      const r = Math.floor(idx / cols);
+      const x = padX + c * (cellW + gapX);
+      const y = baseY + r * (cellH + gapY);
+      g.save();
+      g.globalAlpha = f.alive ? 1 : 0.36;
+      reelRoundRect(g, x, y, cellW, cellH, 8);
+      g.fillStyle = "rgba(2, 6, 23, 0.88)";
+      g.fill();
+      const fill = f.alive ? clamp(remainingHp(f) / totalHpFor(f), 0, 1) : 0;
+      if (fill > 0) {
+        reelRoundRect(g, x + 2, y + 2, Math.max(6, (cellW - 4) * fill), cellH - 4, 6);
+        g.globalAlpha = f.alive ? 0.28 : 0;
+        g.fillStyle = f.color;
+        g.fill();
+        g.globalAlpha = f.alive ? 1 : 0.36;
+      }
+      g.lineWidth = 2;
+      g.strokeStyle = f.alive ? f.color : "rgba(148, 163, 184, 0.35)";
+      g.stroke();
+      const fSize = rows >= 4 ? 15 : rows === 3 ? 18 : 22;
+      reelText(g, f.name, x + 10, y + cellH * 0.5, fSize, f.color, "left");
+      reelText(g, f.alive ? String(Math.ceil(f.hp)) : "OUT", x + cellW - 10, y + cellH * 0.5, fSize, f.alive ? "#ffffff" : "#f43f5e", "right");
+      g.restore();
+    });
   }
 
   // The two skill cards below the arena. During a plain face-off each card grows
@@ -6579,6 +8003,10 @@
   function drawSkillRibbon(g) {
     const fs = state.fighters;
     if (fs.length < 2) return;
+    if (fs.length > 2) {
+      drawReelRoyaleLeaderboard(g);
+      return;
+    }
     const t = introClock();
     const koP = state.finished ? 1 : state.koPending ? clamp((state.koDuration - state.koTimer) / 0.5, 0, 1) : 0;
     const champ = koP > 0 ? fs.find((f) => f.alive) : null;
@@ -6712,7 +8140,7 @@
   // A fired skill sends a streak of light from the core down to its card, so the
   // viewer connects what happened in the arena with the card that lights up.
   function drawSkillLinks(g) {
-    if (introClock() !== null || state.koPending || state.finished) return;
+    if (state.fighters.length > 2 || introClock() !== null || state.koPending || state.finished) return;
     state.fighters.forEach((f, slot) => {
       const since = state.elapsed - f.skillFiredAt;
       if (!f.alive || since < 0 || since >= SKILL_LINK) return;
@@ -6768,7 +8196,7 @@
     const now = animNow();
     const dt = clamp((now - reelFx.last) / 1000, 0, 0.05);
     reelFx.last = now;
-    if (!reelFx.embers.length) for (let i = 0; i < 46; i++) reelFx.embers.push(newEmber(true));
+    if (!reelFx.embers.length) for (let i = 0; i < 26; i++) reelFx.embers.push(newEmber(true));
     if (dt <= 0) return;
     const hot = state.finalShowdownTriggered && !state.finished ? 1.85 : state.domain.active && !state.finished ? 1.35 : 1;
     for (const e of reelFx.embers) {
@@ -6821,24 +8249,19 @@
       const fade = clamp(e.life / 1.2, 0, 1) * clamp((e.maxLife - e.life) / 0.8, 0, 1);
       const a = clamp(e.alpha * fade * hot, 0, 1);
       const col = f ? f.color : "#94a3b8";
-      g.fillStyle = col;
-      g.globalAlpha = a * 0.25;
-      g.beginPath();
-      g.arc(e.x, e.y, e.r * 2.8, 0, TWO_PI);
-      g.fill();
 
       g.strokeStyle = col;
-      g.lineWidth = e.r * 1.4;
-      g.globalAlpha = a;
+      g.lineWidth = e.r * 1.6;
+      g.globalAlpha = a * 0.85;
       g.beginPath();
       g.moveTo(e.x, e.y);
       g.lineTo(e.x, e.y + e.vy * 0.14 * hot);
       g.stroke();
 
       g.fillStyle = "#ffffff";
-      g.globalAlpha = a * 0.7;
+      g.globalAlpha = a * 0.72;
       g.beginPath();
-      g.arc(e.x, e.y, e.r * 0.6, 0, TWO_PI);
+      g.arc(e.x, e.y, e.r * 0.65, 0, TWO_PI);
       g.fill();
     }
     g.restore();
@@ -6860,10 +8283,15 @@
         color = "#ffffff";
         [fx, fy] = arenaToReel(state.koFocus.x, state.koFocus.y);
       }
-    } else if (state.clash.active && 0.6 >= strength) {
-      strength = 0.6;
-      color = "#ffffff";
-      [fx, fy] = arenaToReel(state.clash.midX, state.clash.midY);
+    } else if (state.clash.active) {
+      const u = clamp((state.clash.timer - 0.35) / 1.50, 0, 1);
+      const clashStr = state.clash.timer < 0.35 ? 0.38 : 0.55 + 0.36 * u;
+      if (clashStr >= strength) {
+        const lead = state.fighters[state.clash.balance >= 0 ? state.clash.p1Idx : state.clash.p2Idx];
+        strength = clashStr;
+        color = u > 0.68 && lead ? lead.color : "#ffffff";
+        [fx, fy] = arenaToReel(state.clash.midX, state.clash.midY);
+      }
     }
     if (strength <= 0) return;
     g.save();
@@ -6892,8 +8320,8 @@
       if (share >= TENSION.danger) return;
       const beat = dangerBeat(f);
       const a = (0.14 + 0.36 * beat) * (1 - (share / TENSION.danger) * 0.4);
-      const x0 = slot === 0 ? 0 : REEL_W;
-      const x1 = slot === 0 ? 300 : REEL_W - 300;
+      const x0 = slot % 2 === 0 ? 0 : REEL_W;
+      const x1 = slot % 2 === 0 ? 300 : REEL_W - 300;
       const grad = g.createLinearGradient(x0, 0, x1, 0);
       grad.addColorStop(0, `rgba(239, 68, 68, ${a})`);
       grad.addColorStop(1, "rgba(239, 68, 68, 0)");
@@ -6966,8 +8394,8 @@
       g.closePath();
       g.fillStyle = s.color;
       g.fill();
-      g.lineWidth = 2.5;
-      g.strokeStyle = "rgba(2, 6, 23, 0.85)";
+      g.lineWidth = 1.1;
+      g.strokeStyle = "rgba(255, 255, 255, 0.52)";
       g.stroke();
       g.restore();
     }
@@ -7001,8 +8429,9 @@
     const pb = state.lastPhaseBreak;
     const pbAge = pb ? state.elapsed - pb.at : 99;
     const pulse = pbAge < 0.4 ? 1 - pbAge / 0.4 : 0;
-    fs.forEach((f, slot) => {
-      const rgb = (pulse > 0 ? fs[pb.breaker] : f).rgb.join(",");
+    const glowFs = fs.length <= 2 ? fs : [...fs].filter((x) => x.alive).slice(0, 2);
+    glowFs.forEach((f, slot) => {
+      const rgb = (pulse > 0 && fs[pb.breaker] ? fs[pb.breaker] : f).rgb.join(",");
       const gx = slot === 0 ? 180 : REEL_W - 180;
       const top = g.createRadialGradient(gx, 340, 10, gx, 340, 420);
       top.addColorStop(0, `rgba(${rgb}, ${0.28 + 0.14 * pulse})`);
@@ -7010,7 +8439,7 @@
       g.fillStyle = top;
       g.fillRect(0, 0, REEL_W, 900);
 
-      const bx = REEL_SLOT.cx[slot];
+      const bx = REEL_SLOT.cx[slot % 2];
       const hot = f.alive && !state.finished && introClock() === null && skillAlmostReady(f) ? 0.07 : 0;
       const bottom = g.createRadialGradient(bx, 1400, 10, bx, 1400, 300);
       bottom.addColorStop(0, `rgba(${rgb}, ${Math.min(0.25, 0.16 + hot + 0.09 * pulse)})`);
@@ -7027,6 +8456,7 @@
     const t = state.tourney;
     if (t && t.kind === "gauntlet") return `AURA CLASH  •  GAUNTLET ${t.round + 1}/${t.queue.length}`;
     if (t && t.kind === "bracket") return `AURA CLASH  •  ${["SEMIFINAL 1", "SEMIFINAL 2", "GRAND FINAL"][t.round] || "BRACKET"}`;
+    if (state.fighters.length > 2) return `AURA CLASH  •  ${state.fighters.length}P ROYALE`;
     if (state.intro.rivalry) return `AURA CLASH  •  ${state.intro.rivalry.tag.split("//").pop().trim()}`;
     const modeLabel = { standard: "DUEL 3P", boss: "BOSS 5P", hyper: "HYPER", custom: "CUSTOM" }[state.mode] || String(state.mode).toUpperCase();
     return `AURA CLASH  •  ${modeLabel}`;
@@ -7136,12 +8566,7 @@
     stepReelFx();
     const now = animNow();
 
-    const bg = g.createLinearGradient(0, 0, 0, REEL_H);
-    bg.addColorStop(0, "#050913");
-    bg.addColorStop(0.5, "#0a1020");
-    bg.addColorStop(1, "#050913");
-    g.fillStyle = bg;
-    g.fillRect(0, 0, REEL_W, REEL_H);
+    g.drawImage(getReelBaseCanvas(), 0, 0);
     drawReelGlows(g);
     drawEmbers(g);
     drawTensionDim(g);
@@ -7173,26 +8598,32 @@
     g.restore();
     drawSpeedLines(g);
 
-    // Arena rim burns during Final Showdown or Awakened Domain / Domain Clash.
-    if (p1 && p2 && !state.finished && ((state.finalShowdownTriggered && p1.alive && p2.alive) || state.domain.active)) {
+    // Arena rim burns during Final Showdown, Blade Storm Clash, or Awakened Domain / Domain Clash.
+    const clashHot = state.clash.active;
+    const cpA = clashHot ? (state.fighters[state.clash.p1Idx] || p1) : (state.domain.owner1 >= 0 ? state.fighters[state.domain.owner1] : p1);
+    const cpB = clashHot ? (state.fighters[state.clash.p2Idx] || p2) : (state.domain.owner2 >= 0 ? state.fighters[state.domain.owner2] : p2);
+    const aliveListReel = state.fighters.filter((f) => f.alive);
+    const showRim = !state.finished && ((state.finalShowdownTriggered && aliveListReel.length <= 2) || state.domain.active || clashHot);
+    if (cpA && showRim) {
+      const fA = state.finalShowdownTriggered && aliveListReel.length === 2 ? aliveListReel[0] : cpA;
+      const fB = (state.finalShowdownTriggered && aliveListReel.length === 2 ? aliveListReel[1] : cpB) || fA;
       g.save();
       const rim = g.createLinearGradient(REEL_ARENA.x, 0, REEL_ARENA.x + REEL_ARENA.size, 0);
-      if (state.finalShowdownTriggered || state.domain.clash) {
-        rim.addColorStop(0, p1.color);
-        rim.addColorStop(1, p2.color);
+      if (state.finalShowdownTriggered || state.domain.clash || clashHot) {
+        rim.addColorStop(0, fA.color);
+        rim.addColorStop(1, fB.color);
       } else {
-        const dCol = state.domain.p1Id ? p1.color : p2.color;
-        rim.addColorStop(0, dCol);
-        rim.addColorStop(1, dCol);
+        rim.addColorStop(0, fA.color);
+        rim.addColorStop(1, fA.color);
       }
       reelRoundRect(g, REEL_ARENA.x - 6, REEL_ARENA.y - 6, REEL_ARENA.size + 12, REEL_ARENA.size + 12, 28);
-      const rimW = state.finalShowdownTriggered ? 6 : 4.5;
-      const glowSize = state.finalShowdownTriggered ? 24 : 16;
-      // Glow from wide translucent strokes instead of a 24px shadowBlur around the whole
-      // arena, which is a large blur pass on every frame of the showdown.
-      g.strokeStyle = state.finalShowdownTriggered
-        ? (Math.floor(animNow() / 400) % 2 === 0 ? p1.color : p2.color)
-        : (state.domain.p1Id ? p1.color : p2.color);
+      const rimW = state.finalShowdownTriggered || clashHot ? 6 : 4.5;
+      const glowSize = state.finalShowdownTriggered || clashHot ? 24 : 16;
+      g.strokeStyle = clashHot
+        ? (state.clash.balance >= 0 ? fA.color : fB.color)
+        : state.finalShowdownTriggered
+          ? (Math.floor(animNow() / 400) % 2 === 0 ? fA.color : fB.color)
+          : fA.color;
       g.globalAlpha = 0.12;
       g.lineWidth = rimW + glowSize * 1.3;
       g.stroke();
@@ -7213,13 +8644,17 @@
     if (hudAlpha > 0) {
       g.save();
       g.globalAlpha = hudAlpha;
-      if (p1 && p2) {
-        drawReelFighterHud(g, p1, 0);
-        drawReelFighterHud(g, p2, 1);
+      if (state.fighters.length > 2) {
+        drawReelRoyaleHud(g);
+      } else {
+        if (p1 && p2) {
+          drawReelFighterHud(g, p1, 0);
+          drawReelFighterHud(g, p2, 1);
+        }
+        // Timer sits under "VS" so it never collides with the HP numbers above the bars.
+        reelText(g, "VS", REEL_W / 2, 346, 30, "#fde047");
+        reelText(g, formatTime(state.elapsed), REEL_W / 2, 380, 30, "#e2e8f0", "center", 800);
       }
-      // Timer sits under "VS" so it never collides with the HP numbers above the bars.
-      reelText(g, "VS", REEL_W / 2, 346, 30, "#fde047");
-      reelText(g, formatTime(state.elapsed), REEL_W / 2, 380, 30, "#e2e8f0", "center", 800);
       g.restore();
     }
     const strip = reelSeriesLabel();
@@ -7459,9 +8894,9 @@
     g.restore();
   }
 
-  const recorderState = { active: false, mr: null, chunks: [], autoStop: false, stopAt: 0, nextDrawAt: 0 };
-  const REC_FPS = 30;
-  const REC_FRAME_MS = 1000 / REC_FPS;
+  const recorderState = { active: false, mr: null, chunks: [], autoStop: false, stopAt: 0, lastDrawAt: 0 };
+  const REC_FPS = 60;
+  const MIN_REC_INTERVAL_MS = 12.5; // caps 120Hz+ displays at 60fps while letting 60Hz (16.7ms) paint every frame smoothly
 
   // Instagram wants MP4 (H.264 + AAC). Chrome/Edge can record that natively; other
   // browsers fall back to WebM, which CapCut or Instagram Edits can convert.
@@ -7518,8 +8953,44 @@
   }
   if (!HEADLESS) setTimeout(warmUpRecorder, 1500);
 
-  function fileSlug(text) {
-    return String(text || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "fighter";
+  function cleanFilePart(text, fallback = "Fighter") {
+    return String(text || "")
+      .replace(/[<>:"/\\|?*\x00-\x1f]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim() || fallback;
+  }
+
+  function buildMediaFileName(ext, extra = "") {
+    const fs = state.fighters;
+    const [f1, f2] = fs;
+    const n1 = cleanFilePart(f1 && f1.name, "P1");
+    const n2 = cleanFilePart(f2 && f2.name, "P2");
+    const ep = currentLeagueEpisode();
+    const parts = [];
+
+    if (ep) {
+      const epTag = ep.stage === "RR"
+        ? `EPS ${String(ep.ep).padStart(2, "0")}`
+        : ep.stage === "SF1"
+          ? "EPS 16 - Semifinal 1"
+          : ep.stage === "SF2"
+            ? "EPS 17 - Semifinal 2"
+            : "EPS 18 - Grand Final";
+      parts.push(`Aura League S${league.season}`, epTag, `${n1} vs ${n2}`);
+    } else if (fs.length > 2) {
+      parts.push("Aura Clash", `${fs.length}P Royale`, `Seed ${state.seed}`);
+    } else if (state.tourney?.kind === "gauntlet") {
+      parts.push("Aura Clash", `Gauntlet R${state.tourney.round + 1}`, `${n1} vs ${n2}`);
+    } else if (state.tourney?.kind === "bracket") {
+      const lbl = ["Semifinal 1", "Semifinal 2", "Grand Final"][state.tourney.round] || "Bracket";
+      parts.push("Aura Clash", `Bracket ${lbl}`, `${n1} vs ${n2}`);
+    } else {
+      const modeTag = { standard: "1v1", boss: "Boss", hyper: "Hyper", custom: "Custom" }[state.mode] || "Duel";
+      parts.push("Aura Clash", modeTag, `${n1} vs ${n2}`, `Seed ${state.seed}`);
+    }
+
+    if (extra) parts.push(cleanFilePart(extra));
+    return `${parts.join(" - ")}.${ext}`;
   }
 
   function syncRecordButton() {
@@ -7552,36 +9023,43 @@
     }
     try {
       sound.ensure(true);
-      if (!state.clipMode) toggleClipMode();
+      if (!state.clipMode) toggleClipMode(true);
       setSetupOpen(false);
       if (!state.running || state.finished) {
         if (state.finished) advanceLeagueAfterResult();
         resetMatch(true);
       }
+      // Pre-warm both Skill Intro cards before MediaRecorder begins encoding so t=0.25s stays stutter-free.
+      if (state.preroll.active && state.fighters.length >= 2) {
+        state.fighters.forEach((f, slot) => getCachedIntroCard(f, slot, false, ""));
+      }
       render();
       renderReel();
 
-      // No rate cap here: the loop already paints at REC_FPS, and a cap of exactly 30
-      // dropped every paint that landed a hair under 33.3 ms after the previous one.
       const vStream = reelCanvas.captureStream();
       const tracks = [...vStream.getVideoTracks()];
       const aStream = sound.getAudioStream ? sound.getAudioStream() : null;
       if (aStream) tracks.push(...aStream.getAudioTracks());
       const combined = new MediaStream(tracks);
       const mimeType = pickRecorderMime();
-      const opts = { videoBitsPerSecond: 12000000, audioBitsPerSecond: 128000 };
+      const opts = { videoBitsPerSecond: 18000000, audioBitsPerSecond: 128000, videoBitrateMode: "variable" };
       if (mimeType) opts.mimeType = mimeType;
-      const mr = new MediaRecorder(combined, opts);
+      let mr;
+      try {
+        mr = new MediaRecorder(combined, opts);
+      } catch {
+        delete opts.videoBitrateMode;
+        mr = new MediaRecorder(combined, opts);
+      }
       const isMp4 = (mr.mimeType || mimeType).includes("mp4");
-      const [f1, f2] = state.fighters;
-      const fileName = `aura-clash-${fileSlug(f1 && f1.name)}-vs-${fileSlug(f2 && f2.name)}-${Date.now()}.${isMp4 ? "mp4" : "webm"}`;
+      const fileName = buildMediaFileName(isMp4 ? "mp4" : "webm");
 
       recorderState.chunks = [];
       recorderState.mr = mr;
       recorderState.active = true;
       recorderState.autoStop = true;
       recorderState.stopAt = 0;
-      recorderState.nextDrawAt = 0;
+      recorderState.lastDrawAt = performance.now();
       mr.ondataavailable = (ev) => {
         if (ev.data && ev.data.size > 0) recorderState.chunks.push(ev.data);
       };
@@ -7608,7 +9086,7 @@
         // sound engine's persistent stream and is reused by the next recording.
         vStream.getTracks().forEach((t) => t.stop());
       };
-      mr.start(250);
+      mr.start(1000);
       syncRecordButton();
       pushKillFeed(`🔴 REC 9:16 ${isMp4 ? "MP4" : "WEBM"} • auto-stops after the KO (V to stop)`);
       return true;
@@ -7652,7 +9130,7 @@
       state.map = btn.dataset.map || "sanctum";
       ui.mapGroup.querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
       sound.playUiClick();
-      leaveLeagueMode();
+      leaveLeagueMode("STANDARD DUEL — LEFT LEAGUE RULES");
       resetMatch(false);
     });
   });
@@ -7665,7 +9143,7 @@
       if (key === "pulse") {
         sound.pulseEnabled = state.mods.pulse;
       } else {
-        leaveLeagueMode();
+        leaveLeagueMode("STANDARD DUEL — LEFT LEAGUE RULES");
         resetMatch(false);
       }
     });
@@ -7685,6 +9163,66 @@
     setToggleVisual(ui.modAnnouncer, sound.announcer);
   });
 
+  function syncBgmUi() {
+    setToggleVisual(ui.modBgm, sound.bgmEnabled);
+    const isCustom = sound.bgmSource === "custom" && Boolean(sound.customBgm && sound.customBgm.buffer);
+    if (ui.btnBgmFile) {
+      ui.btnBgmFile.classList.toggle("active", isCustom);
+      const rawName = isCustom ? sound.customBgm.name.replace(/\.[^.]+$/, "") : "";
+      ui.btnBgmFile.textContent = isCustom ? `♪ ${rawName}` : "♪ Load Track";
+      ui.btnBgmFile.title = isCustom
+        ? `Custom BGM: ${sound.customBgm.name} (click to replace)`
+        : "Import a custom .mp3, .ogg, or .wav Phonk track (mixed into REC)";
+    }
+    if (ui.btnBgmSynth) {
+      ui.btnBgmSynth.classList.toggle("hidden", !isCustom);
+    }
+  }
+  syncBgmUi();
+
+  ui.modBgm?.addEventListener("click", () => {
+    sound.bgmEnabled = !sound.bgmEnabled;
+    if (sound.bgmEnabled) {
+      sound.ensure();
+      sound.playUiClick();
+    } else if (sound.stopBgm) {
+      sound.stopBgm(true);
+    }
+    syncBgmUi();
+  });
+
+  ui.btnBgmFile?.addEventListener("click", () => {
+    sound.ensure();
+    sound.playUiClick();
+    ui.bgmFileInput?.click();
+  });
+
+  ui.bgmFileInput?.addEventListener("change", async (e) => {
+    const file = e.target?.files?.[0];
+    if (e.target) e.target.value = "";
+    if (!file || !sound.loadCustomBgm) return;
+    try {
+      const ab = await file.arrayBuffer();
+      const ok = await sound.loadCustomBgm(ab, file.name);
+      syncBgmUi();
+      if (ok) {
+        triggerAlertBanner(`BGM LOADED // ${file.name.slice(0, 22).toUpperCase()}`);
+      } else {
+        triggerAlertBanner("UNSUPPORTED AUDIO FILE");
+      }
+    } catch {
+      triggerAlertBanner("AUDIO LOAD FAILED");
+    }
+  });
+
+  ui.btnBgmSynth?.addEventListener("click", () => {
+    if (sound.clearCustomBgm) sound.clearCustomBgm();
+    sound.bgmEnabled = true;
+    sound.ensure();
+    sound.playUiClick();
+    syncBgmUi();
+  });
+
   ui.btnShuffle?.addEventListener("click", () => {
     const a = Math.floor(Math.random() * ARCHETYPES.length);
     let b = Math.floor(Math.random() * ARCHETYPES.length);
@@ -7696,11 +9234,12 @@
   });
 
   // Changing fighters, map or rules mid-league turns the match into a normal duel.
-  function leaveLeagueMode() {
+  function leaveLeagueMode(reason = "") {
     if (state.mode !== "league") return;
     state.mode = "standard";
     state.leagueEp = null;
     syncModeButtons();
+    if (reason) triggerAlertBanner(reason);
   }
 
   document.addEventListener("pointerdown", () => sound.ensure(), { once: true, passive: true });
@@ -7745,12 +9284,34 @@
     state.paused = !state.paused;
     syncTransport();
   });
-  ui.btnReset?.addEventListener("click", () => { sound.playUiClick(); resetMatch(false); });
+  function handleResetAction() {
+    const ep = currentLeagueEpisode();
+    if (ep && ep.result && (!state.running || state.finished)) {
+      restartLeagueEpisode(state.leagueEp, { autoStart: false });
+      return;
+    }
+    resetMatch(false);
+  }
+  ui.btnReset?.addEventListener("click", () => { sound.playUiClick(); handleResetAction(); });
+  ui.btnWinRedoEp?.addEventListener("click", () => {
+    sound.ensure();
+    sound.playUiClick();
+    if (!restartLeagueEpisode(state.leagueEp, { autoStart: true })) resetMatch(true);
+  });
+  ui.btnLeagueRedoEp?.addEventListener("click", () => {
+    const cur = currentLeagueEpisode();
+    if (!cur || !cur.result || state.scanning) return;
+    sound.playUiClick();
+    restartLeagueEpisode(state.leagueEp, { autoStart: false });
+  });
   ui.btnSound?.addEventListener("click", () => {
     sound.enabled = !sound.enabled;
     if (sound.enabled) {
       sound.ensure();
       sound.playUiClick();
+    } else {
+      if (sound.stopBgm) sound.stopBgm(true);
+      sound.stopTensionBed(true);
     }
     ui.btnSound.innerHTML = sound.enabled ? SVG_SOUND_ON : SVG_SOUND_OFF;
     ui.btnSound.setAttribute("aria-pressed", sound.enabled ? "true" : "false");
@@ -7768,6 +9329,178 @@
   });
   ui.btnCloseWin?.addEventListener("click", () => ui.winnerOverlay?.classList.add("hidden"));
   ui.btnCloseWinX?.addEventListener("click", () => ui.winnerOverlay?.classList.add("hidden"));
+
+  // Auto Thumbnail Maker controls
+  ui.btnThumb?.addEventListener("click", () => {
+    sound.playUiClick();
+    if (ui.thumbModal && !ui.thumbModal.classList.contains("hidden")) closeThumbMaker();
+    else openThumbMaker();
+  });
+  ui.btnWinThumb?.addEventListener("click", () => {
+    sound.playUiClick();
+    openThumbMaker();
+  });
+  ui.btnWinCaptions?.addEventListener("click", () => {
+    sound.playUiClick();
+    openSocialModal();
+  });
+  ui.btnLeagueCaptions?.addEventListener("click", () => {
+    sound.playUiClick();
+    openSocialModal();
+  });
+  ui.btnThumbCaptions?.addEventListener("click", () => {
+    sound.playUiClick();
+    openSocialModal();
+  });
+  ui.btnCloseSocial?.addEventListener("click", () => {
+    sound.playUiClick();
+    closeSocialModal();
+  });
+  ui.socialModal?.addEventListener("click", (e) => {
+    if (e.target === ui.socialModal) closeSocialModal();
+  });
+  ui.socialSpoilerGroup?.querySelectorAll(".seg-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (btn.disabled) return;
+      sound.playUiClick();
+      socialState.includeWinner = btn.dataset.spoiler === "1";
+      renderSocialModal();
+    });
+  });
+  ui.scTitleOptGroup?.querySelectorAll(".seg-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      sound.playUiClick();
+      socialState.titleIdx = Number(btn.dataset.tidx) || 0;
+      renderSocialModal();
+    });
+  });
+  ui.btnCopyYtTitle?.addEventListener("click", () => {
+    sound.playUiClick();
+    copySocialText(ui.scYtTitle?.value || "", ui.btnCopyYtTitle, "YouTube Title");
+  });
+  ui.btnCopyYtDesc?.addEventListener("click", () => {
+    sound.playUiClick();
+    copySocialText(ui.scYtDesc?.value || "", ui.btnCopyYtDesc, "YouTube Description");
+  });
+  ui.btnCopyIg?.addEventListener("click", () => {
+    sound.playUiClick();
+    copySocialText(ui.scIg?.value || "", ui.btnCopyIg, "Instagram Reels Caption");
+  });
+  ui.btnCopyTt?.addEventListener("click", () => {
+    sound.playUiClick();
+    copySocialText(ui.scTt?.value || "", ui.btnCopyTt, "TikTok Caption");
+  });
+  ui.btnCopyPin?.addEventListener("click", () => {
+    sound.playUiClick();
+    copySocialText(ui.scPin?.value || "", ui.btnCopyPin, "Pinned Comment");
+  });
+  ui.btnCopyAllSocial?.addEventListener("click", () => {
+    sound.playUiClick();
+    const pack = socialState.pack || buildSocialPack(socialState.includeWinner);
+    const allText = [
+      `=== ${pack.heading} ===`,
+      "",
+      "[YOUTUBE SHORTS TITLES]",
+      ...pack.titles.map((t, i) => `${i + 1}. ${t}`),
+      "",
+      "[YOUTUBE SHORTS DESCRIPTION]",
+      pack.ytDesc,
+      "",
+      "[INSTAGRAM REELS]",
+      pack.igCaption,
+      "",
+      "[TIKTOK]",
+      pack.ttCaption,
+      "",
+      "[PINNED COMMENT]",
+      pack.pinComment,
+    ].join("\n");
+    copySocialText(allText, ui.btnCopyAllSocial, "Full Upload Sheet");
+  });
+  ui.btnCloseThumb?.addEventListener("click", () => {
+    sound.playUiClick();
+    closeThumbMaker();
+  });
+  ui.thumbModal?.addEventListener("click", (e) => {
+    if (e.target === ui.thumbModal) closeThumbMaker();
+  });
+  ui.thumbRatioGroup?.querySelectorAll(".seg-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      sound.playUiClick();
+      thumbState.ratio = btn.dataset.ratio || "16:9";
+      renderThumbPreview();
+    });
+  });
+  ui.thumbStyleGroup?.querySelectorAll(".seg-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      sound.playUiClick();
+      thumbState.style = btn.dataset.style || "cyber";
+      renderThumbPreview();
+    });
+  });
+  ui.thumbSourceGroup?.querySelectorAll(".seg-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      sound.playUiClick();
+      thumbState.source = btn.dataset.source || "peak";
+      renderThumbPreview();
+    });
+  });
+  [ui.tEyebrow, ui.tHeadline, ui.tSubhook].forEach((inp) => {
+    inp?.addEventListener("input", renderThumbPreview);
+  });
+  ui.tShowPortraits?.addEventListener("change", renderThumbPreview);
+  ui.btnRandHook?.addEventListener("click", () => {
+    if (!window.AC_THUMB) return;
+    sound.playUiClick();
+    const res = window.AC_THUMB.nextHook(buildThumbMatchInfo(), thumbState.hookIdx);
+    thumbState.hookIdx = res.index;
+    if (ui.tSubhook) ui.tSubhook.value = res.hook;
+    renderThumbPreview();
+  });
+  ui.btnRegenThumb?.addEventListener("click", () => {
+    sound.playUiClick();
+    applyThumbAutoPreset();
+  });
+  ui.btnDownloadThumb?.addEventListener("click", () => {
+    if (!ui.thumbCanvas) return;
+    sound.playUiClick();
+    const ratioTag = thumbState.ratio === "9:16" ? "9x16" : "16x9";
+    const name = buildMediaFileName("png", `Thumb ${ratioTag}`);
+    const saveUrl = (url, revoke) => {
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      if (revoke) setTimeout(() => URL.revokeObjectURL(url), 10000);
+      if (ui.thumbStatus) ui.thumbStatus.textContent = `Downloaded ${name}`;
+    };
+    if (typeof ui.thumbCanvas.toBlob === "function") {
+      ui.thumbCanvas.toBlob((blob) => {
+        if (!blob) return;
+        saveUrl(URL.createObjectURL(blob), true);
+      }, "image/png");
+    } else if (typeof ui.thumbCanvas.toDataURL === "function") {
+      saveUrl(ui.thumbCanvas.toDataURL("image/png"), false);
+    }
+  });
+  ui.btnCopyThumb?.addEventListener("click", () => {
+    if (!ui.thumbCanvas || typeof ui.thumbCanvas.toBlob !== "function" || !navigator.clipboard || typeof window.ClipboardItem !== "function") {
+      if (ui.thumbStatus) ui.thumbStatus.textContent = "Clipboard PNG unavailable here — use Download PNG.";
+      return;
+    }
+    sound.playUiClick();
+    ui.thumbCanvas.toBlob(async (blob) => {
+      if (!blob) return;
+      try {
+        await navigator.clipboard.write([new window.ClipboardItem({ "image/png": blob })]);
+        if (ui.thumbStatus) ui.thumbStatus.textContent = "Copied PNG to clipboard!";
+      } catch {
+        if (ui.thumbStatus) ui.thumbStatus.textContent = "Clipboard denied — use Download PNG.";
+      }
+    }, "image/png");
+  });
 
   // Find Best Duel, seed lock & League controls
   ui.btnScan?.addEventListener("click", () => {
@@ -7834,6 +9567,50 @@
     sound.playUiClick();
     switchLeague(newSeason(1));
   });
+  ui.btnLeagueExport?.addEventListener("click", () => {
+    sound.playUiClick();
+    const payload = {
+      app: "aura-clash",
+      v: 1,
+      exportedAt: new Date().toISOString(),
+      league,
+      stats: persistentStats,
+      custom: state.custom,
+    };
+    const stamp = new Date().toISOString().slice(0, 10);
+    const filename = `aura-clash-league-s${league.season}-${stamp}.json`;
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    setLeagueSaveStatus(`Exported ${filename} (${leaguePlayedCount(league)} played)`, false, 5000);
+  });
+  ui.btnLeagueImport?.addEventListener("click", () => {
+    sound.playUiClick();
+    ui.leagueImportInput?.click();
+  });
+  ui.leagueImportInput?.addEventListener("change", async (e) => {
+    const file = e.target?.files?.[0];
+    if (e.target) e.target.value = "";
+    if (!file) return;
+    try {
+      const parsed = JSON.parse(await file.text());
+      const res = importLeagueBackup(parsed);
+      if (!res.ok) {
+        setLeagueSaveStatus("Invalid save file format.", true, 5000);
+        return;
+      }
+      setLeagueSaveStatus(`Imported Season ${res.season} (${res.played} played)`, false, 5000);
+      triggerAlertBanner(`LEAGUE S${res.season} RESTORED`);
+    } catch {
+      setLeagueSaveStatus("Could not read save file.", true, 5000);
+    }
+  });
 
   // Custom Tab Controls & Presets
   document.querySelectorAll("[data-preset]").forEach((btn) => {
@@ -7860,11 +9637,17 @@
   ui.cCritRate?.addEventListener("input", () => {
     if (ui.valCritRate) ui.valCritRate.textContent = `${ui.cCritRate.value}%`;
   });
+  ui.cFighterCount?.addEventListener("input", () => {
+    const v = parseInt(ui.cFighterCount.value, 10) || 2;
+    if (ui.valFighterCount) ui.valFighterCount.textContent = v <= 2 ? "2 Fighters (1v1)" : `${v} Fighters (Royale)`;
+  });
 
   ui.btnSavePreset?.addEventListener("click", () => {
     readCustomFromInputs();
+    localSaveDirty = true;
     try {
       localStorage.setItem(PRESET_KEY, JSON.stringify(state.custom));
+      syncSaveToDisk({ custom: state.custom });
       if (ui.cStatusMsg) ui.cStatusMsg.textContent = "Saved custom preset locally.";
     } catch {
       if (ui.cStatusMsg) ui.cStatusMsg.textContent = "Unable to save preset.";
@@ -7945,7 +9728,7 @@
         syncTransport();
       }
     } else if (k === "r") {
-      resetMatch(false);
+      handleResetAction();
     } else if (k === "1" || k === "2" || k === "3") {
       const spd = k === "1" ? 1 : k === "2" ? 1.5 : 2;
       state.simSpeed = spd;
@@ -7959,7 +9742,9 @@
     } else if (k === "m") {
       ui.btnSound?.click();
     } else if (e.key === "Escape") {
-      if (!ui.readyOverlay?.classList.contains("hidden")) setSetupOpen(false);
+      if (ui.socialModal && !ui.socialModal.classList.contains("hidden")) closeSocialModal();
+      else if (ui.thumbModal && !ui.thumbModal.classList.contains("hidden")) closeThumbMaker();
+      else if (!ui.readyOverlay?.classList.contains("hidden")) setSetupOpen(false);
       else if (!ui.winnerOverlay?.classList.contains("hidden")) ui.winnerOverlay.classList.add("hidden");
     } else if (k === "k" && state.running && !state.finished && !state.koPending && state.lockedSeed === null) {
       activateCritOverdrive(state.fighters[0], true);
@@ -7989,6 +9774,10 @@
       shrink: state.mods.shrink,
       secrets: state.mods.secrets,
     };
+    if (state.mode === "royale") {
+      key.royaleCount = state.royaleCount;
+      key.royaleOrder = state.royaleOrder;
+    }
     if (state.mode === "custom") key.custom = state.custom;
     if (state.mode === "league") key.ep = state.leagueEp;
     return JSON.stringify(key);
@@ -8012,7 +9801,7 @@
 
   // Tournaments chain several matches and league episodes keep their own seeds.
   function scanAllowed() {
-    return state.mode === "standard" || state.mode === "boss" || state.mode === "hyper" || state.mode === "custom";
+    return state.mode === "standard" || state.mode === "boss" || state.mode === "hyper" || state.mode === "royale" || state.mode === "custom";
   }
 
   // Plays one seed to the KO off-screen, sampling the HP race every 0.25 s of sim
@@ -8024,12 +9813,55 @@
     sound.enabled = false;
     try {
       resetMatch(true, false, seed);
-      const [A, B] = state.fighters;
-      const totA = totalHpFor(A);
-      const totB = totalHpFor(B);
-      let sign = 0;
+      const fs = state.fighters;
+      if (fs.length <= 2) {
+        const [A, B] = fs;
+        const totA = totalHpFor(A);
+        const totB = totalHpFor(B);
+        let sign = 0;
+        let flips = 0;
+        const deficit = [0, 0];
+        let showdownAt = null;
+        let matchPoint = false;
+        let ticks = 0;
+        while (!state.koPending && !state.finished && state.elapsed < SCAN_MAX_TIME) {
+          simTick();
+          ticks += 1;
+          if (ticks % 30 !== 0) continue;
+          const lead = remainingHp(A) / totA - remainingHp(B) / totB;
+          const sg = lead > 0.04 ? 1 : lead < -0.04 ? -1 : sign;
+          if (sign !== 0 && sg !== sign) flips += 1;
+          sign = sg;
+          deficit[0] = Math.max(deficit[0], -lead);
+          deficit[1] = Math.max(deficit[1], lead);
+          if (A.alive && B.alive && A.phasesLeft === 1 && B.phasesLeft === 1) {
+            if (showdownAt === null) showdownAt = state.elapsed;
+            if (A.hp <= 0.35 * A.maxHp && B.hp <= 0.35 * B.maxHp) matchPoint = true;
+          }
+        }
+        const w = A.alive && !B.alive ? 0 : B.alive && !A.alive ? 1 : -1;
+        const champ = w >= 0 ? fs[w] : null;
+        return {
+          seed,
+          winner: w,
+          winnerName: champ ? champ.name : "NO KO",
+          winnerColor: champ ? champ.color : "#94a3b8",
+          time: state.elapsed,
+          margin: champ ? remainingHp(champ) / totalHpFor(champ) : 1,
+          comeback: w >= 0 ? deficit[w] : 0,
+          flips,
+          matchPoint,
+          clutch: Boolean(champ && champ.phasesLeft === 1 && champ.hp <= 0.25 * champ.maxHp),
+          showdown: showdownAt !== null ? state.elapsed - showdownAt : 0,
+          finish: state.lastHitSource,
+        };
+      }
+
+      // Multi-fighter Royale telemetry (3-16 contenders)
+      const tots = fs.map(totalHpFor);
+      const deficit = fs.map(() => 0);
+      let leader = -1;
       let flips = 0;
-      const deficit = [0, 0];
       let showdownAt = null;
       let matchPoint = false;
       let ticks = 0;
@@ -8037,26 +9869,47 @@
         simTick();
         ticks += 1;
         if (ticks % 30 !== 0) continue;
-        const lead = remainingHp(A) / totA - remainingHp(B) / totB;
-        const sg = lead > 0.04 ? 1 : lead < -0.04 ? -1 : sign;
-        if (sign !== 0 && sg !== sign) flips += 1;
-        sign = sg;
-        deficit[0] = Math.max(deficit[0], -lead);
-        deficit[1] = Math.max(deficit[1], lead);
-        if (A.alive && B.alive && A.phasesLeft === 1 && B.phasesLeft === 1) {
+        const shares = fs.map((f, idx) => (f.alive ? remainingHp(f) / tots[idx] : 0));
+        let topIdx = -1;
+        let topShare = -1;
+        let secondShare = -1;
+        let aliveCount = 0;
+        for (let i = 0; i < fs.length; i++) {
+          if (!fs[i].alive) continue;
+          aliveCount += 1;
+          if (shares[i] > topShare) {
+            secondShare = topShare;
+            topShare = shares[i];
+            topIdx = i;
+          } else if (shares[i] > secondShare) {
+            secondShare = shares[i];
+          }
+        }
+        if (topIdx >= 0 && topShare - Math.max(0, secondShare) > 0.04) {
+          if (leader >= 0 && topIdx !== leader) flips += 1;
+          leader = topIdx;
+        }
+        for (let i = 0; i < fs.length; i++) {
+          if (fs[i].alive) deficit[i] = Math.max(deficit[i], topShare - shares[i]);
+        }
+        if (aliveCount === 2) {
           if (showdownAt === null) showdownAt = state.elapsed;
-          if (A.hp <= 0.35 * A.maxHp && B.hp <= 0.35 * B.maxHp) matchPoint = true;
+          const aliveTwo = fs.filter((f) => f.alive);
+          if (aliveTwo[0].phasesLeft === 1 && aliveTwo[1].phasesLeft === 1 && aliveTwo[0].hp <= 0.35 * aliveTwo[0].maxHp && aliveTwo[1].hp <= 0.35 * aliveTwo[1].maxHp) {
+            matchPoint = true;
+          }
         }
       }
-      const w = A.alive && !B.alive ? 0 : B.alive && !A.alive ? 1 : -1;
-      const champ = w >= 0 ? state.fighters[w] : null;
+      const aliveIdx = fs.filter((f) => f.alive).map((f) => f.slot);
+      const w = aliveIdx.length === 1 ? aliveIdx[0] : -1;
+      const champ = w >= 0 ? fs[w] : null;
       return {
         seed,
         winner: w,
         winnerName: champ ? champ.name : "NO KO",
         winnerColor: champ ? champ.color : "#94a3b8",
         time: state.elapsed,
-        margin: champ ? remainingHp(champ) / totalHpFor(champ) : 1,
+        margin: champ ? remainingHp(champ) / tots[w] : 1,
         comeback: w >= 0 ? deficit[w] : 0,
         flips,
         matchPoint,
@@ -8221,24 +10074,89 @@
       && kitOk(e.a) && kitOk(e.b) && e.a !== e.b && Number.isInteger(e.seed) && resultOk(e.result));
   }
 
+  function leaguePlayedCount(lg) {
+    return lg && Array.isArray(lg.episodes) ? lg.episodes.filter((e) => e && e.result).length : 0;
+  }
+
+  function parseLeaguePayload(raw) {
+    if (!validLeague(raw)) return null;
+    raw.season = boundedInt(raw.season, 1, 9999, 1);
+    return raw;
+  }
+
   function loadLeague() {
     try {
-      const raw = JSON.parse(localStorage.getItem(LEAGUE_KEY) || "null");
-      if (validLeague(raw)) {
-        raw.season = boundedInt(raw.season, 1, 9999, 1);
-        return raw;
-      }
+      const parsed = parseLeaguePayload(JSON.parse(localStorage.getItem(LEAGUE_KEY) || "null"));
+      if (parsed) return parsed;
     } catch {}
     return newSeason(1);
   }
 
-  function saveLeague() {
+  function saveLeague(syncDisk = true, useBeacon = false) {
+    if (syncDisk) localSaveDirty = true;
     try {
       localStorage.setItem(LEAGUE_KEY, JSON.stringify(league));
     } catch {}
+    if (syncDisk) syncSaveToDisk({ league }, useBeacon);
   }
 
   let league = loadLeague();
+
+  function importLeagueBackup(payload) {
+    const candidate = payload && payload.league ? payload.league : payload;
+    const parsed = parseLeaguePayload(candidate);
+    if (!parsed) return { ok: false };
+    league = parsed;
+    if (payload && payload.stats && typeof payload.stats === "object") {
+      persistentStats = normalizeStats(payload.stats);
+      saveStats(persistentStats, true);
+    }
+    if (payload && payload.custom && payload.custom.p1 && payload.custom.p2) {
+      state.custom = normalizeCustomConfig(payload.custom);
+      try { localStorage.setItem(PRESET_KEY, JSON.stringify(state.custom)); } catch {}
+      syncSaveToDisk({ custom: state.custom });
+      syncCustomEditorFields();
+    }
+    saveLeague(true);
+    if (state.mode === "league" || state.setupTab === "league") enterLeagueMode(true);
+    else renderLeaguePanel();
+    if (state.setupTab === "history") renderHistoryPanel();
+    updateHud();
+    return { ok: true, season: league.season, played: leaguePlayedCount(league) };
+  }
+
+  function enterLeagueMode(force = false) {
+    if (!force && state.mode === "league" && currentLeagueEpisode()) return false;
+    const cur = currentLeagueEpisode();
+    const next = nextLeagueIndex();
+    const idx = cur && !cur.result ? state.leagueEp : next >= 0 ? next : league.episodes.length - 1;
+    loadLeagueEpisode(idx);
+    return true;
+  }
+
+  function restartLeagueEpisode(index = state.leagueEp, { autoStart = false } = {}) {
+    if (state.scanning) return false;
+    const idx = Number.isInteger(index) ? index : state.leagueEp;
+    const e = idx !== null && idx >= 0 ? league.episodes[idx] : null;
+    if (!e) return false;
+    if (recorderState.active) stopRecording();
+    const label = leagueStageLabel(e);
+    if (e.result) {
+      e.result = null;
+      // Clear unplayed downstream playoff brackets so ensurePlayoffs() rebuilds them cleanly if standings change.
+      if (e.stage === "RR") {
+        league.episodes = league.episodes.filter((x) => x.stage === "RR" || x.result !== null);
+      } else if (e.stage === "SF1" || e.stage === "SF2") {
+        league.episodes = league.episodes.filter((x) => x.stage !== "FINAL" || x.result !== null);
+      }
+      saveLeague(true);
+    }
+    loadLeagueEpisode(idx);
+    if (autoStart) resetMatch(true);
+    setLeagueSaveStatus(`Cleared ${label} score — ready to replay & save`, false, 5000);
+    triggerAlertBanner(`${label} SCORE RESET`);
+    return true;
+  }
 
   function leagueTable() {
     const rows = ARCHETYPES.map((k, i) => ({ i, w: 0, l: 0, net: 0 }));
@@ -8333,7 +10251,7 @@
 
   // Called from finalizeVictory. Only an untouched episode counts: same pair,
   // same seed, standard league rules, and only its first result.
-  function recordLeagueResult(champ, loser) {
+  function recordLeagueResult(champ, loser, useBeacon = false) {
     const e = currentLeagueEpisode();
     if (!e || e.result) return false;
     const rulesOk = state.map === "sanctum" && state.mods.orbs && state.mods.shrink && state.mods.secrets;
@@ -8349,7 +10267,7 @@
       finish: state.lastHitSource,
     };
     ensurePlayoffs();
-    saveLeague();
+    saveLeague(true, useBeacon);
     renderLeaguePanel();
     return true;
   }
@@ -8396,6 +10314,11 @@
       ui.btnLeagueRec.disabled = !next;
       ui.btnLeagueRec.textContent = next ? `● REC ${leagueStageLabel(next)}` : "● REC";
     }
+    if (ui.btnLeagueRedoEp) {
+      const canRedo = Boolean(cur && cur.result);
+      ui.btnLeagueRedoEp.disabled = !canRedo;
+      ui.btnLeagueRedoEp.textContent = canRedo ? `↻ Redo ${leagueStageLabel(cur)}` : "↻ Redo EP";
+    }
     if (ui.leagueEpisodes) {
       ui.leagueEpisodes.innerHTML = league.episodes.map((e, idx) => {
         const ka = ARCHETYPES[e.a];
@@ -8408,6 +10331,7 @@
         </button>`;
       }).join("");
     }
+    if (performance.now() >= leagueStatusHoldUntil) setLeagueSaveStatus(defaultLeagueSaveText());
   }
 
   // Read-only Inspection Hook for Verification / QA
@@ -8492,6 +10416,12 @@
       embers: reelFx.embers.length,
       shake: +(reelFx.shake.mag * fxLeft(reelFx.shake, animNow())).toFixed(2),
       announcer: sound.announcer,
+      bgm: {
+        enabled: Boolean(sound.bgmEnabled),
+        source: sound.bgmSource || "synth",
+        stage: sound.bgmActiveStage || 0,
+        customName: sound.customBgm ? sound.customBgm.name : null,
+      },
       preroll: state.preroll.active ? state.preroll.t : null,
       lastPhaseBreakAt: state.lastPhaseBreak ? state.lastPhaseBreak.at : null,
       skillSince: state.fighters.map((f) => state.elapsed - f.skillFiredAt),
@@ -8566,16 +10496,23 @@
   // the post-KO slow motion only delay ticks or move the already-decided fighters,
   // so they never change the outcome.
   function advanceFrame(rawDt) {
-    const [lf0, lf1] = state.fighters;
-    const anyPhase2Plus = Boolean((lf0 && lf0.phaseStage >= 2) || (lf1 && lf1.phaseStage >= 2));
-    const anyHighTension = Boolean((lf0 && lf0.tension >= 75) || (lf1 && lf1.tension >= 75));
-    const anyCritPhase = Boolean((lf0 && lf0.phasesLeft === 1) || (lf1 && lf1.phasesLeft === 1));
+    const aliveFs = state.fighters.filter((f) => f && f.alive);
+    const anyPhase2Plus = aliveFs.some((f) => f.phaseStage >= 2);
+    const anyHighTension = aliveFs.some((f) => f.tension >= 75);
+    const anyCritPhase = aliveFs.some((f) => f.phasesLeft === 1);
     const pulseIntensity = (state.running && !state.paused && !state.finished && !state.koPending && !state.intro.active)
       ? (state.finalShowdownTriggered || state.elapsed >= 45 || state.domain.active || anyCritPhase ? 2 : (anyPhase2Plus || anyHighTension ? 1 : 0))
       : 0;
     stepTension(rawDt);
+    // Phonk BGM plays across intro (filtered build-up), main duel, and phase 2+/showdown climax;
+    // drops dead on KO, yields to pause/mute, and replaces the simpler stepPulse beat when active.
+    const bgmStage = (!HEADLESS && state.running && !state.paused && !state.finished && !state.koPending && sound.enabled && sound.bgmEnabled)
+      ? ((state.preroll.active || state.intro.active) ? 1 : (anyPhase2Plus || state.domain.active || state.finalShowdownTriggered || state.elapsed >= 45 || tensionFx.heart > 0) ? 3 : 2)
+      : 0;
+    if (sound.stepBgm) sound.stepBgm(bgmStage);
     // On the last legs the heartbeat replaces the Pulse rhythm.
-    sound.stepPulse(rawDt, tensionFx.heart > 0 ? 0 : pulseIntensity);
+    const bgmActive = Boolean(sound.isBgmPlaying && sound.isBgmPlaying());
+    sound.stepPulse(rawDt, (tensionFx.heart > 0 || bgmActive) ? 0 : pulseIntensity);
 
     if (state.running && !state.paused && !state.finished) {
       if (state.preroll.active) {
@@ -8655,22 +10592,20 @@
     if (!(state.running && state.paused)) state.animClock = now;
     advanceFrame(rawDt);
 
-    // While recording, draw (and so capture) on a steady 30 fps grid: every frame of the
-    // clip is 33.3 ms after the last one, and the GPU and the video encoder get half the
-    // work. Capturing "up to 60 fps" gave clips of about 30 fps with uneven gaps, which
-    // is what looked choppy. The match itself still advances every frame.
+    // While recording, paint up to REC_FPS (60 fps) with a drift-free interval check so
+    // 60 Hz displays capture every frame cleanly without 30fps aliasing/double-drops.
     let draw = true;
     if (recorderState.active) {
-      if (now >= recorderState.nextDrawAt - 4) {
-        const late = now - recorderState.nextDrawAt > REC_FRAME_MS;
-        recorderState.nextDrawAt = late ? now + REC_FRAME_MS : recorderState.nextDrawAt + REC_FRAME_MS;
-      } else {
+      if (recorderState.lastDrawAt && now - recorderState.lastDrawAt < MIN_REC_INTERVAL_MS) {
         draw = false;
+      } else {
+        recorderState.lastDrawAt = now;
       }
     }
     if (draw) {
       withInterpolation(() => {
         render();
+        flushThumbPeak();
         if (state.clipMode || recorderState.active) renderReel();
       });
     }
@@ -8682,8 +10617,94 @@
     requestAnimationFrame(loop);
   }
 
+  async function hydrateLocalSave() {
+    if (!HAS_LOCAL_SAVE) return;
+    let hadLocalLeague = false;
+    let hadLocalStats = false;
+    let hadLocalPreset = false;
+    try {
+      hadLocalLeague = Boolean(localStorage.getItem(LEAGUE_KEY));
+      hadLocalStats = Boolean(localStorage.getItem(STATS_KEY));
+      hadLocalPreset = Boolean(localStorage.getItem(PRESET_KEY));
+    } catch {}
+    try {
+      const res = await fetch("/api/save", { cache: "no-store" });
+      if (!res.ok) return;
+      const body = await res.json();
+      diskSaveReached = true;
+      const data = body && body.data && typeof body.data === "object" ? body.data : null;
+      const localPlayed = leaguePlayedCount(league);
+
+      if (!data) {
+        const seedPatch = {};
+        if (localPlayed > 0 || league.season > 1) seedPatch.league = league;
+        if (persistentStats.totalMatches > 0) seedPatch.stats = persistentStats;
+        if (hadLocalPreset) seedPatch.custom = state.custom;
+        if (Object.keys(seedPatch).length > 0) syncSaveToDisk(seedPatch);
+        if (performance.now() >= leagueStatusHoldUntil) setLeagueSaveStatus(defaultLeagueSaveText());
+        return;
+      }
+
+      if (!localSaveDirty) {
+        const pushBack = {};
+        const serverLeague = data.league ? parseLeaguePayload(data.league) : null;
+        if (serverLeague) {
+          const serverPlayed = leaguePlayedCount(serverLeague);
+          const serverAhead = !hadLocalLeague
+            || serverLeague.season > league.season
+            || (serverLeague.season === league.season && serverPlayed > localPlayed);
+          if (serverAhead) {
+            league = serverLeague;
+            saveLeague(false);
+            if (state.mode === "league" && !state.running) enterLeagueMode(true);
+            else renderLeaguePanel();
+          } else if (league.season > serverLeague.season || (league.season === serverLeague.season && localPlayed > serverPlayed)) {
+            pushBack.league = league;
+          }
+        } else if (localPlayed > 0 || league.season > 1) {
+          pushBack.league = league;
+        }
+
+        if (data.stats && typeof data.stats === "object") {
+          const serverStats = normalizeStats(data.stats);
+          if (!hadLocalStats || serverStats.totalMatches > persistentStats.totalMatches) {
+            persistentStats = serverStats;
+            saveStats(persistentStats, false);
+            renderHistoryPanel();
+            updateHud();
+          } else if (persistentStats.totalMatches > serverStats.totalMatches) {
+            pushBack.stats = persistentStats;
+          }
+        } else if (persistentStats.totalMatches > 0) {
+          pushBack.stats = persistentStats;
+        }
+
+        if (!hadLocalPreset && data.custom && data.custom.p1 && data.custom.p2) {
+          state.custom = normalizeCustomConfig(data.custom);
+          try { localStorage.setItem(PRESET_KEY, JSON.stringify(state.custom)); } catch {}
+          syncCustomEditorFields();
+        }
+
+        if (Object.keys(pushBack).length > 0) syncSaveToDisk(pushBack);
+      }
+
+      if (performance.now() >= leagueStatusHoldUntil) setLeagueSaveStatus(defaultLeagueSaveText());
+    } catch {}
+  }
+
+  if (typeof window !== "undefined") {
+    window.addEventListener("pagehide", () => {
+      if (state.koPending && !state.finished && currentLeagueEpisode()) {
+        const champ = state.fighters.find((f) => f.alive) || state.fighters[0];
+        const loser = state.fighters.find((f) => f !== champ) || state.fighters[1];
+        if (champ && loser) recordLeagueResult(champ, loser, true);
+      }
+    });
+  }
+
   buildMatchupUI();
   syncCustomEditorFields();
   resetMatch(false);
+  hydrateLocalSave();
   requestAnimationFrame(loop);
 })();

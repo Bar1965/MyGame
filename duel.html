@@ -42,6 +42,7 @@
           <button type="button" class="seg-btn active" data-mode="standard">Duel 3P</button>
           <button type="button" class="seg-btn" data-mode="boss">Boss 5P</button>
           <button type="button" class="seg-btn" data-mode="hyper">Hyper</button>
+          <button type="button" class="seg-btn" data-mode="royale" title="Free-For-All Battle Royale: 3, 4, 5, 6 or up to 16 cores at once">Royale</button>
           <button type="button" class="seg-btn" data-mode="gauntlet">Gauntlet</button>
           <button type="button" class="seg-btn" data-mode="bracket">Bracket</button>
           <button type="button" class="seg-btn" data-mode="league" title="Aura League: a season of numbered episodes with a standings table">League</button>
@@ -84,6 +85,15 @@
           <button type="button" id="btnRecord" class="btn-toggle btn-record" aria-pressed="false" title="Record a 9:16 Reels clip (1080×1920 with HUD, MP4 in Chrome/Edge). Starts a fresh match and stops itself after the KO. Shortcut: V">
             <span class="rec-dot" aria-hidden="true"></span>
             <span class="btn-label">REC</span>
+          </button>
+
+          <button type="button" id="btnThumb" class="btn-toggle" aria-pressed="false" title="Open Auto Thumbnail Maker (16:9 YouTube &amp; 9:16 Shorts Cover)">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="16" rx="2" />
+              <circle cx="8.5" cy="9.5" r="1.5" />
+              <path d="m21 16-5-5-5 5-3-3-5 4" />
+            </svg>
+            <span class="btn-label">Thumb</span>
           </button>
 
           <button type="button" id="btnIntro" class="btn-toggle active" aria-pressed="true" title="Toggle Setup, Customizer &amp; History (Esc)">
@@ -145,6 +155,10 @@
       <button type="button" id="modPulse" class="btn-toggle active" aria-pressed="true" title="Adaptive Procedural Heartbeat Pulse">Pulse</button>
       <button type="button" id="modSkillIntro" class="btn-toggle active" aria-pressed="true" title="9:16 Clip / REC: describe both fighters' skills for 2.8 s before the face-off">Skill Intro</button>
       <button type="button" id="modAnnouncer" class="btn-toggle active" aria-pressed="true" title="Announcer voice: READY, FIGHT, FINAL ROUND, COMBO BREAKER, SUDDEN DEATH, WINNER">Announcer</button>
+      <button type="button" id="modBgm" class="btn-toggle" aria-pressed="false" title="Phonk Background Music (built-in Synth Phonk or imported custom track; recorded by REC)">Phonk BGM</button>
+      <button type="button" id="btnBgmFile" class="btn-toggle bgm-file-btn" title="Import a custom .mp3, .ogg, or .wav Phonk track (mixed into REC)">♪ Load Track</button>
+      <button type="button" id="btnBgmSynth" class="btn-toggle hidden" title="Switch back to built-in Synth Phonk">↺ Synth</button>
+      <input id="bgmFileInput" type="file" accept="audio/*" class="hidden" />
       <button type="button" id="btnShuffle" class="btn-toggle" title="Randomize Fighter Pair">Random Pair</button>
     </div>
 
@@ -188,6 +202,26 @@
           </div>
         </div>
 
+        <!-- Battle Royale Count Controls (visible in Royale mode) -->
+        <div id="royaleBar" class="royale-bar hidden" role="group" aria-label="Battle Royale Fighter Count">
+          <span class="royale-label">ROYALE</span>
+          <div id="royaleSizeGroup" class="segmented">
+            <button type="button" class="seg-btn" data-count="3">3P</button>
+            <button type="button" class="seg-btn active" data-count="4">4P</button>
+            <button type="button" class="seg-btn" data-count="5">5P</button>
+            <button type="button" class="seg-btn" data-count="6">6P</button>
+            <button type="button" class="seg-btn" data-count="8">8P</button>
+            <button type="button" class="seg-btn" data-count="10">10P</button>
+            <button type="button" class="seg-btn" data-count="12">12P</button>
+          </div>
+          <div class="royale-step">
+            <button type="button" id="btnRoyaleMinus" class="btn-step" aria-label="Decrease fighters">-</button>
+            <input id="royaleCountInput" type="number" min="3" max="16" value="4" aria-label="Fighter count (3 to 16)" />
+            <button type="button" id="btnRoyalePlus" class="btn-step" aria-label="Increase fighters">+</button>
+          </div>
+          <button type="button" id="btnShuffleRoyale" class="btn-toggle" title="Shuffle Royale Lineup &amp; Colors">🎲 Shuffle</button>
+        </div>
+
         <!-- 9:16 Reels frame (Clip mode): composited from the arena; this is what REC records -->
         <canvas id="reelCanvas" class="reel-canvas" width="1080" height="1920" aria-label="9:16 Reels preview"></canvas>
 
@@ -216,6 +250,9 @@
               <div id="winnerBreakdown" class="winner-breakdown"></div>
               <div class="modal-actions">
                 <button type="button" id="btnRematch" class="btn-primary large">↻ REMATCH</button>
+                <button type="button" id="btnWinRedoEp" class="btn-secondary hidden">↻ Restart EP</button>
+                <button type="button" id="btnWinThumb" class="btn-secondary">🖼 Thumbnail</button>
+                <button type="button" id="btnWinCaptions" class="btn-secondary">📋 Captions</button>
                 <button type="button" id="btnWinnerSetup" class="btn-secondary">Edit Match</button>
                 <button type="button" id="btnCloseWin" class="btn-secondary">Inspect Arena</button>
               </div>
@@ -264,7 +301,7 @@
             <div class="ready-body">
               <h2 id="readyTitle">1v1 Multi-Phase Force Duel</h2>
 
-              <div class="duel-picker">
+              <div id="duelPickerBox" class="duel-picker">
                 <div class="duel-slot">
                   <div class="slot-head">
                     <span class="duel-label">FIGHTER P1</span>
@@ -280,6 +317,14 @@
                   </div>
                   <div id="duelP2Pills" class="duel-pills"></div>
                 </div>
+              </div>
+
+              <div id="royaleRosterBox" class="royale-picker hidden">
+                <div class="royale-picker-head">
+                  <span class="duel-label">ROYALE LINEUP &amp; PREDICT WINNER (3–16)</span>
+                  <button type="button" id="btnSetupShuffleRoyale" class="btn-secondary small-btn">🎲 Shuffle Lineup</button>
+                </div>
+                <div id="royaleLineupPills" class="royale-lineup-grid"></div>
               </div>
 
               <div class="scan-box" aria-labelledby="scanTitle">
@@ -386,6 +431,10 @@
 
               <div class="custom-sliders">
                 <label class="slider-row">
+                  <div class="slider-head"><span>Arena Fighters (2 = 1v1, 3–16 = Royale)</span><strong id="valFighterCount">2 Fighters</strong></div>
+                  <input id="cFighterCount" type="range" min="2" max="16" step="1" value="2" />
+                </label>
+                <label class="slider-row">
                   <div class="slider-head"><span>Combat Speed Multiplier</span><strong id="valSpeedMul">1.00×</strong></div>
                   <input id="cSpeedMul" type="range" min="0.75" max="1.45" step="0.05" value="1.0" />
                 </label>
@@ -423,6 +472,16 @@
               <p class="predict-hint">Every core meets every other core once (15 episodes), then semifinals 1v4 and 2v3 and a final. Each episode plays its own fixed seed and only its first result counts. After an episode, FIGHT or REC moves on to the next one; click an episode below to replay it.</p>
               <div id="leagueTable" class="league-table"></div>
               <p id="leagueNext" class="league-next"></p>
+              <div class="league-save-bar">
+                <span id="leagueSaveStatus" class="league-save-status">Saved in browser</span>
+                <div class="league-save-actions">
+                  <button type="button" id="btnLeagueRedoEp" class="btn-secondary small-btn" disabled title="Clear only this episode's score so you can replay &amp; re-record it without resetting from EP 1">↻ Redo EP</button>
+                  <button type="button" id="btnLeagueCaptions" class="btn-secondary small-btn" title="Generate copy-paste YouTube Shorts, Reels, TikTok &amp; Pinned Comment">📋 Captions</button>
+                  <button type="button" id="btnLeagueExport" class="btn-secondary small-btn" title="Download Season &amp; Stats backup (.json)">Export Save</button>
+                  <button type="button" id="btnLeagueImport" class="btn-secondary small-btn" title="Restore Season &amp; Stats backup (.json)">Import Save</button>
+                  <input id="leagueImportInput" type="file" accept=".json,application/json" hidden />
+                </div>
+              </div>
               <div id="leagueEpisodes" class="league-episodes"></div>
             </div>
             <div class="modal-actions ready-footer">
@@ -455,8 +514,157 @@
     </footer>
   </div>
 
+  <!-- Auto Thumbnail Maker Modal -->
+  <div id="thumbModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="thumbTitle">
+    <div class="modal-card thumb-card">
+      <button type="button" id="btnCloseThumb" class="modal-close-btn" aria-label="Close thumbnail maker">×</button>
+      <div class="thumb-head">
+        <div>
+          <span class="modal-badge gold">AUTO THUMBNAIL MAKER</span>
+          <h2 id="thumbTitle">Cover &amp; Poster Generator</h2>
+        </div>
+        <span id="thumbPeakBadge" class="thumb-peak-badge">STUDIO READY</span>
+      </div>
+
+      <div class="thumb-layout">
+        <div id="thumbPreviewWrap" class="thumb-preview-stage">
+          <canvas id="thumbCanvas" width="1280" height="720"></canvas>
+        </div>
+
+        <div class="thumb-controls">
+          <div class="thumb-group">
+            <span class="thumb-label">Format Ratio</span>
+            <div id="thumbRatioGroup" class="segmented">
+              <button type="button" class="seg-btn active" data-ratio="16:9">16:9 YouTube</button>
+              <button type="button" class="seg-btn" data-ratio="9:16">9:16 Shorts</button>
+            </div>
+          </div>
+
+          <div class="thumb-group">
+            <span class="thumb-label">Visual Theme</span>
+            <div id="thumbStyleGroup" class="segmented">
+              <button type="button" class="seg-btn active" data-style="cyber">Cyber Neon</button>
+              <button type="button" class="seg-btn" data-style="inferno">Inferno</button>
+              <button type="button" class="seg-btn" data-style="manga">Dark Manga</button>
+              <button type="button" class="seg-btn" data-style="studio">Studio</button>
+            </div>
+          </div>
+
+          <div class="thumb-group">
+            <span class="thumb-label">Scene Source</span>
+            <div id="thumbSourceGroup" class="segmented">
+              <button type="button" class="seg-btn active" data-source="peak">Auto Peak</button>
+              <button type="button" class="seg-btn" data-source="live">Live Frame</button>
+              <button type="button" class="seg-btn" data-source="poster">Poster Only</button>
+            </div>
+          </div>
+
+          <label class="field-row">
+            <span>Top Eyebrow Tag</span>
+            <input id="tEyebrow" type="text" maxlength="44" value="AURA CLASH" />
+          </label>
+          <label class="field-row">
+            <span>Main Headline</span>
+            <input id="tHeadline" type="text" maxlength="40" value="AETHER VS CRIMSON" />
+          </label>
+          <div class="thumb-hook-row">
+            <label class="field-row" style="flex:1">
+              <span>Bottom Sub-Hook</span>
+              <input id="tSubhook" type="text" maxlength="44" value="WHO BREAKS FIRST?" />
+            </label>
+            <button type="button" id="btnRandHook" class="btn-secondary small-btn" title="Cycle Viral Hook">🎲 Hook</button>
+          </div>
+
+          <label class="thumb-check">
+            <input id="tShowPortraits" type="checkbox" checked />
+            <span>Overlay Mega High-Res Core Renders</span>
+          </label>
+
+          <div class="thumb-actions">
+            <button type="button" id="btnRegenThumb" class="btn-secondary">↻ Auto Fill</button>
+            <button type="button" id="btnThumbCaptions" class="btn-secondary">📋 Captions</button>
+            <button type="button" id="btnCopyThumb" class="btn-secondary">📋 Copy PNG</button>
+            <button type="button" id="btnDownloadThumb" class="btn-primary large">⬇ Download PNG</button>
+          </div>
+          <span id="thumbStatus" class="thumb-status"></span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Creator Social Upload Pack Modal -->
+  <div id="socialModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="socialTitle">
+    <div class="modal-card social-card">
+      <button type="button" id="btnCloseSocial" class="modal-close-btn" aria-label="Close captions modal">×</button>
+      <div class="social-header">
+        <div>
+          <span class="modal-badge gold">CREATOR UPLOAD PACK</span>
+          <h2 id="socialTitle">AURA LEAGUE S1 • EP 1/18</h2>
+          <p id="socialSub" class="social-sub"></p>
+        </div>
+        <div class="social-top-controls">
+          <div id="socialSpoilerGroup" class="segmented" role="group" aria-label="Caption Spoiler Mode">
+            <button type="button" class="seg-btn active" data-spoiler="0">Spoiler-Free</button>
+            <button type="button" class="seg-btn" data-spoiler="1">Include Winner</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="social-grid">
+        <section class="social-block">
+          <div class="social-block-head">
+            <strong>YouTube Shorts • Title &amp; Description</strong>
+            <div class="social-title-bar">
+              <div id="scTitleOptGroup" class="segmented" role="group" aria-label="YouTube Title Variants">
+                <button type="button" class="seg-btn active" data-tidx="0">Title 1</button>
+                <button type="button" class="seg-btn" data-tidx="1">Title 2</button>
+                <button type="button" class="seg-btn" data-tidx="2">Title 3</button>
+              </div>
+              <button type="button" id="btnCopyYtTitle" class="btn-secondary small-btn">Copy Title</button>
+              <button type="button" id="btnCopyYtDesc" class="btn-secondary small-btn">Copy Desc</button>
+            </div>
+          </div>
+          <input id="scYtTitle" class="social-input" type="text" readonly aria-label="YouTube Shorts Title" />
+          <textarea id="scYtDesc" class="social-textarea social-textarea-tall" readonly aria-label="YouTube Shorts Description"></textarea>
+        </section>
+
+        <section class="social-block">
+          <div class="social-block-head">
+            <strong>Instagram Reels</strong>
+            <button type="button" id="btnCopyIg" class="btn-secondary small-btn">Copy IG</button>
+          </div>
+          <textarea id="scIg" class="social-textarea" readonly aria-label="Instagram Reels Caption"></textarea>
+        </section>
+
+        <section class="social-block">
+          <div class="social-block-head">
+            <strong>TikTok</strong>
+            <button type="button" id="btnCopyTt" class="btn-secondary small-btn">Copy TikTok</button>
+          </div>
+          <textarea id="scTt" class="social-textarea social-textarea-short" readonly aria-label="TikTok Caption"></textarea>
+        </section>
+
+        <section class="social-block">
+          <div class="social-block-head">
+            <strong>Pinned Comment (All Platforms)</strong>
+            <button type="button" id="btnCopyPin" class="btn-secondary small-btn">Copy Comment</button>
+          </div>
+          <textarea id="scPin" class="social-textarea social-textarea-short" readonly aria-label="Pinned Comment"></textarea>
+        </section>
+      </div>
+
+      <div class="social-footer">
+        <span id="scStatus" class="social-status"></span>
+        <div class="social-footer-actions">
+          <button type="button" id="btnCopyAllSocial" class="btn-primary">📋 Copy Full Upload Sheet</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <script src="sfx-bank.js"></script>
   <script src="duel-roster.js"></script>
+  <script src="thumb-maker.js"></script>
   <script src="duel-engine.js"></script>
 </body>
 </html>
