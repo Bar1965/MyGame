@@ -310,6 +310,7 @@
     btnSpawnOrb: document.getElementById("btnSpawnOrb"),
 
     mapGroup: document.getElementById("mapGroup"),
+    skinGroup: document.getElementById("skinGroup"),
     modOrbs: document.getElementById("modOrbs"),
     modShrink: document.getElementById("modShrink"),
     modSecrets: document.getElementById("modSecrets"),
@@ -569,6 +570,7 @@
     skillIntro: true, // show the skill description screen before the face-off (Clip/REC)
     autoTempo: true, // Clip/REC: fast-forward the quiet stretches (presentation only)
     showOdds: true, // Clip/REC: pre-fight win odds on the intro, UPSET! on the winner card
+    arenaSkin: "auto", // Mods "Arena Skin": "auto" | "classic" | "s2" (presentation only, see arenaSkin())
     tempo: { mul: 1 }, // current auto-tempo multiplier (render side)
     forecast: null, // { seed, time, winner, moments, odds, live } for the current Clip/REC match
     preroll: { active: false, t: 0, dur: PREROLL_DUR, used: false },
@@ -682,6 +684,7 @@
     confetti: [],
     embers: [],
     comboVoiceAt: -1e9, // sim time of the last "COMBO BREAKER" call (one per 20 s)
+    koLook: null, // Season 2 KO look in progress (startKoLook)
   };
 
   // Render-clock juice for Desktop Arena mode (!clipMode && !recording) so desktop
@@ -692,6 +695,7 @@
     speedBurst: { at: -1e9, dur: 0, color: "#ffffff", x: ARENA_SIZE * 0.5, y: ARENA_SIZE * 0.5 },
     flashes: [],
     rings: [],
+    koLook: null,
   };
 
   // Tension, presentation only like reelFx (reads the match, never writes it). Once a
@@ -1303,7 +1307,9 @@
     reelFx.shards.length = 0;
     reelFx.confetti.length = 0;
     reelFx.comboVoiceAt = -1e9;
+    reelFx.koLook = null;
 
+    arenaFx.koLook = null;
     arenaFx.punch.at = -1e9;
     arenaFx.speedBurst.at = -1e9;
     arenaFx.flashes.length = 0;
@@ -2351,7 +2357,10 @@
         tensionFx.heart = 0;
         tensionFx.koFreeze = TENSION.koFreeze;
         triggerCamFocus(f.x, f.y, 0.18, 0.50, (f.slot === 0 ? 1 : -1) * 0.034);
-        if (reel) {
+        const look = koLookKind();
+        if (look !== "classic") {
+          startKoLook(look, f, reel, arenaY(f.y < ARENA_SIZE / 2 ? 0.74 : 0.26));
+        } else if (reel) {
           fxFlash("#ffffff", 0.75, 0.3);
           fxFlash(f.color, 0.55, 0.8, "edge");
           fxShake(24, 0.45);
@@ -6027,12 +6036,47 @@
     }
   }
 
-  // Static floor layers, cached per theme and pixel ratio: the background (screen space)
-  // and the dot grid with the centre ring (world space, it moves with the camera). Two
-  // image draws per frame replace a full-canvas gradient and ~290 tiny rects.
+  // --- Arena skins (presentation only) ---
+  // "classic" is the Sanctum look every Season 1 episode is recorded in. "s2" is Nova
+  // Rift, the Season 2 look: a graphite floor with indigo and plum nebula light, a hex
+  // lattice and a centre sigil, indigo walls with diamond studs, its own 9:16 backdrop
+  // and two alternative KO looks. Every core keeps its colour, so the floor stays dark
+  // and close to neutral where the cores fight (ABYSS purple, WILDCARD emerald, TEMPEST
+  // lime, ZENITH white...), and the wall indigo sits between AETHER sky and ABYSS purple
+  // instead of matching any core. Skins only change drawing: no match state, no rng().
+  const NOVA = {
+    floorIn: "#141321",
+    floorOut: "#07070c",
+    nebulaA: "99, 102, 241", // indigo, top-left
+    nebulaB: "168, 41, 160", // plum, bottom-right
+    lattice: "rgba(165, 180, 252, 0.08)",
+    sigil: "129, 140, 248",
+    wall: "#818cf8",
+    wallInner: "rgba(224, 231, 255, 0.3)",
+    stud: "#c7d2fe",
+    studFill: "#0d0b1f",
+    bezel: "#1c1942",
+  };
+  let bodySkinS2 = false; // body.skin-s2 (desktop bezel colour), synced by render()
+
+  // Which skin the arena wears right now. League seasons decide for themselves so an
+  // episode always looks like the rest of its season: Season 1 stays classic whatever
+  // the Mods choice says (episodes are still being recorded), Season 2+ is Nova Rift
+  // unless the owner picks Classic. Outside the league "Auto" is classic and "S2"
+  // previews Nova Rift. The light theme always keeps the classic look.
+  function arenaSkin() {
+    if (!state.darkTheme || state.arenaSkin === "classic") return "classic";
+    if (state.mode === "league" && state.leagueEp !== null && league) return league.season >= 2 ? "s2" : "classic";
+    return state.arenaSkin === "s2" ? "s2" : "classic";
+  }
+
+  // Static floor layers, cached per theme, skin and pixel ratio: the background (screen
+  // space) and the dot grid with the centre ring (world space, it moves with the camera).
+  // Two image draws per frame replace a full-canvas gradient and ~290 tiny rects.
   const floorCache = { key: "", bg: null, grid: null };
-  function floorLayers(isLight) {
-    const key = `${isLight ? 1 : 0}|${DPR}`;
+  function floorLayers(isLight, skin = "classic") {
+    const nova = skin === "s2" && !isLight;
+    const key = `${isLight ? 1 : 0}|${DPR}|${nova ? "s2" : "classic"}`;
     if (floorCache.key === key) return floorCache;
     const W = ARENA_SIZE;
     const px = Math.round(W * DPR);
@@ -6045,6 +6089,12 @@
       return [c, g];
     };
     const [bg, bgx] = layer();
+    if (nova) {
+      const [grid, gx] = layer();
+      drawNovaFloor(bgx, gx, W);
+      Object.assign(floorCache, { key, bg, grid });
+      return floorCache;
+    }
     if (isLight) {
       bgx.fillStyle = "#ffffff";
     } else {
@@ -6066,6 +6116,484 @@
     gx.stroke();
     Object.assign(floorCache, { key, bg, grid });
     return floorCache;
+  }
+
+  // Nova Rift floor, drawn once into the floor cache. bgx: screen-space background
+  // (graphite, two faint nebula glows, a darker band outside the walls). gx: world-space
+  // layer (hex lattice inside the walls, centre sigil).
+  function drawNovaFloor(bgx, gx, W) {
+    const c = W / 2;
+    const base = bgx.createRadialGradient(c, c, 30, c, c, W * 0.74);
+    base.addColorStop(0, NOVA.floorIn);
+    base.addColorStop(1, NOVA.floorOut);
+    bgx.fillStyle = base;
+    bgx.fillRect(0, 0, W, W);
+    const glow = (x, y, r, rgb, a) => {
+      const gr = bgx.createRadialGradient(x, y, 0, x, y, r);
+      gr.addColorStop(0, `rgba(${rgb}, ${a})`);
+      gr.addColorStop(1, `rgba(${rgb}, 0)`);
+      bgx.fillStyle = gr;
+      bgx.fillRect(0, 0, W, W);
+    };
+    glow(W * 0.08, W * 0.06, W * 0.62, NOVA.nebulaA, 0.22);
+    glow(W * 0.94, W * 0.95, W * 0.56, NOVA.nebulaB, 0.13);
+    bgx.fillStyle = "rgba(2, 2, 8, 0.6)";
+    bgx.fillRect(0, 0, W, WALL_PAD);
+    bgx.fillRect(0, W - WALL_PAD, W, WALL_PAD);
+    bgx.fillRect(0, WALL_PAD, WALL_PAD, W - WALL_PAD * 2);
+    bgx.fillRect(W - WALL_PAD, WALL_PAD, WALL_PAD, W - WALL_PAD * 2);
+
+    // Hex lattice (pointy-top, centred on the arena), one path and one stroke.
+    gx.save();
+    gx.beginPath();
+    gx.rect(WALL_PAD, WALL_PAD, W - WALL_PAD * 2, W - WALL_PAD * 2);
+    gx.clip();
+    const a = 19;
+    const hw = Math.sqrt(3) * a;
+    gx.beginPath();
+    for (let row = -12; row <= 12; row++) {
+      const cy = c + row * a * 1.5;
+      const off = (((row % 2) + 2) % 2) * hw * 0.5;
+      for (let col = -10; col <= 10; col++) {
+        const cx = c + col * hw + off;
+        for (let k = 0; k < 6; k++) {
+          const ang = -Math.PI / 2 + (k * Math.PI) / 3;
+          const x = cx + Math.cos(ang) * a;
+          const y = cy + Math.sin(ang) * a;
+          if (k === 0) gx.moveTo(x, y);
+          else gx.lineTo(x, y);
+        }
+        gx.closePath();
+      }
+    }
+    gx.strokeStyle = NOVA.lattice;
+    gx.lineWidth = 1;
+    gx.stroke();
+    // A clean plate under the sigil.
+    gx.globalCompositeOperation = "destination-out";
+    const plate = gx.createRadialGradient(c, c, 96, c, c, 132);
+    plate.addColorStop(0, "rgba(0, 0, 0, 0.85)");
+    plate.addColorStop(1, "rgba(0, 0, 0, 0)");
+    gx.fillStyle = plate;
+    gx.fillRect(c - 140, c - 140, 280, 280);
+    gx.globalCompositeOperation = "source-over";
+
+    // Centre sigil: two rings, a tick crown, a hexagon and six spokes.
+    const ring = (r, alpha, width) => {
+      gx.strokeStyle = `rgba(${NOVA.sigil}, ${alpha})`;
+      gx.lineWidth = width;
+      gx.beginPath();
+      gx.arc(c, c, r, 0, TWO_PI);
+      gx.stroke();
+    };
+    ring(130, 0.24, 1.5);
+    ring(121, 0.1, 1);
+    ring(28, 0.16, 1.2);
+    gx.strokeStyle = `rgba(${NOVA.sigil}, 0.22)`;
+    gx.lineWidth = 1.2;
+    gx.beginPath();
+    for (let i = 0; i < 48; i++) {
+      const ang = (i / 48) * TWO_PI;
+      const len = i % 4 === 0 ? 9 : 4;
+      gx.moveTo(c + Math.cos(ang) * 134, c + Math.sin(ang) * 134);
+      gx.lineTo(c + Math.cos(ang) * (134 + len), c + Math.sin(ang) * (134 + len));
+    }
+    gx.stroke();
+    gx.strokeStyle = "rgba(196, 181, 253, 0.12)";
+    gx.beginPath();
+    for (let k = 0; k <= 6; k++) {
+      const ang = (k * Math.PI) / 3;
+      const x = c + Math.cos(ang) * 84;
+      const y = c + Math.sin(ang) * 84;
+      if (k === 0) gx.moveTo(x, y);
+      else gx.lineTo(x, y);
+    }
+    for (let k = 0; k < 6; k++) {
+      const ang = (k * Math.PI) / 3;
+      gx.moveTo(c + Math.cos(ang) * 28, c + Math.sin(ang) * 28);
+      gx.lineTo(c + Math.cos(ang) * 84, c + Math.sin(ang) * 84);
+    }
+    gx.stroke();
+    gx.restore();
+  }
+
+  // Light ambient motion on the Nova Rift floor (world space, two strokes a frame): a
+  // dashed ring crawling around the sigil and two arcs turning the other way.
+  function drawNovaAmbient(g, now) {
+    const c = ARENA_SIZE / 2;
+    g.save();
+    g.lineCap = "round";
+    g.strokeStyle = NOVA.wall;
+    g.globalAlpha = 0.16;
+    g.lineWidth = 2;
+    g.setLineDash([22, 16]);
+    g.lineDashOffset = -(now * 0.012) % 38;
+    g.beginPath();
+    g.arc(c, c, 152, 0, TWO_PI);
+    g.stroke();
+    g.setLineDash([]);
+    const a = -(now * 0.0004) % TWO_PI;
+    g.strokeStyle = "#c4b5fd";
+    g.globalAlpha = 0.13;
+    g.lineWidth = 2.5;
+    g.beginPath();
+    g.arc(c, c, 104, a, a + 0.7);
+    g.moveTo(c + Math.cos(a + Math.PI) * 104, c + Math.sin(a + Math.PI) * 104);
+    g.arc(c, c, 104, a + Math.PI, a + Math.PI + 0.7);
+    g.stroke();
+    g.restore();
+  }
+
+  // Nova Rift walls (screen space): a soft halo outside the wall only (a wide translucent
+  // stroke, no shadowBlur), the indigo wall, an inner hairline and diamond studs on the
+  // corners and wall midpoints. Wall hits and the shrinking border recolour it like the
+  // classic wall.
+  function drawNovaWalls(g, W, H, pad) {
+    const flash = state.wallFlash > 0.08 ? (state.wallFlashCol || NOVA.wall) : null;
+    const main = flash || (pad > WALL_PAD + 1 ? "#ef4444" : NOVA.wall);
+    const iw = W - WALL_PAD * 2;
+    const ih = H - WALL_PAD * 2;
+    g.save();
+    g.strokeStyle = flash || NOVA.wall;
+    g.globalAlpha = 0.22;
+    g.lineWidth = 8;
+    g.strokeRect(WALL_PAD - 5.5, WALL_PAD - 5.5, iw + 11, ih + 11);
+    g.globalAlpha = 1;
+    g.strokeStyle = main;
+    g.lineWidth = 3;
+    g.strokeRect(WALL_PAD, WALL_PAD, iw, ih);
+    g.strokeStyle = NOVA.wallInner;
+    g.lineWidth = 1;
+    g.strokeRect(WALL_PAD + 4.5, WALL_PAD + 4.5, iw - 9, ih - 9);
+    const L = WALL_PAD;
+    const R = W - WALL_PAD;
+    const T = WALL_PAD;
+    const B = H - WALL_PAD;
+    const studs = [[L, T, 6.5], [W / 2, T, 4.5], [R, T, 6.5], [R, H / 2, 4.5], [R, B, 6.5], [W / 2, B, 4.5], [L, B, 6.5], [L, H / 2, 4.5]];
+    g.beginPath();
+    for (const [x, y, r] of studs) {
+      g.moveTo(x, y - r);
+      g.lineTo(x + r, y);
+      g.lineTo(x, y + r);
+      g.lineTo(x - r, y);
+      g.closePath();
+    }
+    g.fillStyle = NOVA.studFill;
+    g.fill();
+    g.strokeStyle = flash || NOVA.stud;
+    g.lineWidth = 1.6;
+    g.stroke();
+    g.restore();
+  }
+
+  // --- Season 2 KO looks (presentation only) ---
+  // With the Nova Rift skin the KO plays one of two alternative looks; the classic skin
+  // keeps the original. Both run on the render clock inside the existing KO hold and
+  // slow motion (they are over ~1.5 s after the KO, before the winner card) and use
+  // Math.random only for their shapes. The pick depends only on the finished match:
+  // energy finishes go SUPERNOVA, impact finishes SHATTER, and every other finish
+  // (plain melee) is decided by a hash of the seed, so a seed always shows the same KO.
+  //   SHATTER: the screen glass cracks out from the KO point, holds, then falls away.
+  //   SUPERNOVA: the frame darkens and implodes into the KO point, then bursts white.
+  const KO_LOOK = { shatterFall: 0.62, shatterDur: 1.0, novaBurst: 0.3, novaDur: 1.45 };
+  const KO_NOVA_FINISH = ["beam", "singularity", "blackflash", "overdrive", "lance", "jackpot"];
+  const KO_SHATTER_FINISH = ["wall", "clash", "cleave", "warp"];
+
+  function koLookKind() {
+    if (arenaSkin() !== "s2") return "classic";
+    const src = state.lastHitSource;
+    if (KO_NOVA_FINISH.includes(src)) return "supernova";
+    if (KO_SHATTER_FINISH.includes(src)) return "shatter";
+    let h = (state.seed >>> 0) ^ 0x9e3779b9;
+    h = Math.imul(h ^ (h >>> 16), 0x85ebca6b);
+    h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+    h ^= h >>> 16;
+    return (h >>> 0) % 2 === 0 ? "shatter" : "supernova";
+  }
+
+  // The point `dist` (straight-line distance from its start) along a crack, or null.
+  function crackPointAt(pts, dist) {
+    const [x0, y0] = pts[0];
+    for (let k = 1; k < pts.length; k++) {
+      const d1 = Math.hypot(pts[k][0] - x0, pts[k][1] - y0);
+      if (d1 < dist) continue;
+      const d0 = Math.hypot(pts[k - 1][0] - x0, pts[k - 1][1] - y0);
+      const u = (dist - d0) / Math.max(1e-6, d1 - d0);
+      return [lerp(pts[k - 1][0], pts[k][0], u), lerp(pts[k - 1][1], pts[k][1], u)];
+    }
+    return null;
+  }
+
+  // Glass cracks from (x, y) across a W x H frame as one Path2D: 11 jagged radial
+  // cracks (every third one short), a branch off most of them and three spider-web
+  // rings that sag toward the impact. `bits` are points the falling glass spawns from.
+  function makeCracks(x, y, W, H, s, reach) {
+    const path = new Path2D();
+    const bits = [];
+    const mains = [];
+    const n = 11;
+    const margin = 40 * s;
+    const outside = (px, py) => px < -margin || px > W + margin || py < -margin || py > H + margin;
+    const a0 = Math.random() * TWO_PI;
+    for (let i = 0; i < n; i++) {
+      const base = a0 + (i / n) * TWO_PI + (Math.random() - 0.5) * 0.4;
+      const maxLen = i % 3 === 2 ? reach * (0.3 + Math.random() * 0.3) : reach + margin;
+      const pts = [[x, y]];
+      let px = x;
+      let py = y;
+      let len = 0;
+      while (len < maxLen) {
+        const step = (34 + Math.random() * 60) * s;
+        const ang = base + (Math.random() - 0.5) * 0.55;
+        px += Math.cos(ang) * step;
+        py += Math.sin(ang) * step;
+        len += step;
+        pts.push([px, py]);
+        if (outside(px, py)) break;
+      }
+      mains.push(pts);
+      path.moveTo(x, y);
+      for (let k = 1; k < pts.length; k++) {
+        path.lineTo(pts[k][0], pts[k][1]);
+        if (pts[k][0] > 0 && pts[k][0] < W && pts[k][1] > 0 && pts[k][1] < H) bits.push(pts[k]);
+      }
+      if (pts.length > 3 && Math.random() < 0.75) {
+        const from = pts[1 + Math.floor(Math.random() * (pts.length - 2))];
+        let bx = from[0];
+        let by = from[1];
+        const bAng = base + (Math.random() < 0.5 ? -1 : 1) * (0.4 + Math.random() * 0.4);
+        const steps = 2 + Math.floor(Math.random() * 3);
+        path.moveTo(bx, by);
+        for (let k = 0; k < steps; k++) {
+          const step = (26 + Math.random() * 40) * s;
+          const ang = bAng + (Math.random() - 0.5) * 0.5;
+          bx += Math.cos(ang) * step;
+          by += Math.sin(ang) * step;
+          path.lineTo(bx, by);
+        }
+      }
+    }
+    [70, 150, 255].forEach((r0, ri) => {
+      const r = r0 * s * (0.85 + Math.random() * 0.3);
+      const hits = mains.map((pts) => crackPointAt(pts, r));
+      for (let i = 0; i < n; i++) {
+        const p = hits[i];
+        const q = hits[(i + 1) % n];
+        if (!p || !q || Math.random() < 0.18 + ri * 0.14) continue;
+        const mx = (p[0] + q[0]) / 2;
+        const my = (p[1] + q[1]) / 2;
+        const sag = 0.08 + Math.random() * 0.1;
+        path.moveTo(p[0], p[1]);
+        path.lineTo(mx + (x - mx) * sag, my + (y - my) * sag);
+        path.lineTo(q[0], q[1]);
+        bits.push([mx, my]);
+      }
+    });
+    if (!bits.length) bits.push([x, y]);
+    return { path, bits };
+  }
+
+  // Starts a Season 2 KO look in the 9:16 frame (reel) or the desktop arena, with its
+  // first beat; stepKoLook fires the delayed one.
+  function startKoLook(kind, f, reel, stampY) {
+    const [x, y] = reel ? arenaToReel(f.x, f.y) : [f.x, f.y];
+    const W = reel ? REEL_W : ARENA_SIZE;
+    const H = reel ? REEL_H : ARENA_SIZE;
+    const s = reel ? 1 : 0.6;
+    const reach = Math.hypot(Math.max(x, W - x), Math.max(y, H - y));
+    const look = { kind, at: animNow(), x, y, ax: f.x, ay: f.y, color: f.color, s, W, H, reach, stampY, fired: false };
+    if (kind === "shatter") {
+      Object.assign(look, makeCracks(x, y, W, H, s, reach));
+    } else {
+      look.spin = Math.random() * TWO_PI;
+      look.rays = Array.from({ length: 14 }, (_, i) => ({ ang: (i / 14) * TWO_PI + (Math.random() - 0.5) * 0.25, len: 0.55 + Math.random() * 0.45, w: 10 + Math.random() * 12 }));
+    }
+    (reel ? reelFx : arenaFx).koLook = look;
+    if (reel) {
+      if (kind === "shatter") {
+        fxFlash("#ffffff", 0.6, 0.22);
+        fxFlash(f.color, 0.5, 0.8, "edge");
+        fxShake(26, 0.45);
+        fxPunch(0.085, 0.4, f.x, f.y);
+        fxRing(reelFx, x, y, "#e0e7ff", 30, 460, 0.34, 12);
+        fxStamp("K.O.", "#f43f5e", 220, stampY, 0.9);
+      } else {
+        fxFlash(f.color, 0.4, 0.4, "edge");
+        fxShake(8, 0.32);
+      }
+    } else if (kind === "shatter") {
+      fxFlash("#ffffff", 0.5, 0.22, "full", arenaFx);
+      fxFlash(f.color, 0.45, 0.65, "edge", arenaFx);
+      fxSpeedBurst(arenaFx, "#ffffff", 0.5, f.x, f.y);
+      pushPunch(arenaFx, 0.07, 0.36, f.x, f.y);
+    } else {
+      fxFlash(f.color, 0.35, 0.35, "edge", arenaFx);
+    }
+  }
+
+  // Delayed beat of a KO look (the glass falling, the supernova burst), fired once from
+  // the render path when its time comes; clears the look when it is over.
+  function stepKoLook(target, reel) {
+    const k = target.koLook;
+    if (!k) return;
+    const t = (animNow() - k.at) / 1000;
+    if (t >= (k.kind === "shatter" ? KO_LOOK.shatterDur : KO_LOOK.novaDur)) {
+      target.koLook = null;
+      return;
+    }
+    if (k.fired) return;
+    if (k.kind === "shatter" && t >= KO_LOOK.shatterFall) {
+      k.fired = true;
+      if (!reel) return;
+      for (let i = 0; i < 40; i++) {
+        const [px, py] = k.bits[Math.floor(Math.random() * k.bits.length)];
+        fxShards(px, py, ["#e0e7ff", "#ffffff", k.color], 1, [60, 300], [12, 32], 1.25, Math.PI / 2, 0.9);
+      }
+      fxShake(10, 0.22);
+    } else if (k.kind === "supernova" && t >= KO_LOOK.novaBurst) {
+      k.fired = true;
+      if (reel) {
+        fxFlash("#ffffff", 0.78, 0.42);
+        fxFlash(k.color, 0.6, 0.9, "edge");
+        fxShake(28, 0.5);
+        fxPunch(0.1, 0.42, k.ax, k.ay);
+        fxRing(reelFx, k.x, k.y, "#ffffff", 40, 980, 0.55, 16);
+        fxRing(reelFx, k.x, k.y, k.color, 30, 720, 0.7, 12);
+        fxShards(k.x, k.y, [k.color, "#ffffff", "#fde047"], 22, [800, 1600], [14, 32], 1.2);
+        fxStamp("K.O.", "#fde047", 220, k.stampY, 0.85);
+      } else {
+        fxFlash("#ffffff", 0.7, 0.3, "full", arenaFx);
+        fxFlash(k.color, 0.5, 0.7, "edge", arenaFx);
+        fxRing(arenaFx, k.x, k.y, "#ffffff", 20, 420, 0.5, 10);
+        fxRing(arenaFx, k.x, k.y, k.color, 16, 330, 0.6, 8);
+        fxSpeedBurst(arenaFx, "#ffffff", 0.65, k.x, k.y);
+        pushPunch(arenaFx, 0.08, 0.38, k.x, k.y);
+      }
+    }
+  }
+
+  function drawKoLook(g, target, now) {
+    const k = target.koLook;
+    if (!k) return;
+    const t = (now - k.at) / 1000;
+    if (t < 0) return;
+    if (k.kind === "shatter") drawShatterLook(g, k, t);
+    else drawSupernovaLook(g, k, t);
+  }
+
+  function drawShatterLook(g, k, t) {
+    const fall = Math.max(0, t - KO_LOOK.shatterFall);
+    const fade = clamp(1 - fall / 0.3, 0, 1);
+    if (fade <= 0 || t >= KO_LOOK.shatterDur) return;
+    const grow = easeOutCubic(clamp(t / 0.12, 0, 1));
+    g.save();
+    if (grow < 1) {
+      g.beginPath();
+      g.arc(k.x, k.y, Math.max(1, (k.reach + 60 * k.s) * grow), 0, TWO_PI);
+      g.clip();
+    }
+    if (fall > 0) g.translate(0, 900 * k.s * fall * fall);
+    g.lineJoin = "round";
+    g.lineCap = "round";
+    // Thick enough to read on a phone: a glow in the core's colour, a dark etch, white.
+    g.globalAlpha = 0.3 * fade;
+    g.strokeStyle = k.color;
+    g.lineWidth = 12 * k.s;
+    g.stroke(k.path);
+    g.globalAlpha = 0.72 * fade;
+    g.strokeStyle = "#020617";
+    g.lineWidth = 5.5 * k.s;
+    g.stroke(k.path);
+    g.globalAlpha = fade;
+    g.strokeStyle = "#ffffff";
+    g.lineWidth = 2.6 * k.s;
+    g.stroke(k.path);
+    // Impact pit: a white glow on the KO point that fades fast.
+    const pit = clamp(1 - t / 0.5, 0, 1);
+    if (pit > 0) {
+      const r = 46 * k.s;
+      const pg = g.createRadialGradient(k.x, k.y, 0, k.x, k.y, r);
+      pg.addColorStop(0, "rgba(255, 255, 255, 0.95)");
+      pg.addColorStop(1, "rgba(255, 255, 255, 0)");
+      g.globalAlpha = pit * fade;
+      g.fillStyle = pg;
+      g.fillRect(k.x - r, k.y - r, r * 2, r * 2);
+    }
+    g.restore();
+  }
+
+  function drawSupernovaLook(g, k, t) {
+    const s = k.s;
+    const B = KO_LOOK.novaBurst;
+    if (t >= KO_LOOK.novaDur) return;
+    g.save();
+    if (t < B) {
+      const u = t / B;
+      const e = u * u;
+      // The frame darkens from its edges in toward the KO point...
+      const rIn = lerp(k.reach, 60 * s, e);
+      const veil = g.createRadialGradient(k.x, k.y, rIn, k.x, k.y, rIn + 380 * s);
+      veil.addColorStop(0, "rgba(3, 2, 12, 0)");
+      veil.addColorStop(1, `rgba(3, 2, 12, ${(0.72 * Math.min(1, u * 1.4)).toFixed(3)})`);
+      g.fillStyle = veil;
+      g.fillRect(0, 0, k.W, k.H);
+      // ...rings collapse into it...
+      g.globalCompositeOperation = "lighter";
+      for (let i = 0; i < 3; i++) {
+        const p = clamp(u * 1.3 - i * 0.15, 0, 1);
+        if (p <= 0 || p >= 1) continue;
+        g.globalAlpha = 0.3 + 0.6 * p;
+        g.strokeStyle = i === 1 ? "#ffffff" : k.color;
+        g.lineWidth = (3 + 9 * p) * s;
+        g.beginPath();
+        g.arc(k.x, k.y, lerp(640 * s, 10 * s, p * p), 0, TWO_PI);
+        g.stroke();
+      }
+      // ...and the collapsing core swells until it bursts.
+      const cr = (8 + 30 * e) * s;
+      g.globalAlpha = 0.55;
+      g.fillStyle = k.color;
+      g.beginPath();
+      g.arc(k.x, k.y, cr * 1.8, 0, TWO_PI);
+      g.fill();
+      g.globalAlpha = 0.95;
+      g.fillStyle = "#ffffff";
+      g.beginPath();
+      g.arc(k.x, k.y, cr, 0, TWO_PI);
+      g.fill();
+    } else {
+      // Burst: tapered rays in white and the core's colour, turning slowly as they fade.
+      const v = clamp((t - B) / (KO_LOOK.novaDur - B), 0, 1);
+      const fade = (1 - v) * (1 - v);
+      const L = (240 + 1500 * easeOutCubic(Math.min(1, v * 1.8))) * s;
+      const spin = k.spin + 0.3 * v;
+      g.globalCompositeOperation = "lighter";
+      for (let i = 0; i < k.rays.length; i++) {
+        const r = k.rays[i];
+        const a = r.ang + spin;
+        const len = L * r.len;
+        const w = r.w * s * (1 - 0.5 * v);
+        const ca = Math.cos(a);
+        const sa = Math.sin(a);
+        g.globalAlpha = 0.7 * fade;
+        g.fillStyle = i % 2 ? k.color : "#ffffff";
+        g.beginPath();
+        g.moveTo(k.x - sa * w, k.y + ca * w);
+        g.lineTo(k.x + ca * len, k.y + sa * len);
+        g.lineTo(k.x + sa * w, k.y - ca * w);
+        g.closePath();
+        g.fill();
+      }
+      const cr = 70 * s * (1 - easeOutCubic(v));
+      if (cr > 1) {
+        g.globalAlpha = 0.9 * (1 - v);
+        g.fillStyle = "#ffffff";
+        g.beginPath();
+        g.arc(k.x, k.y, cr, 0, TWO_PI);
+        g.fill();
+      }
+    }
+    g.restore();
   }
 
   function drawBladeStormClash(g, cl, p1, p2, now, useGlow, isLight) {
@@ -6337,12 +6865,17 @@
     const isImpactFrame = state.impactFrameTimer > 0;
     const useGlow = !isLight || isImpactFrame;
     const desktopMode = !reelFxOn();
+    const nova = arenaSkin() === "s2";
+    if (nova !== bodySkinS2) {
+      bodySkinS2 = nova;
+      document.body.classList.toggle("skin-s2", nova);
+    }
 
     ctx.save();
     if (typeof ctx.setTransform === "function") ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
 
     // High-Contrast Dark Impact Frame (60fps video compression safe!) vs Normal Arena
-    const floor = floorLayers(isLight);
+    const floor = floorLayers(isLight, nova ? "s2" : "classic");
     if (isImpactFrame) {
       ctx.fillStyle = "#020206";
       ctx.fillRect(0, 0, W, H);
@@ -6378,6 +6911,7 @@
     if (!isImpactFrame) {
       // Subtle Arena Blueprint Dot Grid + Center Ring (cached image) + Awakened Domain Overlay + Persistent Battle Scars
       ctx.drawImage(floor.grid, 0, 0, W, H);
+      if (nova) drawNovaAmbient(ctx, now);
 
       if (state.domain.active) {
         if (state.domain.clash) {
@@ -6928,6 +7462,8 @@
       if (sStr > 0) {
         drawRadialSpeedLines(ctx, sX, sY, sStr, isLight && sCol === "#ffffff" ? "#0f172a" : sCol, 520, 130, 100);
       }
+      stepKoLook(arenaFx, false);
+      drawKoLook(ctx, arenaFx, now);
       drawFxRings(ctx, arenaFx, now, useGlow);
       drawFxFlashes(ctx, arenaFx, now, W, H, 140, 410, useGlow);
     }
@@ -6953,22 +7489,26 @@
       ctx.restore();
     }
 
-    ctx.strokeStyle = state.wallFlash > 0.08 ? (state.wallFlashCol || "#38bdf8") : pad > WALL_PAD + 1 ? "#ef4444" : isLight ? "#0f172a" : "#38bdf8";
-    ctx.lineWidth = 3.5;
-    ctx.strokeRect(WALL_PAD, WALL_PAD, W - WALL_PAD * 2, H - WALL_PAD * 2);
+    if (nova) {
+      drawNovaWalls(ctx, W, H, pad);
+    } else {
+      ctx.strokeStyle = state.wallFlash > 0.08 ? (state.wallFlashCol || "#38bdf8") : pad > WALL_PAD + 1 ? "#ef4444" : isLight ? "#0f172a" : "#38bdf8";
+      ctx.lineWidth = 3.5;
+      ctx.strokeRect(WALL_PAD, WALL_PAD, W - WALL_PAD * 2, H - WALL_PAD * 2);
 
-    // Subtle Arena Corner Tech Brackets
-    ctx.strokeStyle = state.wallFlash > 0.08 ? (state.wallFlashCol || "#38bdf8") : isLight ? "rgba(15,23,42,0.45)" : "rgba(148,163,184,0.45)";
-    ctx.lineWidth = 2;
-    const bLen = 14;
-    const bIn = WALL_PAD + 7;
-    const bOut = W - WALL_PAD - 7;
-    ctx.beginPath();
-    ctx.moveTo(bIn, bIn + bLen); ctx.lineTo(bIn, bIn); ctx.lineTo(bIn + bLen, bIn);
-    ctx.moveTo(bOut - bLen, bIn); ctx.lineTo(bOut, bIn); ctx.lineTo(bOut, bIn + bLen);
-    ctx.moveTo(bIn, bOut - bLen); ctx.lineTo(bIn, bOut); ctx.lineTo(bIn + bLen, bOut);
-    ctx.moveTo(bOut - bLen, bOut); ctx.lineTo(bOut, bOut); ctx.lineTo(bOut, bOut - bLen);
-    ctx.stroke();
+      // Subtle Arena Corner Tech Brackets
+      ctx.strokeStyle = state.wallFlash > 0.08 ? (state.wallFlashCol || "#38bdf8") : isLight ? "rgba(15,23,42,0.45)" : "rgba(148,163,184,0.45)";
+      ctx.lineWidth = 2;
+      const bLen = 14;
+      const bIn = WALL_PAD + 7;
+      const bOut = W - WALL_PAD - 7;
+      ctx.beginPath();
+      ctx.moveTo(bIn, bIn + bLen); ctx.lineTo(bIn, bIn); ctx.lineTo(bIn + bLen, bIn);
+      ctx.moveTo(bOut - bLen, bIn); ctx.lineTo(bOut, bIn); ctx.lineTo(bOut, bIn + bLen);
+      ctx.moveTo(bIn, bOut - bLen); ctx.lineTo(bIn, bOut); ctx.lineTo(bIn + bLen, bOut);
+      ctx.moveTo(bOut - bLen, bOut); ctx.lineTo(bOut, bOut); ctx.lineTo(bOut, bOut - bLen);
+      ctx.stroke();
+    }
 
     // Tilted Corner Combo Streak Badges (comboCount >= 4)
     for (const f of state.fighters) {
@@ -8346,22 +8886,91 @@
   }
   const reelCanvas = document.getElementById("reelCanvas");
   const reelCtx = reelCanvas ? reelCanvas.getContext("2d", { alpha: false }) : null;
-  let reelBaseCanvas = null;
+  const reelBaseCanvases = {}; // static 9:16 backdrop per arena skin
 
-  function getReelBaseCanvas() {
-    if (reelBaseCanvas) return reelBaseCanvas;
+  function getReelBaseCanvas(skin = "classic") {
+    if (reelBaseCanvases[skin]) return reelBaseCanvases[skin];
     const c = document.createElement("canvas");
     c.width = REEL_W;
     c.height = REEL_H;
     const g = c.getContext("2d", { alpha: false });
+    if (skin === "s2") {
+      drawNovaBackdrop(g);
+    } else {
+      const bg = g.createLinearGradient(0, 0, 0, REEL_H);
+      bg.addColorStop(0, "#050913");
+      bg.addColorStop(0.5, "#0a1020");
+      bg.addColorStop(1, "#050913");
+      g.fillStyle = bg;
+      g.fillRect(0, 0, REEL_W, REEL_H);
+    }
+    reelBaseCanvases[skin] = c;
+    return c;
+  }
+
+  // Nova Rift 9:16 backdrop, drawn once: deep indigo-black, a faint diagonal rift of
+  // light, a sparse star field and a hex lattice fading out toward the arena. The stars
+  // come from a fixed local sequence (not the match RNG), so every clip has the same sky.
+  function drawNovaBackdrop(g) {
     const bg = g.createLinearGradient(0, 0, 0, REEL_H);
-    bg.addColorStop(0, "#050913");
-    bg.addColorStop(0.5, "#0a1020");
-    bg.addColorStop(1, "#050913");
+    bg.addColorStop(0, "#06050f");
+    bg.addColorStop(0.5, "#0d0b22");
+    bg.addColorStop(1, "#06050f");
     g.fillStyle = bg;
     g.fillRect(0, 0, REEL_W, REEL_H);
-    reelBaseCanvas = c;
-    return c;
+    g.save();
+    g.translate(REEL_W / 2, REEL_H / 2);
+    g.rotate(-0.5);
+    const band = g.createLinearGradient(0, -260, 0, 260);
+    band.addColorStop(0, "rgba(99, 102, 241, 0)");
+    band.addColorStop(0.45, "rgba(129, 140, 248, 0.11)");
+    band.addColorStop(0.55, "rgba(192, 132, 252, 0.09)");
+    band.addColorStop(1, "rgba(168, 41, 160, 0)");
+    g.fillStyle = band;
+    g.fillRect(-1400, -260, 2800, 520);
+    g.restore();
+    let seed = 0x5eed2;
+    const rnd = () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    g.fillStyle = "#e0e7ff";
+    for (let i = 0; i < 140; i++) {
+      const x = rnd() * REEL_W;
+      const y = rnd() * REEL_H;
+      const r = 0.6 + rnd() * 1.6;
+      g.globalAlpha = 0.12 + rnd() * 0.4;
+      g.beginPath();
+      g.arc(x, y, r, 0, TWO_PI);
+      g.fill();
+    }
+    g.globalAlpha = 1;
+    const a = 34;
+    const hw = Math.sqrt(3) * a;
+    g.beginPath();
+    for (let row = 0, cy = 0; cy < REEL_H + a; row++, cy = row * a * 1.5) {
+      const off = (row % 2) * hw * 0.5;
+      for (let cx = -hw + off; cx < REEL_W + hw; cx += hw) {
+        for (let k = 0; k < 6; k++) {
+          const ang = -Math.PI / 2 + (k * Math.PI) / 3;
+          if (k === 0) g.moveTo(cx + Math.cos(ang) * a, cy + Math.sin(ang) * a);
+          else g.lineTo(cx + Math.cos(ang) * a, cy + Math.sin(ang) * a);
+        }
+        g.closePath();
+      }
+    }
+    g.strokeStyle = "rgba(165, 180, 252, 0.05)";
+    g.lineWidth = 1.2;
+    g.stroke();
+    // The lattice fades out toward the arena so the backdrop stays quiet behind the HUD.
+    const mid = REEL_ARENA.y + REEL_ARENA.size / 2;
+    const fadeOut = g.createLinearGradient(0, 0, 0, REEL_H);
+    fadeOut.addColorStop(0, "rgba(6, 5, 15, 0)");
+    fadeOut.addColorStop(clamp((mid - 520) / REEL_H, 0, 1), "rgba(13, 11, 34, 0.75)");
+    fadeOut.addColorStop(clamp((mid + 520) / REEL_H, 0, 1), "rgba(13, 11, 34, 0.75)");
+    fadeOut.addColorStop(1, "rgba(6, 5, 15, 0)");
+    g.fillStyle = fadeOut;
+    g.fillRect(0, 0, REEL_W, REEL_H);
   }
 
   function reelRoundRect(g, x, y, w, h, r) {
@@ -9070,6 +9679,7 @@
     const dt = clamp((now - reelFx.last) / 1000, 0, 0.05);
     reelFx.last = now;
     if (!reelFx.embers.length) for (let i = 0; i < 26; i++) reelFx.embers.push(newEmber(true));
+    stepKoLook(reelFx, true);
     if (dt <= 0) return;
     const hot = state.finalShowdownTriggered && !state.finished ? 1.85 : state.domain.active && !state.finished ? 1.35 : 1;
     for (const e of reelFx.embers) {
@@ -9508,8 +10118,9 @@
     const [p1, p2] = state.fighters;
     stepReelFx();
     const now = animNow();
+    const nova = arenaSkin() === "s2";
 
-    g.drawImage(getReelBaseCanvas(), 0, 0);
+    g.drawImage(getReelBaseCanvas(nova ? "s2" : "classic"), 0, 0);
     drawReelGlows(g);
     drawEmbers(g);
     drawTensionDim(g);
@@ -9525,8 +10136,13 @@
     // punch of the last big hit.
     g.save();
     reelRoundRect(g, REEL_ARENA.x - 8, REEL_ARENA.y - 8, REEL_ARENA.size + 16, REEL_ARENA.size + 16, 30);
-    g.fillStyle = "#1e293b";
+    g.fillStyle = nova ? NOVA.bezel : "#1e293b";
     g.fill();
+    if (nova) {
+      g.strokeStyle = "rgba(129, 140, 248, 0.5)";
+      g.lineWidth = 2;
+      g.stroke();
+    }
     reelRoundRect(g, REEL_ARENA.x, REEL_ARENA.y, REEL_ARENA.size, REEL_ARENA.size, 24);
     g.clip();
     const pu = reelFx.punch;
@@ -9604,7 +10220,7 @@
     const strip = reelSeriesLabel();
     g.save();
     g.globalAlpha = 0.85;
-    reelText(g, strip, REEL_W / 2, REEL_STRIP_Y, reelFitSize(g, strip, 760, 34, 800), "#94a3b8", "center", 800);
+    reelText(g, strip, REEL_W / 2, REEL_STRIP_Y, reelFitSize(g, strip, 760, 34, 800), nova ? "#a5b4fc" : "#94a3b8", "center", 800);
     g.restore();
     if (pre) drawSkillIntro(g);
     else if (state.preroll.used && t !== null) drawSkillIntro(g, t);
@@ -9640,6 +10256,7 @@
     drawFxRings(g, reelFx, now);
     drawConfetti(g);
     if (state.finished) drawReelResultCard(g);
+    drawKoLook(g, reelFx, now);
     drawStamp(g);
     drawShards(g);
     g.restore(); // screen shake
@@ -10127,6 +10744,16 @@
       sound.playUiClick();
       leaveLeagueMode("STANDARD DUEL — LEFT LEAGUE RULES");
       resetMatch(false);
+    });
+  });
+
+  // Arena skin is presentation only (floor, walls, 9:16 backdrop, KO look), so switching
+  // it never resets the match or leaves league rules.
+  ui.skinGroup?.querySelectorAll(".seg-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.arenaSkin = btn.dataset.skin || "auto";
+      ui.skinGroup.querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      sound.playUiClick();
     });
   });
 
@@ -11897,6 +12524,8 @@
         dramaSlow: +state.dramaSlow.timer.toFixed(3),
       },
       impact: Object.fromEntries(["debris", "dust", "skids", "glows", "cracks", "rings", "bursts"].map((k) => [k, impactFx[k].length])),
+      skin: arenaSkin(),
+      koLook: [reelFx.koLook, arenaFx.koLook].filter(Boolean).map((k) => ({ kind: k.kind, age: (animNow() - k.at) / 1000, reel: k.W === REEL_W }))[0] || null,
     }),
     advanceTourneyRound,
     toggleRecording,

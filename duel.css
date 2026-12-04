@@ -275,6 +275,16 @@ body.dark-theme .seg-btn.active {
   color: #0f172a;
 }
 
+.seg-label {
+  align-self: center;
+  padding: 0 4px 0 6px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
 .btn-toggle,
 .btn-icon,
 .btn-primary,
@@ -558,6 +568,12 @@ body:not(.dark-theme) .arena-bezel {
 
 body.dark-theme .arena-bezel {
   border-color: #475569;
+}
+
+/* Season 2 "Nova Rift" arena skin (set by the engine while it is active) */
+body.dark-theme.skin-s2 .arena-bezel {
+  border-color: #4f46e5;
+  background: #07070c;
 }
 
 #duelCanvas {
