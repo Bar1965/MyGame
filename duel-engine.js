@@ -34,6 +34,9 @@
     { id: 1, fromSeason: 1, name: "Launch rules", kits: {}, tune: {} },
   ];
   const LATEST_RULES = RULESETS[RULESETS.length - 1].id;
+  // The league is the six launch cores; a core added later (ZENITH concept) plays every
+  // other mode but stays out of the league until a season roster includes it.
+  const LEAGUE_CORES = 6;
   const BASE_TUNE = { ...TUNE };
   const BASE_KITS = ARCHETYPES.map((k) => ({ ...k }));
   let appliedRules = 0;
@@ -1593,8 +1596,9 @@
 
   function buildSocialPack(includeWinner = false) {
     const ep = currentLeagueEpisode();
-    const rosterLine = ARCHETYPES.map((a) => a.name).join(" • ");
-    const rosterComma = ARCHETYPES.map((a, i) => (i === ARCHETYPES.length - 1 ? `or ${a.name}` : a.name)).join(", ");
+    const leagueKits = ARCHETYPES.slice(0, LEAGUE_CORES);
+    const rosterLine = leagueKits.map((a) => a.name).join(" • ");
+    const rosterComma = leagueKits.map((a, i) => (i === leagueKits.length - 1 ? `or ${a.name}` : a.name)).join(", ");
 
     if (ep) {
       const s = league.season;
@@ -2760,6 +2764,14 @@
       burnTimer: 0,
       burnTick: 0,
       burnBySlot: -1,
+      // ZENITH Ascend: level 1..kit.levelMax; the reach every level scales from.
+      zenLevel: 1,
+      zenReachBase: kit.weaponReach * szScale,
+      zenPeak: 1,
+      zenUps: 0,
+      zenDowns: 0,
+      zenMaxAt: -1,
+      zenLances: 0,
 
       // Secret Triggers
       critChain: 0,
@@ -2992,7 +3004,10 @@
       p1.phaseStage = clamp(p1.totalPhases - p1.phasesLeft + 1, 1, 3);
       p1.maxHp = phaseHpFor(p1, p1.phasesLeft);
       p1.hp = clamp(c.hp, 1, p1.maxHp);
-      if (p1.phaseStage >= 2) p1.weaponReach = Math.round(p1.weaponReach * 1.08);
+      if (p1.phaseStage >= 2) {
+        p1.weaponReach = Math.round(p1.weaponReach * 1.08);
+        p1.zenReachBase *= 1.08;
+      }
       if (p1.id === "tempest" && p1.phaseStage >= 3 && p1.weaponAngles.length < 4) {
         p1.weaponAngles = [0, Math.PI * 0.5, Math.PI, Math.PI * 1.5];
       }
@@ -3248,6 +3263,7 @@
       warp: "DRAMATIC FINISH // WARP SIPHON",
       beam: "DRAMATIC FINISH // PLASMA NOVA",
       cleave: "DRAMATIC FINISH // CROSS CLEAVE",
+      lance: "DRAMATIC FINISH // ZENITH LANCE",
     };
     return MAP[src] || "DRAMATIC FINISH // FINAL BLOW";
   }
@@ -3434,7 +3450,70 @@
         noteSkillFired(f);
         spawnText(f.x, f.y - f.radius - 18, `${skillTitle(f.kit)}!`, "#f97316", 1.04);
       }
+    } else if (f.id === "zenith" && triggerType === "attack") {
+      // Ascend: every `threshold` hits the spear levels up; at Lv MAX the same count fires a
+      // Zenith Lance instead. Awakened, hits inside its own domain count double.
+      f.condCount += isAwake && domainOwnerAt(f.x, "zenith") ? 2 : 1;
+      if (f.condCount >= f.kit.threshold) {
+        f.condCount = 0;
+        const max = f.kit.levelMax || 4;
+        if (f.zenLevel < max) {
+          setZenithLevel(f, f.zenLevel + 1);
+          const isMax = f.zenLevel >= max;
+          if (!HEADLESS) {
+            state.shockwaves.push({ x: f.x, y: f.y, r: f.radius, maxR: f.radius + 60 + f.zenLevel * 14, color: isMax ? "#fde68a" : "#f8fafc", life: 0.34, maxLife: 0.34 });
+            spawnParticles(f.x, f.y, isMax ? "#fde68a" : "#f8fafc", 12, 260, true, -Math.PI / 2, 0.9);
+          }
+          sound.playSuccess();
+          // Ascend burst: the level-up shockwave hits a rival standing within its ring.
+          const burst = f.kit.levelBurst || 0;
+          if (burst > 0 && Math.hypot(opp.x - f.x, opp.y - f.y) <= f.radius + f.weaponReach + 40) {
+            applyDamage(f, opp, burst, opp.x, opp.y, opp.x - f.x, opp.y - f.y, false, 0.35, "skill");
+          }
+          spawnText(f.x, f.y - f.radius - 18, isMax ? "LV MAX!" : `LEVEL ${f.zenLevel}!`, isMax ? "#fde68a" : "#f8fafc", isMax ? 1.25 : 1.08);
+          if (isMax) pushKillFeed(`🗡️ ${f.name} reached LV MAX!`);
+        } else {
+          // Zenith Lance: a straight thrust through the rival, three spear-lengths long.
+          const ang = Math.atan2(opp.y - f.y, opp.x - f.x);
+          const len = f.radius + f.weaponReach * 3;
+          const x2 = f.x + Math.cos(ang) * len;
+          const y2 = f.y + Math.sin(ang) * len;
+          if (!HEADLESS) {
+            state.beams.push({ kind: "plasma", x1: f.x, y1: f.y, x2, y2, color: "#f8fafc", width: 10, life: 0.28, maxLife: 0.28 });
+            spawnParticles(x2, y2, "#fde68a", 8, 280, true, ang, 0.4);
+          }
+          stampScar("line", f.x, f.y, x2, y2, "#e2e8f0", 26);
+          sound.playBeam();
+          f.zenLances += 1;
+          if (distPointToSeg(opp.x, opp.y, f.x, f.y, x2, y2) <= opp.radius + 12) {
+            applyDamage(f, opp, f.kit.lanceDamage || 12, opp.x, opp.y, Math.cos(ang), Math.sin(ang), false, isAwake ? 1.0 : 0.4, "lance");
+          }
+          spawnText(f.x, f.y - f.radius - 18, "ZENITH LANCE!", "#fde68a", 1.05);
+        }
+        noteSkillFired(f);
+      }
     }
+  }
+
+  // ZENITH's spear level: reach scales from zenReachBase (+kit.levelReach per level) and
+  // each level adds kit.levelDamage to every melee hit. Returns the change in levels.
+  function setZenithLevel(f, lv) {
+    const k = f.kit;
+    const next = clamp(lv, 1, k.levelMax || 4);
+    const delta = next - f.zenLevel;
+    if (!delta) return 0;
+    f.zenLevel = next;
+    f.damage += delta * (k.levelDamage || 0);
+    f.weaponReach = Math.round(f.zenReachBase * (1 + (next - 1) * (k.levelReach || 0)));
+    if (delta > 0) {
+      f.zenUps += delta;
+      f.zenPeak = Math.max(f.zenPeak, next);
+      if (next >= (k.levelMax || 4) && f.zenMaxAt < 0) f.zenMaxAt = state.elapsed;
+    } else {
+      f.zenDowns -= delta;
+    }
+    state.hudDirty = true;
+    return delta;
   }
 
   function handlePhaseBreak(target, attacker) {
@@ -3456,9 +3535,15 @@
       if (target.phaseStage === 2) {
         target.weaponReach = Math.round(target.weaponReach * 1.08);
         target.knockbackResistTimer = 2.2;
+        if (target.id === "zenith") target.zenReachBase *= 1.08;
       }
       if (target.id === "tempest" && target.phaseStage >= 3 && target.weaponAngles.length < 4) {
         target.weaponAngles = [0, Math.PI * 0.5, Math.PI, Math.PI * 1.5];
+      }
+      // ZENITH: losing a phase costs a spear level (the progress toward the next one stays).
+      if (target.id === "zenith" && setZenithLevel(target, target.zenLevel - (target.kit.levelLoss ?? 1)) < 0) {
+        spawnText(target.x, target.y - target.radius - 30, "LEVEL DOWN", "#94a3b8", 1.0);
+        pushKillFeed(`🔻 ${target.name} dropped to LV ${target.zenLevel}`);
       }
 
       // Phase 3 Awakened Domain / Field Shift & DOMAIN CLASH!
@@ -3648,7 +3733,7 @@
     let isCrit = false;
     let consumedWarp = false;
 
-    const isOffensiveSkill = isMelee || sourceKind === "proj" || sourceKind === "skill" || sourceKind === "cleave" || sourceKind === "beam" || sourceKind === "singularity";
+    const isOffensiveSkill = isMelee || sourceKind === "proj" || sourceKind === "skill" || sourceKind === "cleave" || sourceKind === "beam" || sourceKind === "lance" || sourceKind === "singularity";
     if (attacker && attacker !== target && isOffensiveSkill) {
       const overdriveMul = attacker.overdriveTimer > 0 ? 1.35 : 1.0;
       const stageMul = attacker.phaseStage === 3 ? 1.16 : attacker.phaseStage === 2 ? 1.08 : 1.0;
@@ -3792,7 +3877,7 @@
     // Knockback
     const len = Math.hypot(kbDirX, kbDirY) || 1;
     const kbAng = Math.atan2(kbDirY, kbDirX);
-    const heavyHit = isCrit || hpDmg >= 14 || sourceKind === "clash" || sourceKind === "skill" || sourceKind === "cleave" || sourceKind === "beam" || sourceKind === "singularity";
+    const heavyHit = isCrit || hpDmg >= 14 || sourceKind === "clash" || sourceKind === "skill" || sourceKind === "cleave" || sourceKind === "beam" || sourceKind === "lance" || sourceKind === "singularity";
     const baseKb = attacker ? attacker.knockback : 140;
     let kbAmt = baseKb * (heavyHit ? 1.45 : 1.0) * (target.id === "aegis" && target.phaseStage >= 3 ? 0.45 : 1.0);
     if (target.knockbackResistTimer > 0 && !heavyHit) kbAmt *= 0.45;
@@ -3805,7 +3890,7 @@
     // VFX + Sakurai Hitstop (Domain cleave & Thorns avoid heavy hitstop spam)
     const hitFinishTag = consumedWarp
       ? "warp"
-      : sourceKind === "clash" || sourceKind === "wall" || sourceKind === "singularity" || sourceKind === "beam" || sourceKind === "cleave"
+      : sourceKind === "clash" || sourceKind === "wall" || sourceKind === "singularity" || sourceKind === "beam" || sourceKind === "cleave" || sourceKind === "lance"
         ? sourceKind
         : attacker && attacker.overdriveTimer > 0
           ? "overdrive"
@@ -5189,6 +5274,23 @@
           ctx.stroke();
         }
       }
+    } else if (id === "zenith") {
+      // Ascension: thin light shafts rising up the arena (render-only, wall-clock driven).
+      ctx.lineCap = "round";
+      for (let k = 0; k < 14; k++) {
+        const lx = x0 + ((k * 97.3) % Math.max(1, w0));
+        const rise = (now * (0.05 + (k % 4) * 0.012) + k * 131) % (H + 160);
+        const ly = H + 80 - rise;
+        const lg = ctx.createLinearGradient(lx, ly, lx, ly + 120);
+        lg.addColorStop(0, "rgba(253, 230, 138, 0.30)");
+        lg.addColorStop(1, "rgba(226, 232, 240, 0)");
+        ctx.strokeStyle = lg;
+        ctx.lineWidth = 2 + (k % 3);
+        ctx.beginPath();
+        ctx.moveTo(lx, ly);
+        ctx.lineTo(lx, ly + 120);
+        ctx.stroke();
+      }
     }
     ctx.restore();
   }
@@ -6247,7 +6349,7 @@
       ctx.lineJoin = "round";
       ctx.lineWidth = 3;
       ctx.strokeStyle = isLight && !isImpactFrame ? "rgba(255,255,255,0.92)" : "rgba(7,11,20,0.90)";
-      const nameTxt = `${f.name} · ${Math.ceil(f.hp)}`;
+      const nameTxt = f.id === "zenith" ? `${f.name} LV${f.zenLevel} · ${Math.ceil(f.hp)}` : `${f.name} · ${Math.ceil(f.hp)}`;
       ctx.strokeText(nameTxt, f.x, f.y + f.radius + 17);
       ctx.fillStyle = isImpactFrame || !isLight ? "#f8fafc" : "#0f172a";
       ctx.fillText(nameTxt, f.x, f.y + f.radius + 17);
@@ -6704,6 +6806,7 @@
       case "abyss": return `${kit.threshold} HITS TAKEN`;
       case "solar": return `${kit.threshold} HEAT`;
       case "aegis": return `${kit.threshold} BLOCKED`;
+      case "zenith": return `${kit.threshold} HITS`;
       default: return "";
     }
   }
@@ -6780,6 +6883,7 @@
     if (f.id === "abyss") return `Hit ${f.condCount}/${f.kit.threshold}${f.warpReady ? " · SIPHON!" : ""}`;
     if (f.id === "solar") return `Heat ${f.condCount}/${f.kit.threshold}`;
     if (f.id === "aegis") return `Abs ${Math.round(f.condCount)}/${f.kit.threshold} · Heal ${f.phaseHealsUsed}/2`;
+    if (f.id === "zenith") return `Hit ${f.condCount}/${f.kit.threshold} · Lv ${f.zenLevel}/${f.kit.levelMax || 4}`;
     return "";
   }
 
@@ -7600,6 +7704,7 @@
       case "abyss": return `Every ${n} hits taken: a void well, and the next strike drains HP.`;
       case "solar": return `${n} heat from hits and parries: a plasma beam and flares.`;
       case "aegis": return `After blocking ${n} damage: a nova blast and a 12% heal.`;
+      case "zenith": return `Every ${n} hits: the spear levels up and bursts.`;
       default: return String(kit.skillDesc || "");
     }
   }
@@ -10705,8 +10810,8 @@
   }
 
   function newSeason(season, archive = []) {
-    const p1Count = new Array(ARCHETYPES.length).fill(0);
-    const episodes = seasonPairs(season, ARCHETYPES.length).map(([a, b], i) => {
+    const p1Count = new Array(LEAGUE_CORES).fill(0);
+    const episodes = seasonPairs(season, LEAGUE_CORES).map(([a, b], i) => {
       let [x, y] = [a, b];
       if (p1Count[x] > p1Count[y]) [x, y] = [y, x]; // share the P1 side evenly
       p1Count[x] += 1;
@@ -10899,7 +11004,7 @@
   }
 
   function leagueTable(lg = league) {
-    const rows = ARCHETYPES.map((k, i) => ({ i, w: 0, l: 0, net: 0 }));
+    const rows = ARCHETYPES.slice(0, LEAGUE_CORES).map((k, i) => ({ i, w: 0, l: 0, net: 0 }));
     const rr = lg.episodes.filter((e) => e.stage === "RR" && e.result);
     for (const e of rr) {
       rows[e.result.w].w += 1;

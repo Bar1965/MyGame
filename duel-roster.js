@@ -139,12 +139,45 @@
       speedOnParry: false,
       threshold: 38,
     },
+    {
+      // Concept (S2 challenger): the only core whose strength shows on screen as it grows.
+      id: "zenith",
+      name: "ZENITH",
+      title: "Ascension Core",
+      skillName: "Ascend",
+      skillShort: "3 Hits: Level Up + Burst (Lv 4 MAX)",
+      skillDesc: "Every 3 hits (even blocked): the spear levels up (+25% reach, +3 DMG, up to Lv 4) with a burst that hits close rivals. Losing a phase drops a level. At Lv 4, every 3 hits fires a Zenith Lance.",
+      awakeDesc: "Phase 3: Zenith Domain makes hits inside it count double toward the next level, and the Lance pierces shields.",
+      secretShort: "Phase 3: domain hits count double & the lance pierces shields.",
+      color: "#e2e8f0",
+      secondary: "#a5b4fc",
+      iconSvg: `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21V4M7.5 9 12 3l4.5 6M8.5 17h7"/></svg>`,
+      radius: 28,
+      speed: 380,
+      damage: 14,
+      knockback: 185,
+      weaponCount: 2,
+      weaponReach: 46,
+      weaponSpin: 4.6,
+      reverseOnParry: true,
+      speedOnParry: false,
+      threshold: 3,
+      // Ascend, per level above Lv 1 (kit fields so a ruleset can tune them). Sim-tuned on
+      // league conditions: ~51% overall, 35% vs TEMPEST to 64% vs AETHER.
+      levelMax: 4,
+      levelReach: 0.25,
+      levelDamage: 3,
+      levelBurst: 16,
+      levelLoss: 1,
+      lanceDamage: 16,
+    },
   ];
 
   const RIVALRIES = [
     { pair: ["aether", "crimson"], tag: "RIVALRY // INFINITY vs SEVERANCE", color: "#38bdf8" },
     { pair: ["solar", "abyss"], tag: "RIVALRY // ECLIPSE DUEL", color: "#eab308" },
     { pair: ["tempest", "aegis"], tag: "RIVALRY // GALE vs FORTRESS", color: "#a3e635" },
+    { pair: ["crimson", "zenith"], tag: "RIVALRY // RUSH vs ASCENT", color: "#e2e8f0" },
   ];
 
   function findRivalry(idA, idB) {
@@ -480,6 +513,51 @@
           ctx.strokeStyle = strokeCol;
           ctx.stroke();
         }
+      }
+    } else if (f.id === "zenith") {
+      // Drawn lance (no icon asset): the shaft follows weaponReach, which already carries the
+      // Ascend level, and the head widens per level and turns gold at Lv MAX.
+      const lv = f.zenLevel || 1;
+      const isMax = lv >= ((f.kit && f.kit.levelMax) || 4);
+      const baseX = r - 2;
+      const tipX = r + reach;
+      const headLen = 14 + lv * 2.5;
+      const headW = 5 + lv * 1.1;
+      const neckX = tipX - headLen;
+      const edge = lightBg ? "#0f172a" : "#334155";
+      ctx.lineCap = "round";
+      if (!ghost) {
+        ctx.beginPath();
+        ctx.moveTo(baseX, 0);
+        ctx.lineTo(neckX + 2, 0);
+        ctx.strokeStyle = edge;
+        ctx.lineWidth = 5.6;
+        ctx.stroke();
+      }
+      ctx.beginPath();
+      ctx.moveTo(baseX, 0);
+      ctx.lineTo(neckX + 2, 0);
+      ctx.strokeStyle = weaponCol;
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(neckX - 1, -headW * 0.8);
+      ctx.lineTo(neckX - 1, headW * 0.8);
+      ctx.strokeStyle = isMax && !ghost ? "#fbbf24" : weaponCol;
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(neckX, 0);
+      ctx.lineTo(neckX + headLen * 0.36, -headW);
+      ctx.lineTo(tipX, 0);
+      ctx.lineTo(neckX + headLen * 0.36, headW);
+      ctx.closePath();
+      ctx.fillStyle = flash ? "#ffffff" : isMax && !ghost ? "#fde68a" : weaponCol;
+      ctx.fill();
+      if (!ghost) {
+        ctx.lineWidth = 1.8;
+        ctx.strokeStyle = edge;
+        ctx.stroke();
       }
     } else {
       const wid = isAwakeBlades ? 0.62 : 0.44;
@@ -939,7 +1017,27 @@
     ctx.fill();
   }
 
-  const CORE_BODIES = { aether: bodyAether, crimson: bodyCrimson, tempest: bodyTempest, abyss: bodyAbyss, solar: bodySolar, aegis: bodyAegis };
+  // ZENITH, Ascension: a four-point star that grows with the Ascend level and turns
+  // gold at Lv MAX.
+  function bodyZenith(ctx, f, r, o) {
+    bodyDisc(ctx, r, o);
+    const lv = f.zenLevel || 1;
+    const isMax = lv >= ((f.kit && f.kit.levelMax) || 4);
+    const rOut = r * (0.42 + 0.1 * lv);
+    starPath(ctx, 4, rOut, rOut * 0.34, -Math.PI / 2);
+    ctx.fillStyle = isMax ? "#fde68a" : o.col;
+    ctx.fill();
+    ctx.lineWidth = 1.6;
+    ctx.lineJoin = "round";
+    ctx.strokeStyle = o.lightBg ? o.stroke : o.sec;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.15, 0, TAU);
+    ctx.fillStyle = o.od ? "#fde047" : "#ffffff";
+    ctx.fill();
+  }
+
+  const CORE_BODIES = { aether: bodyAether, crimson: bodyCrimson, tempest: bodyTempest, abyss: bodyAbyss, solar: bodySolar, aegis: bodyAegis, zenith: bodyZenith };
 
   function drawCoreBody(ctx, f, r, o) {
     if (o.flash) {
