@@ -68,6 +68,10 @@
   // The league is the six launch cores; a core added later (ZENITH concept) plays every
   // other mode but stays out of the league until a season roster includes it.
   const LEAGUE_CORES = 6;
+  // A new core enters the league through a relegation match that opens the season:
+  // the previous season's last place (round-robin table) against the challenger. The
+  // winner takes the league spot for the season, the loser sits it out.
+  const LEAGUE_CHALLENGERS = { 2: "wildcard" };
   const BASE_TUNE = { ...TUNE };
   const BASE_KITS = ARCHETYPES.map((k) => ({ ...k }));
   let appliedRules = 0;
@@ -1627,7 +1631,7 @@
 
   function buildSocialPack(includeWinner = false) {
     const ep = currentLeagueEpisode();
-    const leagueKits = ARCHETYPES.slice(0, LEAGUE_CORES);
+    const leagueKits = leagueRoster(league).map((k) => ARCHETYPES[k]);
     const rosterLine = leagueKits.map((a) => a.name).join(" • ");
     const rosterComma = leagueKits.map((a, i) => (i === leagueKits.length - 1 ? `or ${a.name}` : a.name)).join(", ");
 
@@ -1654,7 +1658,12 @@
       let upNextYt = "";
       let upNextPin = "";
       let upNextTt = "";
-      if (afterEp) {
+      if (ep.stage === "REL") {
+        // The next pairing would give away who won the league spot.
+        upNextYt = `Up Next: the Season ${s} round robin begins! 🔥`;
+        upNextPin = `Next up: the Season ${s} round robin! 🔥`;
+        upNextTt = "(Round robin starts next!)";
+      } else if (afterEp) {
         const nextStage = leagueStageLabel(afterEp);
         const n1 = ARCHETYPES[afterEp.a].name;
         const n2 = ARCHETYPES[afterEp.b].name;
@@ -1680,7 +1689,9 @@
         upNextTt = `(Season ${s + 1} starts soon!)`;
       }
 
-      const heroLine = ep.ep === 1
+      const heroLine = ep.stage === "REL"
+        ? `Aura League • Season ${s} opens with a RELEGATION MATCH — the loser is out! ⚔️`
+        : ep.ep === 1
         ? `Aura League • Season ${s} officially begins! ⚡🏆`
         : ep.stage === "FINAL"
           ? `Aura League • Season ${s} GRAND FINAL! 🏆🔥`
@@ -1707,7 +1718,7 @@
         : "";
       const ytDesc = [
         heroLine,
-        "6 Aura Cores battle in a 15-match round-robin league. Top 4 advance to the Semifinals (1v4, 2v3) and Grand Final — 18 episodes total, fixed seed, first result only.",
+        `${relegationEpisode(league) ? "Episode 1: last season's last place vs a new challenger for the last league spot. Then 6" : "6"} Aura Cores battle in a 15-match round-robin league. Top 4 advance to the Semifinals (1v4, 2v3) and Grand Final — ${leagueEpisodeTotal(league)} episodes total, fixed seed, first result only.`,
         "",
         `${stage}: ${k1.name} (${k1.title}) vs ${k2.name} (${k2.title})${rival ? ` • ${rival.tag}` : ""}${winnerYtLine}`,
         upNextYt,
@@ -1719,13 +1730,15 @@
         "#shorts #battlesimulation #physicsgame #weaponball #indiegame #auraclash #tournament",
       ].join("\n");
 
-      const igLead = ep.ep === 1
+      const igLead = ep.stage === "REL"
+        ? `${k1.name} vs ${k2.name}: one league spot, the loser is out.`
+        : ep.ep === 1
         ? `${k1.name} vs ${k2.name} kicks off the season.`
         : ep.stage === "FINAL"
           ? `${k1.name} vs ${k2.name} battles for the Season ${s} crown!`
           : ep.stage.startsWith("SF")
             ? `${k1.name} vs ${k2.name} collides in ${stage}!`
-            : `${k1.name} vs ${k2.name} clashes in Episode ${ep.ep}/18.`;
+            : `${k1.name} vs ${k2.name} clashes in Episode ${ep.ep}/${leagueEpisodeTotal(league)}.`;
       const winnerIgLine = showWinner
         ? `\n🏆 Winner: ${winnerName}${marginStr}${finishLabel ? ` • ${finishLabel}` : ""}`
         : "";
@@ -8047,29 +8060,106 @@
 
   const prerollCardCache = new Map();
 
-  // League rank line on a skill-intro card ("#2 • 3-1", plus "DEFENDING CHAMP" or
-  // "S1 CHAMP" from Past Seasons), "" outside the league.
+  // League rank line on a skill-intro card ("#2 • 3-1"), "" outside the league. In a
+  // relegation match: last season's place and record, or "NEW CHALLENGER".
   function introRankLabel(f) {
-    if (!currentLeagueEpisode()) return "";
-    const table = leagueTable();
+    const ep = currentLeagueEpisode();
+    if (!ep) return "";
     const kitIdx = ARCHETYPES.indexOf(f.kit);
+    if (ep.stage === "REL") {
+      if (kitIdx === ep.b) return "NEW CHALLENGER";
+      const prev = (league.archive || []).find((x) => x.season === league.season - 1);
+      const pos = prev ? prev.table.findIndex((r) => r[0] === kitIdx) : -1;
+      return pos < 0 ? "" : `S${prev.season} #${pos + 1}  •  ${prev.table[pos][1]}-${prev.table[pos][2]}`;
+    }
+    const table = leagueTable();
     const pos = table.findIndex((r) => r.i === kitIdx);
     if (pos < 0) return "";
-    const champ = championLabel(kitIdx);
-    return `#${pos + 1}  •  ${table[pos].w}-${table[pos].l}${champ ? `  •  ${champ}` : ""}`;
+    return `#${pos + 1}  •  ${table[pos].w}-${table[pos].l}`;
   }
 
-  function getCachedIntroCard(f, slot, bodyless, rankLabel) {
+  // Gold badge on a past champion's intro card: "S1 CHAMPION", "S1 + S3 CHAMPION" or
+  // "3X CHAMPION" (league only).
+  function introChampLabel(f) {
+    if (!currentLeagueEpisode()) return "";
+    const kitIdx = ARCHETYPES.indexOf(f.kit);
+    const titles = (league.archive || []).filter((x) => x.complete && x.champion === kitIdx && x.season < league.season).map((x) => x.season);
+    if (!titles.length) return "";
+    if (titles.length <= 2) return `${titles.map((n) => `S${n}`).join(" + ")} CHAMPION`;
+    return `${titles.length}X CHAMPION`;
+  }
+
+  // Past league meetings of the two cores (every stage of every archived season), as
+  // seen from the top card: { a, b, seasons } or null when they never met.
+  function pastHeadToHead(kA, kB) {
+    let a = 0;
+    let b = 0;
+    const seasons = new Set();
+    for (const x of league.archive || []) {
+      if (x.season >= league.season) continue;
+      for (const e of x.eps) {
+        if (!((e[1] === kA && e[2] === kB) || (e[1] === kB && e[2] === kA))) continue;
+        if (e[3] === kA) a += 1;
+        else b += 1;
+        seasons.add(x.season);
+      }
+    }
+    return a + b ? { a, b, seasons: [...seasons].sort((p, q) => p - q) } : null;
+  }
+
+  // Plate under the skill-intro cards: the relegation stakes, or the past head-to-head.
+  function drawIntroHistoryPlate(g, alpha) {
+    const ep = currentLeagueEpisode();
+    const [fa, fb] = state.fighters;
+    if (!ep || !fa || !fb || alpha <= 0) return;
+    let parts;
+    let edge;
+    if (ep.stage === "REL") {
+      parts = [["RELEGATION MATCH", "#ef4444"], ["  •  LOSER IS OUT", "#ffffff"]];
+      edge = "#ef4444";
+    } else {
+      const h = pastHeadToHead(ARCHETYPES.indexOf(fa.kit), ARCHETYPES.indexOf(fb.kit));
+      if (!h) return;
+      const tag = h.seasons.length === 1 ? `S${h.seasons[0]} H2H` : `S${h.seasons[0]}-S${h.seasons[h.seasons.length - 1]} H2H`;
+      parts = [[`${tag}   `, "#94a3b8"], [fa.name, fa.color], [`  ${h.a} - ${h.b}  `, "#ffffff"], [fb.name, fb.color]];
+      edge = "#fde047";
+    }
+    const size = 30;
+    g.save();
+    g.globalAlpha = clamp(alpha, 0, 1);
+    g.font = `900 ${size}px ${REEL_FONT}`;
+    const widths = parts.map(([t]) => g.measureText(t).width);
+    const total = widths.reduce((sum, v) => sum + v, 0);
+    const scale = Math.min(1, 760 / total);
+    const cy = 1284;
+    const pw = total * scale + 56;
+    reelRoundRect(g, REEL_W / 2 - pw / 2, cy - 27, pw, 54, 27);
+    g.fillStyle = "rgba(2, 6, 23, 0.94)";
+    g.fill();
+    g.lineWidth = 3;
+    g.strokeStyle = edge;
+    g.stroke();
+    g.translate(REEL_W / 2 - (total * scale) / 2, cy + 1);
+    g.scale(scale, scale);
+    let cx = 0;
+    parts.forEach(([t, col], i) => {
+      reelText(g, t, cx, 0, size, col, "left", 900);
+      cx += widths[i];
+    });
+    g.restore();
+  }
+
+  function getCachedIntroCard(f, slot, bodyless, rankLabel, champLabel = "") {
     // The name is drawn into the card, so it is part of the key: a custom fighter renamed
     // without changing kit or colour used to keep showing its old name.
-    const key = `${slot}:${bodyless ? 1 : 0}:${f.id}:${f.color}:${f.name}:${rankLabel}`;
+    const key = `${slot}:${bodyless ? 1 : 0}:${f.id}:${f.color}:${f.name}:${rankLabel}:${champLabel}`;
     const cached = prerollCardCache.get(key);
     if (cached) return cached;
     const { x, w, h } = PREROLL_CARD;
     const cy = PREROLL_CARD.cy[slot];
     const top = cy - h / 2;
     const padX = 8;
-    const padTop = 24;
+    const padTop = 32; // room for the rank pill and champion badge above the card
     const off = document.createElement("canvas");
     off.width = w + padX * 2;
     off.height = h + padTop + 16;
@@ -8106,6 +8196,36 @@
       og.textAlign = "center";
       og.textBaseline = "middle";
       og.fillText(rankLabel, pillX + pw / 2, top);
+    }
+    if (champLabel) {
+      // Gold champion badge on the other end of the top edge, with a drawn crown. On the
+      // lower card the name sits under it, so it rides higher on the edge there.
+      og.font = `900 24px ${REEL_FONT}`;
+      const bw = og.measureText(champLabel).width + 78;
+      const bx = x + 24;
+      const by = slot === 0 ? top : top - 12;
+      reelRoundRect(og, bx, by - 18, bw, 36, 18);
+      og.fillStyle = "#fbbf24";
+      og.fill();
+      og.lineWidth = 3;
+      og.strokeStyle = "#78350f";
+      og.stroke();
+      const kx = bx + 30;
+      og.beginPath();
+      og.moveTo(kx - 14, by + 9);
+      og.lineTo(kx - 16, by - 9);
+      og.lineTo(kx - 7, by - 1);
+      og.lineTo(kx, by - 12);
+      og.lineTo(kx + 7, by - 1);
+      og.lineTo(kx + 16, by - 9);
+      og.lineTo(kx + 14, by + 9);
+      og.closePath();
+      og.fillStyle = "#78350f";
+      og.fill();
+      og.fillStyle = "#1c1917";
+      og.textAlign = "left";
+      og.textBaseline = "middle";
+      og.fillText(champLabel, bx + 54, by + 1);
     }
 
     const tx = portraitLeft ? x + 300 : x + 30;
@@ -8146,8 +8266,9 @@
     const portraitLeft = slot === 0;
     const px = portraitLeft ? x + 150 : x + w - 150;
     const rankLabel = introRankLabel(f);
+    const champLabel = introChampLabel(f);
 
-    const cached = getCachedIntroCard(f, slot, bodyless, rankLabel);
+    const cached = getCachedIntroCard(f, slot, bodyless, rankLabel, champLabel);
     g.save();
     g.globalAlpha = clamp(alpha, 0, 1);
     g.translate(dx, 0);
@@ -8181,6 +8302,7 @@
     });
     const vsAlpha = morphing ? 1 - clamp(morphT / 0.25, 0, 1) : clamp((pr.t - PREROLL_IN[1][0]) / 0.3, 0, 1);
     if (vsAlpha > 0) {
+      drawIntroHistoryPlate(g, vsAlpha);
       drawOddsBar(g, 888, vsAlpha);
       g.save();
       g.globalAlpha = vsAlpha;
@@ -9196,6 +9318,12 @@
     });
   }
 
+  // The opening hook: a relegation match asks who keeps the league spot.
+  function reelHookText() {
+    const ep = currentLeagueEpisode();
+    return ep && ep.stage === "REL" ? "WHO STAYS?" : "WHO WINS?";
+  }
+
   // Top strip: which show this is (league episode, tournament round, rivalry, mode).
   function reelSeriesLabel() {
     const ep = currentLeagueEpisode();
@@ -9480,14 +9608,15 @@
     // One big callout at a time: hook > secret banner > alert banner.
     const preFight = !state.running && !state.finished;
     let calloutActive = false;
+    const hook = reelHookText();
     if (pre) {
-      drawReelCallout(g, "WHO WINS?", "#fde047", 1, 64);
+      drawReelCallout(g, hook, "#fde047", 1, 64);
       calloutActive = true;
     } else if (t !== null || preFight) {
       const growIn = t !== null && !state.preroll.used;
       const scale = growIn ? 0.9 + 0.1 * easeOutCubic(clamp(t / 0.2, 0, 1)) : 1;
       const alpha = t !== null ? clamp(1 - (t - INTRO_HOOK_FADE[0]) / (INTRO_HOOK_FADE[1] - INTRO_HOOK_FADE[0]), 0, 1) : 1;
-      drawReelCallout(g, "WHO WINS?", "#fde047", alpha, 64, scale);
+      drawReelCallout(g, hook, "#fde047", alpha, 64, scale);
       // Without the skill intro the odds sit under the hook for the face-off.
       if (t !== null && !state.preroll.used) drawOddsBar(g, 586, alpha * clamp(t / 0.2, 0, 1));
       calloutActive = true;
@@ -9617,7 +9746,8 @@
   function drawLeagueBracket(g, x, top, w, u, ep) {
     reelText(g, "PLAYOFFS", REEL_W / 2, top + 10, 24, "#94a3b8", "center", 800);
     const eps = league.episodes;
-    [["SEMIFINAL 1", eps[15]], ["SEMIFINAL 2", eps[16]], ["GRAND FINAL", eps[17]]].forEach(([label, e], i) => {
+    const byStage = (st) => eps.find((x) => x.stage === st);
+    [["SEMIFINAL 1", byStage("SF1")], ["SEMIFINAL 2", byStage("SF2")], ["GRAND FINAL", byStage("FINAL")]].forEach(([label, e], i) => {
       const appear = clamp((u - LEAGUE_OUTRO.rows - i * 0.12) / 0.25, 0, 1);
       if (appear <= 0) return;
       const ry = top + 70 + i * 82;
@@ -9632,6 +9762,41 @@
         const kw = ARCHETYPES[e.result.w];
         reelText(g, `★ ${kw.name}`, x + w - 60, ry + 14, 26 + 8 * (1 - pop), kw.color, "right", 900);
       }
+      g.restore();
+    });
+  }
+
+  // Relegation match outro: who keeps the league spot and who is out, stamped when the
+  // records would tick on a round-robin card.
+  function drawRelegationResult(g, x, top, w, u, ep) {
+    reelText(g, `SEASON ${league.season} LEAGUE SPOT`, REEL_W / 2, top + 10, 24, "#94a3b8", "center", 800);
+    if (!ep.result) return;
+    const stamped = u >= LEAGUE_OUTRO.tick;
+    const pop = stamped ? clamp((u - LEAGUE_OUTRO.tick) / 0.3, 0, 1) : 0;
+    const winnerIsChallenger = ep.result.w === ep.b;
+    [[ep.result.w, true], [ep.result.l, false]].forEach(([k, won], i) => {
+      const appear = clamp((u - LEAGUE_OUTRO.rows - i * 0.12) / 0.25, 0, 1);
+      if (appear <= 0) return;
+      const kit = ARCHETYPES[k];
+      const ry = top + 96 + i * 128;
+      g.save();
+      g.globalAlpha *= appear * (stamped && !won ? 0.55 + 0.45 * (1 - pop) : 1);
+      g.translate((1 - easeOutCubic(appear)) * -40, 0);
+      drawPortrait(g, kitPreview(k, i), x + 110, ry, 0.55);
+      reelText(g, kit.name, x + 190, ry - 14, reelFitSize(g, kit.name, 300, 40), kit.color, "left", 900);
+      const role = k === ep.b ? "NEW CHALLENGER" : `S${league.season - 1} LAST PLACE`;
+      reelText(g, role, x + 190, ry + 24, 20, "#94a3b8", "left", 800);
+      g.restore();
+      if (!stamped) return;
+      const tag = won ? (winnerIsChallenger ? "JOINS THE LEAGUE" : "STAYS IN") : "RELEGATED";
+      const col = won ? "#4ade80" : "#ef4444";
+      g.save();
+      g.translate(x + w - 60, ry);
+      g.rotate(won ? 0 : -0.08);
+      const sc = 1 + 0.5 * (1 - easeOutCubic(pop));
+      g.scale(sc, sc);
+      g.globalAlpha *= pop;
+      reelText(g, tag, 0, 0, reelFitSize(g, tag, 250, 34), col, "right", 900);
       g.restore();
     });
   }
@@ -9707,6 +9872,7 @@
     reelText(g, line, REEL_W / 2, y + 178, reelFitSize(g, line, w - 60, 38, 900), "#fde047");
 
     if (ep.stage === "RR") drawLeagueStandings(g, x, y + 222, w, u);
+    else if (ep.stage === "REL") drawRelegationResult(g, x, y + 222, w, u, ep);
     else drawLeagueBracket(g, x, y + 222, w, u, ep);
     drawLeagueUpNext(g, x, y + 548, w, u, isFinal);
     g.restore();
@@ -10406,7 +10572,7 @@
   ui.btnLeagueReset?.addEventListener("click", () => {
     const played = leaguePlayedCount(league);
     const finished = league.episodes.some((e) => e.stage === "FINAL" && e.result);
-    if (played && !finished && !window.confirm(`Season ${league.season} isn't finished (${played}/18 played). Start Season ${league.season + 1} anyway? The results so far are kept under Past Seasons.`)) return;
+    if (played && !finished && !window.confirm(`Season ${league.season} isn't finished (${played}/${leagueEpisodeTotal(league)} played). Start Season ${league.season + 1} anyway? The results so far are kept under Past Seasons.`)) return;
     sound.playUiClick();
     const next = league.season + 1;
     switchLeague(newSeason(next, archiveWithSeason(league)));
@@ -11128,25 +11294,84 @@
     return out;
   }
 
+  // The six cores of a new season: the latest past season's table (its cores, in
+  // core order), or the launch six. Season 1 is always the launch six.
+  function rosterForSeason(season, archive) {
+    const launch = Array.from({ length: LEAGUE_CORES }, (_, i) => i);
+    if (season <= 1) return launch;
+    const prev = (archive || []).filter((x) => x.season < season).pop();
+    const cores = prev ? [...new Set(prev.table.map((r) => r[0]))].sort((a, b) => a - b) : [];
+    return cores.length === LEAGUE_CORES ? cores : launch;
+  }
+
+  // The season's relegation match, when a challenger is due and last season's round
+  // robin finished (its last place is only meaningful then).
+  function relegationFor(season, archive, roster) {
+    const id = LEAGUE_CHALLENGERS[season];
+    const challenger = id ? ARCHETYPES.findIndex((k) => k.id === id) : -1;
+    if (challenger < 0 || roster.includes(challenger)) return null;
+    const prev = (archive || []).find((x) => x.season === season - 1);
+    if (!prev || prev.table.length !== LEAGUE_CORES) return null;
+    if (prev.eps.filter((e) => e[0] === "RR").length < roundRobinPairs(LEAGUE_CORES).length) return null;
+    const incumbent = prev.table[prev.table.length - 1][0];
+    return roster.includes(incumbent) ? { incumbent, challenger } : null;
+  }
+
   function newSeason(season, archive = []) {
-    const p1Count = new Array(LEAGUE_CORES).fill(0);
-    const episodes = seasonPairs(season, LEAGUE_CORES).map(([a, b], i) => {
-      let [x, y] = [a, b];
-      if (p1Count[x] > p1Count[y]) [x, y] = [y, x]; // share the P1 side evenly
-      p1Count[x] += 1;
-      return { ep: i + 1, stage: "RR", a: x, b: y, seed: seedFromText(`AURA-S${season}-EP${i + 1}`), result: null };
+    const roster = rosterForSeason(season, archive);
+    const rel = relegationFor(season, archive, roster);
+    const pre = rel ? 1 : 0; // the relegation match is episode 1
+    const episodes = [];
+    if (rel) episodes.push({ ep: 1, stage: "REL", a: rel.incumbent, b: rel.challenger, seed: seedFromText(`AURA-S${season}-EP1`), result: null });
+    const p1Count = new Map();
+    const p1 = (k) => p1Count.get(k) || 0;
+    // Pairs are by roster slot; until the relegation match is decided its slot holds
+    // the incumbent, and the winner takes over every one of its episodes.
+    seasonPairs(season, LEAGUE_CORES).forEach(([sa, sb], i) => {
+      let [x, y] = [roster[sa], roster[sb]];
+      if (p1(x) > p1(y)) [x, y] = [y, x]; // share the P1 side evenly
+      p1Count.set(x, p1(x) + 1);
+      const ep = pre + i + 1;
+      episodes.push({ ep, stage: "RR", a: x, b: y, seed: seedFromText(`AURA-S${season}-EP${ep}`), result: null });
     });
     return { v: 1, season, rules: rulesForSeason(season), episodes, archive };
   }
 
-  const LEAGUE_STAGES = ["RR", "SF1", "SF2", "FINAL"];
+  const relegationEpisode = (lg) => (lg && lg.episodes[0] && lg.episodes[0].stage === "REL" ? lg.episodes[0] : null);
+  const isPlayoffStage = (stage) => stage === "SF1" || stage === "SF2" || stage === "FINAL";
+  // 18 episodes, 19 with a relegation match.
+  const leagueEpisodeTotal = (lg) => 18 + (relegationEpisode(lg) ? 1 : 0);
+
+  // The league spot of the relegation match goes to its winner (the incumbent while it
+  // is undecided): every round-robin episode of the other core is handed over. Nothing
+  // after the relegation match can be played before it, so no result is affected.
+  function applyRelegationResult(lg) {
+    const e = relegationEpisode(lg);
+    if (!e) return;
+    const holder = e.result ? e.result.w : e.a;
+    const other = holder === e.a ? e.b : e.a;
+    for (const x of lg.episodes) {
+      if (x.stage !== "RR") continue;
+      if (x.a === other) x.a = holder;
+      if (x.b === other) x.b = holder;
+    }
+  }
+
+  // The season's six cores: everyone with a round-robin episode.
+  function leagueRoster(lg = league) {
+    const set = new Set();
+    for (const e of lg.episodes) if (e.stage === "RR") { set.add(e.a); set.add(e.b); }
+    return [...set].sort((a, b) => a - b);
+  }
+
+  const LEAGUE_STAGES = ["REL", "RR", "SF1", "SF2", "FINAL"];
   const kitIndexOk = (k) => Number.isInteger(k) && k >= 0 && k < ARCHETYPES.length;
 
   // Saved seasons are read back into HTML, so every field is type-checked.
   function validLeague(raw) {
-    if (!raw || raw.v !== 1 || !Array.isArray(raw.episodes) || raw.episodes.length < 15 || raw.episodes.length > 18) return false;
+    if (!raw || raw.v !== 1 || !Array.isArray(raw.episodes) || raw.episodes.length < 15 || raw.episodes.length > 19) return false;
     const resultOk = (r) => r === null || (r && kitIndexOk(r.w) && kitIndexOk(r.l) && Number.isFinite(r.margin) && Number.isFinite(r.time));
-    return raw.episodes.every((e, i) => e && e.ep === i + 1 && LEAGUE_STAGES.includes(e.stage)
+    return raw.episodes.every((e, i) => e && e.ep === i + 1 && LEAGUE_STAGES.includes(e.stage) && (e.stage !== "REL" || i === 0)
       && kitIndexOk(e.a) && kitIndexOk(e.b) && e.a !== e.b && Number.isInteger(e.seed) && resultOk(e.result));
   }
 
@@ -11166,7 +11391,7 @@
       const eps = (Array.isArray(s.eps) ? s.eps : [])
         .filter((e) => Array.isArray(e) && LEAGUE_STAGES.includes(e[0]) && kitIndexOk(e[1]) && kitIndexOk(e[2]) && e[1] !== e[2]
           && (e[3] === e[1] || e[3] === e[2]) && Number.isFinite(e[4]) && Number.isFinite(e[5]))
-        .slice(0, 18)
+        .slice(0, 19)
         .map((e) => [e[0], e[1], e[2], e[3], Math.round(e[4]), Math.round(e[5]), typeof e[6] === "string" && /^[a-z_]{1,24}$/.test(e[6]) ? e[6] : null]);
       const table = (Array.isArray(s.table) ? s.table : [])
         .filter((r) => Array.isArray(r) && kitIndexOk(r[0]) && Number.isInteger(r[1]) && Number.isInteger(r[2]) && Number.isFinite(r[3]))
@@ -11232,6 +11457,7 @@
     // (e.g. Season 2 created just before the Season 2 patch arrived).
     if (leaguePlayedCount(raw) === 0) raw.rules = Math.max(raw.rules, rulesForSeason(raw.season));
     raw.archive = sanitizeArchive(raw.archive).filter((s) => s.season < raw.season);
+    applyRelegationResult(raw);
     return raw;
   }
 
@@ -11299,16 +11525,21 @@
     if (!e) return false;
     if (recorderState.active) stopRecording();
     const label = leagueStageLabel(e);
+    if (e.result && e.stage === "REL" && league.episodes.some((x) => x !== e && x.result)) {
+      setLeagueSaveStatus("The relegation match is final once Episode 2 is played", true, 5000);
+      return false;
+    }
     if (e.result) {
       e.result = null;
+      if (e.stage === "REL") applyRelegationResult(league);
       // Clear unplayed downstream playoff brackets so ensurePlayoffs() rebuilds them cleanly if standings change.
       if (e.stage === "RR") {
         // Only while no playoff has been played: dropping just the unplayed ones left
         // SF1 without SF2 (ensurePlayoffs never re-added SF2, the season stalled) or SF2
         // at index 15 (numbering broken, the league failed validation on the next load
         // and was silently replaced by a new season).
-        if (!league.episodes.some((x) => x.stage !== "RR" && x.result)) {
-          league.episodes = league.episodes.filter((x) => x.stage === "RR");
+        if (!league.episodes.some((x) => isPlayoffStage(x.stage) && x.result)) {
+          league.episodes = league.episodes.filter((x) => !isPlayoffStage(x.stage));
         }
       } else if (e.stage === "SF1" || e.stage === "SF2") {
         league.episodes = league.episodes.filter((x) => x.stage !== "FINAL" || x.result !== null);
@@ -11323,34 +11554,50 @@
   }
 
   function leagueTable(lg = league) {
-    const rows = ARCHETYPES.slice(0, LEAGUE_CORES).map((k, i) => ({ i, w: 0, l: 0, net: 0 }));
+    const rows = leagueRoster(lg).map((i) => ({ i, w: 0, l: 0, net: 0 }));
+    const row = (k) => rows.find((r) => r.i === k);
     const rr = lg.episodes.filter((e) => e.stage === "RR" && e.result);
     for (const e of rr) {
-      rows[e.result.w].w += 1;
-      rows[e.result.l].l += 1;
-      rows[e.result.w].net += e.result.margin;
-      rows[e.result.l].net -= e.result.margin;
+      const rw = row(e.result.w);
+      const rl = row(e.result.l);
+      if (!rw || !rl) continue;
+      rw.w += 1;
+      rl.l += 1;
+      rw.net += e.result.margin;
+      rl.net -= e.result.margin;
     }
-    const headToHead = (a, b) => {
-      const e = rr.find((x) => (x.a === a && x.b === b) || (x.a === b && x.b === a));
-      return e ? (e.result.w === a ? -1 : 1) : 0;
-    };
-    return rows.sort((x, y) => y.w - x.w || headToHead(x.i, y.i) || y.net - x.net || x.i - y.i);
+    // Ties on wins: wins against the other tied cores (head-to-head, for two or more),
+    // then net HP, then core order. Each key is a number per core, so the order is
+    // total. Pairwise head-to-head inside a three-way tie can be a cycle (A beat B,
+    // B beat C, C beat A); Chrome then sorted the same table differently from call to
+    // call, and a season could get different semifinals on a replay.
+    const tiedWins = new Map(rows.map((r) => [r.i, 0]));
+    for (const e of rr) {
+      const rw = row(e.result.w);
+      const rl = row(e.result.l);
+      if (rw && rl && rw.w === rl.w) tiedWins.set(rw.i, tiedWins.get(rw.i) + 1);
+    }
+    return rows.sort((x, y) => y.w - x.w || tiedWins.get(y.i) - tiedWins.get(x.i) || y.net - x.net || x.i - y.i);
   }
 
   // Adds the semifinals once the round robin is done and the final once both
   // semifinals are decided.
   function ensurePlayoffs() {
     const eps = league.episodes;
-    const rrDone = eps.filter((e) => e.stage === "RR").every((e) => e.result);
-    if (rrDone && eps.length === 15) {
+    const s = league.season;
+    const rr = eps.filter((e) => e.stage === "RR");
+    const rrDone = rr.length > 0 && rr.every((e) => e.result) && (!relegationEpisode(league) || relegationEpisode(league).result);
+    if (rrDone && !eps.some((e) => isPlayoffStage(e.stage))) {
       const t = leagueTable();
-      const s = league.season;
-      eps.push({ ep: 16, stage: "SF1", a: t[0].i, b: t[3].i, seed: seedFromText(`AURA-S${s}-EP16`), result: null });
-      eps.push({ ep: 17, stage: "SF2", a: t[1].i, b: t[2].i, seed: seedFromText(`AURA-S${s}-EP17`), result: null });
+      const n = eps.length;
+      eps.push({ ep: n + 1, stage: "SF1", a: t[0].i, b: t[3].i, seed: seedFromText(`AURA-S${s}-EP${n + 1}`), result: null });
+      eps.push({ ep: n + 2, stage: "SF2", a: t[1].i, b: t[2].i, seed: seedFromText(`AURA-S${s}-EP${n + 2}`), result: null });
     }
-    if (eps.length === 17 && eps[15].result && eps[16].result) {
-      eps.push({ ep: 18, stage: "FINAL", a: eps[15].result.w, b: eps[16].result.w, seed: seedFromText(`AURA-S${league.season}-EP18`), result: null });
+    const sf1 = eps.find((e) => e.stage === "SF1");
+    const sf2 = eps.find((e) => e.stage === "SF2");
+    if (sf1 && sf2 && sf1.result && sf2.result && !eps.some((e) => e.stage === "FINAL")) {
+      const n = eps.length;
+      eps.push({ ep: n + 1, stage: "FINAL", a: sf1.result.w, b: sf2.result.w, seed: seedFromText(`AURA-S${s}-EP${n + 1}`), result: null });
     }
   }
 
@@ -11374,7 +11621,8 @@
     if (e.stage === "SF1") return "SEMIFINAL 1";
     if (e.stage === "SF2") return "SEMIFINAL 2";
     if (e.stage === "FINAL") return "GRAND FINAL";
-    return `EP ${e.ep}/18`;
+    if (e.stage === "REL") return "RELEGATION MATCH";
+    return `EP ${e.ep}/${leagueEpisodeTotal(league)}`;
   }
 
   function leagueRecord(kitIdx) {
@@ -11430,6 +11678,7 @@
       time: Math.round(state.elapsed),
       finish: state.lastHitSource,
     };
+    if (e.stage === "REL") applyRelegationResult(league);
     ensurePlayoffs();
     saveLeague(true, useBeacon);
     renderLeaguePanel();
@@ -11491,7 +11740,7 @@
         const kb = ARCHETYPES[e.b];
         const res = e.result ? `<b style="color:${ARCHETYPES[e.result.w].color}">${ARCHETYPES[e.result.w].name}</b> +${e.result.margin}` : idx === nextIdx ? "NEXT" : "";
         return `<button type="button" class="lg-ep ${e.result ? "is-done" : ""} ${cur === e ? "is-current" : ""}" data-ep="${idx}">
-          <span>${e.stage === "RR" ? `EP ${e.ep}` : e.stage}</span>
+          <span>${e.stage === "RR" ? `EP ${e.ep}` : e.stage === "REL" ? "REL" : e.stage}</span>
           <span>${ka.name} vs ${kb.name}</span>
           <span>${res}</span>
         </button>`;
@@ -11506,7 +11755,7 @@
         const row = champ ? s.table.find((r) => r[0] === s.champion) : null;
         const main = s.complete && champ
           ? `🏆 <strong style="color:${champ.color}">${champ.name}</strong>${row ? ` <small>${row[1]}-${row[2]}</small>` : ""}`
-          : `<em>Unfinished • ${s.eps.length}/18 played</em>`;
+          : `<em>Unfinished • ${s.eps.length}/${s.eps.some((e) => e[0] === "REL") ? 19 : 18} played</em>`;
         const second = s.complete && runner ? `beat <b style="color:${runner.color}">${runner.name}</b> in the final` : "";
         return `<div class="lg-archive-row"><span>S${s.season}</span><span>${main}</span><span>${second}</span></div>`;
       }).join("")}` : "";
