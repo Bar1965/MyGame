@@ -32,6 +32,37 @@
   // ruleset's results; saved league seasons must keep passing unchanged.
   const RULESETS = [
     { id: 1, fromSeason: 1, name: "Launch rules", kits: {}, tune: {} },
+    // Season 2 patch: skill thresholds only (no stat changes). TEMPEST needs one more
+    // parry, ABYSS drops its Void Well one hit sooner, CRIMSON cleaves one hit sooner.
+    {
+      id: 2,
+      fromSeason: 2,
+      name: "S2 Patch",
+      kits: {
+        tempest: {
+          threshold: 3,
+          skillShort: "3+ Parries: Wind Slash & +5% Crit (4s CD)",
+          skillDesc: "On 3+ Parry Streak: releases Wind Shock Slashes & +5% Crit Chance for 3.5s, at most once every 4s (accelerates on Parry).",
+        },
+        abyss: {
+          threshold: 2,
+          skillShort: "2 Hits Taken: Void Well + 40% Drain",
+          skillDesc: "Every 2 hits taken: drops a pulling Void Well & empowers next Warp Strike with 40% Lifesteal.",
+        },
+        crimson: {
+          threshold: 3,
+          skillShort: "3 Strikes: Cross Cleave + Pierce",
+          skillDesc: "Every 3 hits (even blocked): slashes Cross Cleave & permanently gains +8% Barrier Pierce (max 64%).",
+        },
+      },
+      tune: {},
+      // Shown on the Patch Notes card: [core id, what changed, before, after, "buff" | "nerf"].
+      notes: [
+        ["tempest", "Gale Tempo parry streak", "2", "3", "nerf"],
+        ["abyss", "Void Well every N hits taken", "3", "2", "buff"],
+        ["crimson", "Cross Cleave every N strikes", "4", "3", "buff"],
+      ],
+    },
   ];
   const LATEST_RULES = RULESETS[RULESETS.length - 1].id;
   // The league is the six launch cores; a core added later (ZENITH concept) plays every
