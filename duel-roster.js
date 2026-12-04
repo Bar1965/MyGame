@@ -171,6 +171,42 @@
       levelLoss: 1,
       lanceDamage: 16,
     },
+    {
+      // Concept (S2 challenger, the gambler alternative to ZENITH): every roll is a visible
+      // gamble whose faces come from the match seed, so a re-record rolls the same dice.
+      id: "wildcard",
+      name: "WILDCARD",
+      title: "Fortune Core",
+      skillName: "High Roller",
+      skillShort: "4 Wall Bounces: Roll the Die (6 = JACKPOT)",
+      skillDesc: "Every 4 wall bounces: rolls a die. 1 BUST (self-damage that never breaks a phase), 2-3 card fan, 4-5 next hit x3, 6 JACKPOT (a coin strike that always lands + next hit x3).",
+      awakeDesc: "Phase 3: Loaded Dice rolls two dice and keeps the higher; double 1 is SNAKE EYES (BUST x2).",
+      secretShort: "Phase 3: two dice, keep the higher; double 1 = SNAKE EYES.",
+      color: "#10b981",
+      secondary: "#fbbf24",
+      iconSvg: `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="3.5"/><circle cx="9" cy="9" r="1.2" fill="currentColor"/><circle cx="15" cy="15" r="1.2" fill="currentColor"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/></svg>`,
+      radius: 28,
+      speed: 380,
+      damage: 14.5,
+      knockback: 185,
+      weaponCount: 2,
+      weaponReach: 46,
+      weaponSpin: 4.6,
+      reverseOnParry: true,
+      speedOnParry: false,
+      threshold: 4,
+      // High Roller faces (kit fields so a ruleset can tune them). Sim-tuned on league
+      // conditions: ~50% overall, 40% vs AEGIS to 63% vs ABYSS. Most of its power is the
+      // common LOADED x3 (4, 5 or 6), so a cold or hot run of dice swings it by ~15 points.
+      rollTime: 0.5,
+      bustDamage: 8,
+      fanCount: 3,
+      fanDamage: 5,
+      loadedMul: 3,
+      loadedPierce: 0,
+      jackpotDamage: 22,
+      jackpotHeal: 0,
+    },
   ];
 
   const RIVALRIES = [
@@ -178,6 +214,7 @@
     { pair: ["solar", "abyss"], tag: "RIVALRY // ECLIPSE DUEL", color: "#eab308" },
     { pair: ["tempest", "aegis"], tag: "RIVALRY // GALE vs FORTRESS", color: "#a3e635" },
     { pair: ["crimson", "zenith"], tag: "RIVALRY // RUSH vs ASCENT", color: "#e2e8f0" },
+    { pair: ["tempest", "wildcard"], tag: "RIVALRY // LUCK vs SKILL", color: "#10b981" },
   ];
 
   function findRivalry(idA, idB) {
@@ -558,6 +595,34 @@
         ctx.lineWidth = 1.8;
         ctx.strokeStyle = edge;
         ctx.stroke();
+      }
+    } else if (f.id === "wildcard") {
+      // Drawn playing card (no icon asset) along the weapon segment, with a suit pip; it
+      // turns gold while a LOADED hit is waiting.
+      const loaded = !ghost && f.wcLoaded;
+      const x0 = r + 1;
+      const len = Math.max(12, reach - 1);
+      const hw = 9.5;
+      rrPath(ctx, x0, -hw, len, hw * 2, 3.5);
+      ctx.fillStyle = flash ? "#ffffff" : ghost ? col : loaded ? "#fde68a" : "#f8fafc";
+      ctx.fill();
+      if (!ghost) {
+        ctx.lineWidth = 2.4;
+        ctx.strokeStyle = loaded ? "#f59e0b" : col;
+        ctx.stroke();
+        rrPath(ctx, x0 + 3.5, -hw + 3.5, len - 7, hw * 2 - 7, 2);
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = lightBg ? "rgba(15, 23, 42, 0.35)" : "rgba(6, 78, 59, 0.35)";
+        ctx.stroke();
+        const cx = x0 + len * 0.55;
+        ctx.beginPath();
+        ctx.moveTo(cx - 6.5, 0);
+        ctx.lineTo(cx, -4.6);
+        ctx.lineTo(cx + 6.5, 0);
+        ctx.lineTo(cx, 4.6);
+        ctx.closePath();
+        ctx.fillStyle = (opts.weaponIdx || 0) % 2 === 0 ? "#e11d48" : "#0f172a";
+        ctx.fill();
       }
     } else {
       const wid = isAwakeBlades ? 0.62 : 0.44;
@@ -1037,7 +1102,62 @@
     ctx.fill();
   }
 
-  const CORE_BODIES = { aether: bodyAether, crimson: bodyCrimson, tempest: bodyTempest, abyss: bodyAbyss, solar: bodySolar, aegis: bodyAegis, zenith: bodyZenith };
+  // Rounded-rectangle path (arcTo, so it does not depend on ctx.roundRect).
+  function rrPath(ctx, x, y, w, h, rad) {
+    const q = Math.min(rad, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + q, y);
+    ctx.arcTo(x + w, y, x + w, y + h, q);
+    ctx.arcTo(x + w, y + h, x, y + h, q);
+    ctx.arcTo(x, y + h, x, y, q);
+    ctx.arcTo(x, y, x + w, y, q);
+    ctx.closePath();
+  }
+
+  const DIE_PIPS = {
+    1: [[0, 0]],
+    2: [[-1, -1], [1, 1]],
+    3: [[-1, -1], [0, 0], [1, 1]],
+    4: [[-1, -1], [1, -1], [-1, 1], [1, 1]],
+    5: [[-1, -1], [1, -1], [0, 0], [-1, 1], [1, 1]],
+    6: [[-1, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [1, 1]],
+  };
+
+  // A die face of side s centred on (x, y); used by WILDCARD's core and its roll pop-up.
+  function drawDie(ctx, x, y, s, face, o = {}) {
+    ctx.save();
+    ctx.translate(x, y);
+    if (o.rot) ctx.rotate(o.rot);
+    rrPath(ctx, -s / 2, -s / 2, s, s, s * 0.22);
+    ctx.fillStyle = o.fill || "#f8fafc";
+    ctx.fill();
+    ctx.lineWidth = o.lw || 2;
+    ctx.strokeStyle = o.stroke || "#0f172a";
+    ctx.stroke();
+    const u = s * 0.27;
+    ctx.fillStyle = o.pip || "#0f172a";
+    for (const [px, py] of DIE_PIPS[face] || DIE_PIPS[6]) {
+      ctx.beginPath();
+      ctx.arc(px * u, py * u, s * (face === 1 ? 0.14 : 0.09), 0, TAU);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // WILDCARD, Fortune: the core is a die that shows its last roll and turns gold while a
+  // LOADED hit is waiting.
+  function bodyWildcard(ctx, f, r, o) {
+    bodyDisc(ctx, r, o);
+    const loaded = Boolean(f.wcLoaded);
+    drawDie(ctx, 0, 0, r * 1.05, f.wcFace || 6, {
+      fill: loaded ? "#fde68a" : o.col,
+      stroke: o.lightBg ? o.stroke : loaded ? "#f59e0b" : o.sec,
+      pip: loaded ? "#0f172a" : "#ffffff",
+      lw: 1.6,
+    });
+  }
+
+  const CORE_BODIES = { aether: bodyAether, crimson: bodyCrimson, tempest: bodyTempest, abyss: bodyAbyss, solar: bodySolar, aegis: bodyAegis, zenith: bodyZenith, wildcard: bodyWildcard };
 
   function drawCoreBody(ctx, f, r, o) {
     if (o.flash) {
@@ -2337,6 +2457,7 @@
     findRivalry,
     drawCoreFighter,
     drawAfterimageGhost,
+    drawDie,
     DuelSoundEngine,
   };
 })();

@@ -1,5 +1,5 @@
 (function () {
-  const { ARCHETYPES, TRAITS, findRivalry, drawCoreFighter, drawAfterimageGhost, DuelSoundEngine } = window.AC;
+  const { ARCHETYPES, TRAITS, findRivalry, drawCoreFighter, drawAfterimageGhost, drawDie, DuelSoundEngine } = window.AC;
 
   const ARENA_SIZE = 580;
   const WALL_PAD = 18;
@@ -2772,6 +2772,18 @@
       zenDowns: 0,
       zenMaxAt: -1,
       zenLances: 0,
+      // WILDCARD High Roller: the pending/shown roll, last face, LOADED flag and roll stats.
+      wcDie: null,
+      wcFace: 6,
+      wcLoaded: false,
+      wcBounces: 0,
+      wcRolls: 0,
+      wcFaces: [0, 0, 0, 0, 0, 0],
+      wcSnake: 0,
+      wcJackpots: 0,
+      wcLastJackpotAt: -1,
+      wcDiceDmg: 0,
+      wcBustDmg: 0,
 
       // Secret Triggers
       critChain: 0,
@@ -3264,6 +3276,7 @@
       beam: "DRAMATIC FINISH // PLASMA NOVA",
       cleave: "DRAMATIC FINISH // CROSS CLEAVE",
       lance: "DRAMATIC FINISH // ZENITH LANCE",
+      jackpot: "DRAMATIC FINISH // JACKPOT",
     };
     return MAP[src] || "DRAMATIC FINISH // FINAL BLOW";
   }
@@ -3492,7 +3505,84 @@
         }
         noteSkillFired(f);
       }
+    } else if (f.id === "wildcard" && triggerType === "wall") {
+      // High Roller: every `threshold` wall bounces rolls the die. The faces come from the
+      // match rng now; the effect lands when the die stops tumbling (resolveWildcardRoll).
+      // Bounces while a die is still in the air do not count.
+      f.wcBounces += 1;
+      if (f.wcDie && f.wcDie.pending > 0) return;
+      f.condCount += 1;
+      if (f.condCount >= f.kit.threshold) {
+        f.condCount = 0;
+        const d1 = 1 + Math.floor(rng() * 6);
+        const d2 = isAwake ? 1 + Math.floor(rng() * 6) : 0;
+        f.wcDie = { d1, d2, pending: f.kit.rollTime || 0.5, show: 0 };
+        f.wcRolls += 1;
+        sound.playClashTick();
+      }
     }
+  }
+
+  // WILDCARD's roll lands: 1 BUST (self-damage that never breaks a phase or KOs), 2-3 a
+  // card fan, 4-5 LOADED (next melee hit x kit.loadedMul, piercing kit.loadedPierce of a
+  // shield), 6 JACKPOT (a coin strike that always lands, plus LOADED). Phase 3 rolls two
+  // dice and keeps the higher; double 1 is SNAKE EYES (BUST x2).
+  function resolveWildcardRoll(f) {
+    const d = f.wcDie;
+    const k = f.kit;
+    d.pending = 0;
+    d.show = 0.9;
+    const opp = nearestEnemy(f);
+    if (!opp || !opp.alive || !f.alive || state.koPending || state.finished) return;
+    const snake = d.d2 > 0 && d.d1 === 1 && d.d2 === 1;
+    const face = Math.max(d.d1, d.d2);
+    f.wcFace = face;
+    f.wcFaces[face - 1] += 1;
+    state.hudDirty = true;
+    const tx = f.x;
+    const ty = f.y - f.radius - 18;
+    if (face === 1) {
+      const loss = Math.min((k.bustDamage || 8) * (snake ? 2 : 1), Math.max(0, f.hp - 1));
+      f.hp -= loss;
+      f.wcBustDmg += loss;
+      f.flashTimer = 0.11;
+      if (snake) f.wcSnake += 1;
+      spawnText(tx, ty, snake ? "SNAKE EYES!" : "BUST!", "#94a3b8", snake ? 1.25 : 1.1);
+      if (loss >= 1) spawnText(f.x, f.y - 4, `-${Math.round(loss)}`, "#94a3b8", 0.96);
+      if (snake) pushKillFeed(`🐍 ${f.name} rolled SNAKE EYES`);
+      sound.playBodyBump(0.35);
+    } else if (face <= 3) {
+      const ang = Math.atan2(opp.y - f.y, opp.x - f.x);
+      const n = k.fanCount || 3;
+      for (let i = 0; i < n; i++) {
+        const off = (i - (n - 1) / 2) * 0.2;
+        state.projectiles.push({
+          owner: f, kind: "card", x: f.x + Math.cos(ang + off) * 30, y: f.y + Math.sin(ang + off) * 30,
+          vx: Math.cos(ang + off) * 520, vy: Math.sin(ang + off) * 520,
+          r: 9, color: "#f8fafc", damage: k.fanDamage || 5, bounces: 0, life: 1.4,
+        });
+      }
+      sound.playSkillFire(0);
+      spawnText(tx, ty, "CARD FAN!", f.color, 1.0);
+    } else if (face <= 5) {
+      f.wcLoaded = true;
+      sound.playSkillFire(0);
+      spawnText(tx, ty, `LOADED x${k.loadedMul || 2}`, "#fde68a", 1.0);
+    } else {
+      f.wcLoaded = true;
+      f.wcJackpots += 1;
+      f.wcLastJackpotAt = state.elapsed;
+      if (!HEADLESS) {
+        state.shockwaves.push({ x: opp.x, y: opp.y, r: 10, maxR: opp.radius + 90, color: "#fbbf24", life: 0.34, maxLife: 0.34 });
+        spawnParticles(opp.x, opp.y - 50, "#fbbf24", 18, 320, true, Math.PI / 2, 1.1);
+      }
+      sound.playSuccess();
+      spawnText(tx, ty, "JACKPOT!", "#fbbf24", 1.35);
+      pushKillFeed(`🎰 ${f.name} hit the JACKPOT!`);
+      if (k.jackpotHeal) applyHeal(f, Math.round(f.maxHp * k.jackpotHeal), false);
+      applyDamage(f, opp, k.jackpotDamage || 18, opp.x, opp.y, opp.x - f.x, opp.y - f.y, false, 0.5, "jackpot");
+    }
+    noteSkillFired(f);
   }
 
   // ZENITH's spear level: reach scales from zenReachBase (+kit.levelReach per level) and
@@ -3732,8 +3822,9 @@
     let dmg = rawAmt * timeRamp;
     let isCrit = false;
     let consumedWarp = false;
+    let consumedLoaded = false;
 
-    const isOffensiveSkill = isMelee || sourceKind === "proj" || sourceKind === "skill" || sourceKind === "cleave" || sourceKind === "beam" || sourceKind === "lance" || sourceKind === "singularity";
+    const isOffensiveSkill = isMelee || sourceKind === "proj" || sourceKind === "skill" || sourceKind === "cleave" || sourceKind === "beam" || sourceKind === "lance" || sourceKind === "jackpot" || sourceKind === "singularity";
     if (attacker && attacker !== target && isOffensiveSkill) {
       const overdriveMul = attacker.overdriveTimer > 0 ? 1.35 : 1.0;
       const stageMul = attacker.phaseStage === 3 ? 1.16 : attacker.phaseStage === 2 ? 1.08 : 1.0;
@@ -3746,6 +3837,12 @@
         attacker.warpBlinked = false;
         consumedWarp = true;
         dmg *= 1.75;
+      }
+
+      if (attacker.id === "wildcard" && attacker.wcLoaded && isMelee) {
+        attacker.wcLoaded = false;
+        consumedLoaded = true;
+        dmg *= attacker.kit.loadedMul || 2;
       }
 
       if (sourceKind !== "dot") {
@@ -3770,6 +3867,7 @@
 
     // Apply Shield with barrier pierce
     let effPierce = clamp(pierceRatio + (attacker ? attacker.pierceBonus : 0), 0, 1);
+    if (consumedLoaded) effPierce = Math.max(effPierce, attacker.kit.loadedPierce || 0);
     let absorbed = 0;
     let hpDmg = dmg;
     if (target.shield > 0 && effPierce < 1) {
@@ -3796,6 +3894,11 @@
     if (consumedWarp) {
       applyHeal(attacker, Math.round(hpDmg * 0.40), true);
       spawnText(hitX, hitY - 26, "WARP STRIKE!", "#c084fc", 1.10);
+    }
+    if (consumedLoaded) spawnText(hitX, hitY - 26, `LUCKY x${attacker.kit.loadedMul || 2}!`, "#fde68a", 1.10);
+    if (attacker && attacker !== target && attacker.id === "wildcard") {
+      if (sourceKind === "jackpot" || sourceKind === "proj") attacker.wcDiceDmg += Math.min(hpDmg, target.hp);
+      else if (consumedLoaded) attacker.wcDiceDmg += Math.min(hpDmg, target.hp) * (1 - 1 / (attacker.kit.loadedMul || 2));
     }
 
     // Check Last Stand Miracle before lethal phase break (never cancels Center Force Clash finisher!)
@@ -3877,7 +3980,7 @@
     // Knockback
     const len = Math.hypot(kbDirX, kbDirY) || 1;
     const kbAng = Math.atan2(kbDirY, kbDirX);
-    const heavyHit = isCrit || hpDmg >= 14 || sourceKind === "clash" || sourceKind === "skill" || sourceKind === "cleave" || sourceKind === "beam" || sourceKind === "lance" || sourceKind === "singularity";
+    const heavyHit = isCrit || hpDmg >= 14 || sourceKind === "clash" || sourceKind === "skill" || sourceKind === "cleave" || sourceKind === "beam" || sourceKind === "lance" || sourceKind === "jackpot" || sourceKind === "singularity";
     const baseKb = attacker ? attacker.knockback : 140;
     let kbAmt = baseKb * (heavyHit ? 1.45 : 1.0) * (target.id === "aegis" && target.phaseStage >= 3 ? 0.45 : 1.0);
     if (target.knockbackResistTimer > 0 && !heavyHit) kbAmt *= 0.45;
@@ -3890,7 +3993,7 @@
     // VFX + Sakurai Hitstop (Domain cleave & Thorns avoid heavy hitstop spam)
     const hitFinishTag = consumedWarp
       ? "warp"
-      : sourceKind === "clash" || sourceKind === "wall" || sourceKind === "singularity" || sourceKind === "beam" || sourceKind === "cleave" || sourceKind === "lance"
+      : sourceKind === "clash" || sourceKind === "wall" || sourceKind === "singularity" || sourceKind === "beam" || sourceKind === "cleave" || sourceKind === "lance" || sourceKind === "jackpot"
         ? sourceKind
         : attacker && attacker.overdriveTimer > 0
           ? "overdrive"
@@ -4427,6 +4530,15 @@
       if (f.spinBoostTimer > 0) f.spinBoostTimer -= dt;
       if (f.knockedTimer > 0) f.knockedTimer -= dt;
       if (f.knockbackResistTimer > 0) f.knockbackResistTimer -= dt;
+      if (f.wcDie) {
+        if (f.wcDie.pending > 0) {
+          f.wcDie.pending -= dt;
+          if (f.wcDie.pending <= 0) resolveWildcardRoll(f);
+          if (!f.alive) continue;
+        } else if ((f.wcDie.show -= dt) <= 0) {
+          f.wcDie = null;
+        }
+      }
       if (f.relic) {
         f.relic.timer -= dt;
         if (f.relic.timer <= 0) f.relic = null;
@@ -4649,6 +4761,7 @@
           // Balance (sim-tested): wall bounces no longer charge SOLAR's Thermal
           // Release; only hits, parries and body clashes do.
           if (f.id === "aether" && state.elapsed < 50) f.shield = Math.min(20, f.shield + 2.5);
+          if (f.id === "wildcard") triggerConditionalSkill(f, opp, "wall");
         }
       }
 
@@ -5291,8 +5404,66 @@
         ctx.lineTo(lx, ly + 120);
         ctx.stroke();
       }
+    } else if (id === "wildcard") {
+      // Fortune: gold coins tumbling down the arena (render-only, wall-clock driven).
+      ctx.lineWidth = 1.4;
+      for (let k = 0; k < 16; k++) {
+        const cx = x0 + ((k * 89.7) % Math.max(1, w0));
+        const cy = ((now * (0.06 + (k % 5) * 0.012) + k * 151) % (H + 60)) - 30;
+        const flip = Math.max(0.15, Math.abs(Math.sin(now * 0.004 + k)));
+        ctx.fillStyle = "rgba(251, 191, 36, 0.30)";
+        ctx.strokeStyle = "rgba(253, 230, 138, 0.45)";
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, 7 * flip, 7, 0, 0, TWO_PI);
+        ctx.fill();
+        ctx.stroke();
+      }
     }
     ctx.restore();
+  }
+
+  // WILDCARD's die over the core: it tumbles while the roll is pending (render-only random
+  // faces), then lands on the real face(s). In Phase 3 two dice show and the kept one is lit.
+  function drawWildcardDice(g, f) {
+    const d = f.wcDie;
+    const rolling = d.pending > 0;
+    const now = animNow();
+    const size = 24;
+    const y = Math.max(WALL_PAD + size * 0.7, f.y - f.radius - 40);
+    const faces = d.d2 ? [d.d1, d.d2] : [d.d1];
+    const best = Math.max(d.d1, d.d2 || 0);
+    const snake = d.d2 > 0 && d.d1 === 1 && d.d2 === 1;
+    const fade = rolling ? 1 : clamp(d.show / 0.25, 0, 1);
+    const pop = !rolling && d.show > 0.72 ? 1 + (d.show - 0.72) * 1.8 : 1;
+    g.save();
+    faces.forEach((face, i) => {
+      const x = f.x + (faces.length === 2 ? (i ? 15 : -15) : 0);
+      const kept = rolling || snake || faces.length === 1 || (face === best && (i === 0 || faces[0] !== best));
+      const shown = rolling ? 1 + ((Math.floor(now / 70) + i * 3) % 6) : face;
+      const lift = rolling ? -Math.abs(Math.sin(d.pending * 14)) * 8 : 0;
+      const rot = rolling ? ((now / 60 + i) % TWO_PI) : 0;
+      const lucky = !rolling && shown === 6;
+      const bust = !rolling && shown === 1;
+      g.globalAlpha = fade * (kept ? 1 : 0.45);
+      if (lucky && kept) {
+        g.save();
+        g.globalAlpha = fade * 0.5;
+        g.fillStyle = "#fbbf24";
+        g.beginPath();
+        g.arc(x, y, size * 0.95, 0, TWO_PI);
+        g.fill();
+        g.restore();
+      }
+      const s = size * (kept ? pop : 0.85);
+      drawDie(g, x, y + lift, s, shown, {
+        rot,
+        fill: lucky ? "#fde68a" : bust ? "#fecaca" : "#f8fafc",
+        stroke: "#0f172a",
+        pip: bust ? "#e11d48" : "#0f172a",
+        lw: 2.2,
+      });
+    });
+    g.restore();
   }
 
   function drawDomainClashSeam(g, W, H, p1, p2) {
@@ -5501,6 +5672,22 @@
       g.beginPath();
       g.arc(0, 0, pr.r * 0.45, 0, TWO_PI);
       g.fillStyle = "#ffffff";
+      g.fill();
+    } else if (pr.kind === "card") {
+      // WILDCARD card fan: a small spinning playing card.
+      g.rotate(now * 0.018);
+      g.fillStyle = "#f8fafc";
+      g.fillRect(-7, -10, 14, 20);
+      g.lineWidth = 2;
+      g.strokeStyle = "#10b981";
+      g.strokeRect(-7, -10, 14, 20);
+      g.beginPath();
+      g.moveTo(0, -5);
+      g.lineTo(3.6, 0);
+      g.lineTo(0, 5);
+      g.lineTo(-3.6, 0);
+      g.closePath();
+      g.fillStyle = "#e11d48";
       g.fill();
     } else {
       g.fillStyle = pr.color;
@@ -6354,6 +6541,7 @@
       ctx.fillStyle = isImpactFrame || !isLight ? "#f8fafc" : "#0f172a";
       ctx.fillText(nameTxt, f.x, f.y + f.radius + 17);
       ctx.restore();
+      if (f.wcDie) drawWildcardDice(ctx, f);
     }
 
     // Phase 3 AETHER Blue + Red Singularity Magnetic Attraction Arc
@@ -6807,6 +6995,7 @@
       case "solar": return `${kit.threshold} HEAT`;
       case "aegis": return `${kit.threshold} BLOCKED`;
       case "zenith": return `${kit.threshold} HITS`;
+      case "wildcard": return `${kit.threshold} BOUNCES`;
       default: return "";
     }
   }
@@ -6884,6 +7073,7 @@
     if (f.id === "solar") return `Heat ${f.condCount}/${f.kit.threshold}`;
     if (f.id === "aegis") return `Abs ${Math.round(f.condCount)}/${f.kit.threshold} · Heal ${f.phaseHealsUsed}/2`;
     if (f.id === "zenith") return `Hit ${f.condCount}/${f.kit.threshold} · Lv ${f.zenLevel}/${f.kit.levelMax || 4}`;
+    if (f.id === "wildcard") return `Bounce ${f.condCount}/${f.kit.threshold}${f.wcLoaded ? ` · x${f.kit.loadedMul || 2} READY` : ""}`;
     return "";
   }
 
@@ -7705,6 +7895,7 @@
       case "solar": return `${n} heat from hits and parries: a plasma beam and flares.`;
       case "aegis": return `After blocking ${n} damage: a nova blast and a 12% heal.`;
       case "zenith": return `Every ${n} hits: the spear levels up and bursts.`;
+      case "wildcard": return `Every ${n} wall bounces: a die roll. 6 = JACKPOT.`;
       default: return String(kit.skillDesc || "");
     }
   }
