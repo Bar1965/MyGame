@@ -1631,9 +1631,13 @@
 
   function buildSocialPack(includeWinner = false) {
     const ep = currentLeagueEpisode();
-    const leagueKits = leagueRoster(league).map((k) => ARCHETYPES[k]);
-    const rosterLine = leagueKits.map((a) => a.name).join(" • ");
-    const rosterComma = leagueKits.map((a, i) => (i === leagueKits.length - 1 ? `or ${a.name}` : a.name)).join(", ");
+    // In a relegation match the roster would give its result away (the winner is already
+    // in it), so both of its cores are listed as one open spot.
+    const rel = ep && ep.stage === "REL" ? ep : null;
+    const rosterNames = leagueRoster(league).filter((k) => !rel || (k !== rel.a && k !== rel.b)).map((k) => ARCHETYPES[k].name);
+    if (rel) rosterNames.push(`${ARCHETYPES[rel.a].name}/${ARCHETYPES[rel.b].name}`);
+    const rosterLine = rosterNames.join(" • ");
+    const rosterComma = rosterNames.map((n, i) => (i === rosterNames.length - 1 ? `or ${n}` : n)).join(", ");
 
     if (ep) {
       const s = league.season;
