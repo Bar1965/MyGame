@@ -356,12 +356,15 @@
 
     // 3. Action Frame Backdrop (if Peak/Live frame selected & available)
     const srcCanvas = opts.source === "peak" ? opts.peakCanvas : opts.source === "live" ? opts.liveCanvas : null;
+    // 9:16 covers get cropped to the middle 3:4 (y 240..1680) on the TikTok and Instagram
+    // profile grids, so everything that matters stays inside that band; the strips above
+    // and below only carry background.
     if (srcCanvas) {
       g.save();
       if (isVert) {
-        const aw = 880;
+        const aw = 810;
         const ax = (W - aw) / 2;
-        const ay = 500;
+        const ay = 575;
         roundRect(g, ax, ay, aw, aw, 28);
         g.save();
         g.clip();
@@ -425,11 +428,11 @@
     if (opts.showPortraits !== false && fs.length > 0) {
       if (!isRoyale) {
         if (isVert) {
-          const heroScale = srcCanvas ? 2.85 : 4.4;
+          const heroScale = srcCanvas ? 2.45 : 4.4;
           const p1x = srcCanvas ? 230 : 290;
-          const p1y = srcCanvas ? 1525 : 880;
+          const p1y = srcCanvas ? 1490 : 880;
           const p2x = srcCanvas ? W - 230 : W - 290;
-          const p2y = srcCanvas ? 1525 : 1040;
+          const p2y = srcCanvas ? 1490 : 1040;
           drawHeroCore(g, f1, p1x, p1y, heroScale, Math.atan2(p2y - p1y, p2x - p1x), theme.lightBg);
           drawHeroCore(g, f2, p2x, p2y, heroScale, Math.atan2(p1y - p2y, p1x - p2x), theme.lightBg);
         } else {
@@ -452,7 +455,7 @@
             const col = idx % 4;
             const colsInRow = Math.min(4, shown.length - row * 4);
             const hx = W * 0.5 + (col - (colsInRow - 1) / 2) * 230;
-            const hy = (srcCanvas ? 1485 : 840) + row * (srcCanvas ? 145 : 210);
+            const hy = (srcCanvas ? 1450 : 840) + row * (srcCanvas ? 135 : 210);
             drawHeroCore(g, f, hx, hy, scale, -Math.PI * 0.5, theme.lightBg);
           } else {
             const arcAngle = Math.PI * 0.16 + frac * (Math.PI * 0.68);
@@ -469,7 +472,7 @@
     // 6. Center VS / ROYALE Emblem (poster mode or 1v1 showcase)
     if (!isRoyale && (!srcCanvas || isVert)) {
       const vx = W / 2;
-      const vy = isVert ? (srcCanvas ? 1525 : 960) : H * 0.56;
+      const vy = isVert ? (srcCanvas ? 1490 : 960) : H * 0.56;
       const vr = isVert ? (srcCanvas ? 58 : 68) : 56;
       g.save();
       g.beginPath();
@@ -489,12 +492,12 @@
     const subhook = String(opts.subhook || "").trim().toUpperCase();
 
     if (isVert) {
-      drawPill(g, eyebrow, W / 2, 168, theme.subBg, theme.accent, theme.lightBg ? "#ffffff" : theme.accent, 26, 26, 12);
-      drawOutlineTitle(g, headline, W / 2, 290, 96, W - 90, theme.textTop, theme.textBot, theme.stroke, 16);
+      drawPill(g, eyebrow, W / 2, 300, theme.subBg, theme.accent, theme.lightBg ? "#ffffff" : theme.accent, 26, 26, 12);
+      drawOutlineTitle(g, headline, W / 2, 410, 96, W - 90, theme.textTop, theme.textBot, theme.stroke, 16);
       if (subhook) {
-        drawPill(g, subhook, W / 2, 412, theme.accent, theme.stroke, "#020617", 34, 32, 14);
+        drawPill(g, subhook, W / 2, 522, theme.accent, theme.stroke, "#020617", 34, 32, 14);
       }
-      // Footer tag inside Shorts safe zone
+      // Footer tag: outside the 3:4 grid crop on purpose (only seen on the full 9:16 cover).
       const statStr = `${fs.length} FIGHTERS  •  AURA CLASH`;
       drawPill(g, statStr, W / 2, 1795, theme.subBg, f1.color, "#ffffff", 26, 28, 12);
     } else {
