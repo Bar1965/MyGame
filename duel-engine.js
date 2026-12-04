@@ -2189,6 +2189,61 @@
       case "skill":
         sound.playSkillFire(d.f && d.f.slot === 0 ? -0.55 : 0.55);
         break;
+      case "wcRoll": {
+        // WILDCARD big roll: slow motion and the camera leans in while the dice tumble.
+        const f = d.f;
+        if (!f || !d.big) break;
+        sound.playRiser();
+        triggerCamFocus(f.x, f.y, 0.16, 0.95, (f.slot === 0 ? -1 : 1) * 0.02);
+        triggerDramaSlow(0.35, 0.95);
+        if (reel) {
+          const [rx, ry] = arenaToReel(f.x, f.y);
+          fxRing(reelFx, rx, ry, f.color, 30, 260, 0.5, 6);
+        } else if (desktop) {
+          fxRing(arenaFx, f.x, f.y, f.color, 20, 160, 0.45, 5);
+        }
+        break;
+      }
+      case "wcLand": {
+        const f = d.f;
+        if (!f) break;
+        if (!d.big) {
+          sound.playUiClick();
+          break;
+        }
+        const stampY = arenaY(f.y < ARENA_SIZE / 2 ? 0.74 : 0.26);
+        if (d.face === 6) {
+          queueThumbPeak(d.double6 ? "DOUBLE SIX" : "JACKPOT", d.double6 ? 4 : 3);
+          if (reel) {
+            const [rx, ry] = arenaToReel(f.x, f.y);
+            if (d.double6) fxStamp("DOUBLE SIX!", "#fbbf24", 140, stampY, 1.0);
+            fxFlash("#fbbf24", 0.32, 0.3);
+            fxRing(reelFx, rx, ry, "#fbbf24", 30, 560, 0.42, 10);
+            fxShake(9, 0.2);
+          } else if (desktop) {
+            if (d.double6) triggerSecretBanner("DOUBLE SIX // JACKPOT!", "#fbbf24");
+            fxFlash("#fbbf24", 0.32, 0.3, "edge", arenaFx);
+            fxRing(arenaFx, f.x, f.y, "#fbbf24", 20, 320, 0.38, 7);
+          }
+        } else if (d.face === 1) {
+          queueThumbPeak(d.snake ? "SNAKE EYES" : "BUST", d.snake ? 4 : 2);
+          if (reel) {
+            if (d.snake) fxStamp("SNAKE EYES!", "#ef4444", 140, stampY, 1.0);
+            fxFlash("#ef4444", 0.4, 0.32, "edge");
+            fxShake(12, 0.24);
+          } else if (desktop) {
+            if (d.snake) triggerSecretBanner("SNAKE EYES // BUST x2", "#ef4444");
+            fxFlash("#ef4444", 0.4, 0.32, "edge", arenaFx);
+          }
+        } else if (reel) {
+          const [rx, ry] = arenaToReel(f.x, f.y);
+          fxRing(reelFx, rx, ry, d.face >= 4 ? "#fde68a" : f.color, 30, 380, 0.3, 7);
+          fxShake(4, 0.1);
+        } else if (desktop) {
+          fxRing(arenaFx, f.x, f.y, d.face >= 4 ? "#fde68a" : f.color, 20, 220, 0.3, 6);
+        }
+        break;
+      }
       case "wallSlam":
         queueThumbPeak("WALL SLAM", 1);
         // Camera kick toward the struck wall (the rubble and cracks live in impactFx).
@@ -2784,6 +2839,7 @@
       wcLastJackpotAt: -1,
       wcDiceDmg: 0,
       wcBustDmg: 0,
+      wcBigRolls: 0,
 
       // Secret Triggers
       critChain: 0,
@@ -3516,12 +3572,20 @@
         f.condCount = 0;
         const d1 = 1 + Math.floor(rng() * 6);
         const d2 = isAwake ? 1 + Math.floor(rng() * 6) : 0;
-        f.wcDie = { d1, d2, pending: f.kit.rollTime || 0.5, show: 0 };
+        // A big roll (two dice, or someone low in their last phase) gets the full drama.
+        const low = (x) => x.phasesLeft === 1 && x.hp <= x.maxHp * 0.35;
+        const big = isAwake || low(f) || low(opp);
+        const total = f.kit.rollTime || 0.5;
+        f.wcDie = { d1, d2, pending: total, total, show: 0, big, tick: 0 };
         f.wcRolls += 1;
+        if (big) f.wcBigRolls += 1;
         sound.playClashTick();
+        fxMoment("wcRoll", { f, big });
       }
     }
   }
+
+  const WC_DRUM = [0.84, 0.7, 0.58, 0.47, 0.38, 0.3, 0.23, 0.17, 0.12, 0.08, 0.05];
 
   // WILDCARD's roll lands: 1 BUST (self-damage that never breaks a phase or KOs), 2-3 a
   // card fan, 4-5 LOADED (next melee hit x kit.loadedMul, piercing kit.loadedPierce of a
@@ -3531,7 +3595,8 @@
     const d = f.wcDie;
     const k = f.kit;
     d.pending = 0;
-    d.show = 0.9;
+    d.show = d.big ? 1.3 : 0.9;
+    d.showMax = d.show;
     const opp = nearestEnemy(f);
     if (!opp || !opp.alive || !f.alive || state.koPending || state.finished) return;
     const snake = d.d2 > 0 && d.d1 === 1 && d.d2 === 1;
@@ -3539,6 +3604,7 @@
     f.wcFace = face;
     f.wcFaces[face - 1] += 1;
     state.hudDirty = true;
+    fxMoment("wcLand", { f, face, big: d.big, snake, double6: d.d2 > 0 && d.d1 === 6 && d.d2 === 6 });
     const tx = f.x;
     const ty = f.y - f.radius - 18;
     if (face === 1) {
@@ -4533,6 +4599,12 @@
       if (f.wcDie) {
         if (f.wcDie.pending > 0) {
           f.wcDie.pending -= dt;
+          // Drum roll: ticks closer together as the die slows (fractions of the roll left).
+          const wd = f.wcDie;
+          if (wd.big && wd.tick < WC_DRUM.length && wd.pending <= wd.total * WC_DRUM[wd.tick]) {
+            wd.tick += 1;
+            sound.playClashTick();
+          }
           if (f.wcDie.pending <= 0) resolveWildcardRoll(f);
           if (!f.alive) continue;
         } else if ((f.wcDie.show -= dt) <= 0) {
@@ -5426,24 +5498,46 @@
   // faces), then lands on the real face(s). In Phase 3 two dice show and the kept one is lit.
   function drawWildcardDice(g, f) {
     const d = f.wcDie;
+    const total = d.total || 0.5;
     const rolling = d.pending > 0;
     const now = animNow();
-    const size = 24;
-    const y = Math.max(WALL_PAD + size * 0.7, f.y - f.radius - 40);
+    const big = Boolean(d.big);
+    const size = big ? 40 : 28;
+    // Above the core, unless that is near the top wall (the zoomed camera crops it there):
+    // then below, under the name label.
+    const above = f.y - f.radius - (big ? 58 : 44);
+    const y = above < WALL_PAD + size * 1.6 ? f.y + f.radius + (big ? 52 : 44) : above;
     const faces = d.d2 ? [d.d1, d.d2] : [d.d1];
     const best = Math.max(d.d1, d.d2 || 0);
     const snake = d.d2 > 0 && d.d1 === 1 && d.d2 === 1;
+    const showMax = d.showMax || 0.9;
     const fade = rolling ? 1 : clamp(d.show / 0.25, 0, 1);
-    const pop = !rolling && d.show > 0.72 ? 1 + (d.show - 0.72) * 1.8 : 1;
+    const gap = big ? 25 : 16;
     g.save();
+    if (big && rolling) {
+      // Pulsing glow under the tumbling dice.
+      g.globalAlpha = 0.2 + 0.12 * Math.sin(now * 0.02);
+      g.fillStyle = f.color;
+      g.beginPath();
+      g.arc(f.x, y, size * (faces.length === 2 ? 1.35 : 0.95), 0, TWO_PI);
+      g.fill();
+    }
     faces.forEach((face, i) => {
-      const x = f.x + (faces.length === 2 ? (i ? 15 : -15) : 0);
-      const kept = rolling || snake || faces.length === 1 || (face === best && (i === 0 || faces[0] !== best));
-      const shown = rolling ? 1 + ((Math.floor(now / 70) + i * 3) % 6) : face;
-      const lift = rolling ? -Math.abs(Math.sin(d.pending * 14)) * 8 : 0;
-      const rot = rolling ? ((now / 60 + i) % TWO_PI) : 0;
-      const lucky = !rolling && shown === 6;
-      const bust = !rolling && shown === 1;
+      const x = f.x + (faces.length === 2 ? (i ? gap : -gap) : 0);
+      // In a two-dice big roll the first die stops early; the second keeps everyone waiting.
+      const landsAt = big && faces.length === 2 && i === 0 ? total * 0.45 : 0;
+      const landed = !rolling || d.pending <= landsAt;
+      const since = !rolling ? landsAt + (showMax - d.show) : landsAt - d.pending; // seconds since it landed
+      const allDone = !rolling;
+      const kept = !allDone || snake || faces.length === 1 || (face === best && (i === 0 || faces[0] !== best));
+      const shown = landed ? face : 1 + ((Math.floor(now / (big ? 55 : 70)) + i * 3) % 6);
+      const lift = landed
+        ? (since < 0.28 ? -Math.abs(Math.sin(since * 22)) * (big ? 9 : 6) * (1 - since / 0.28) : 0)
+        : -Math.abs(Math.sin(d.pending * (big ? 20 : 14))) * (big ? 12 : 8);
+      const rot = landed ? 0 : (now / (big ? 45 : 60) + i) % TWO_PI;
+      const pop = landed && since < 0.2 ? 1 + (0.2 - since) * 2 : 1;
+      const lucky = landed && face === 6;
+      const bust = landed && face === 1;
       g.globalAlpha = fade * (kept ? 1 : 0.45);
       if (lucky && kept) {
         g.save();
@@ -5454,13 +5548,12 @@
         g.fill();
         g.restore();
       }
-      const s = size * (kept ? pop : 0.85);
-      drawDie(g, x, y + lift, s, shown, {
+      drawDie(g, x, y + lift, size * (kept ? pop : 0.85), shown, {
         rot,
         fill: lucky ? "#fde68a" : bust ? "#fecaca" : "#f8fafc",
         stroke: "#0f172a",
         pip: bust ? "#e11d48" : "#0f172a",
-        lw: 2.2,
+        lw: big ? 2.8 : 2.2,
       });
     });
     g.restore();
