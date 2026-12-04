@@ -62,6 +62,9 @@
         ["abyss", "Void Well every N hits taken", "3", "2", "buff"],
         ["crimson", "Cross Cleave every N strikes", "4", "3", "buff"],
       ],
+      // Optional last beat of the Patch Notes video: a core id from duel-roster.js drawn
+      // big, a title and one line. Presentation only; it never changes a match.
+      teaser: { core: "wildcard", title: "NEW CHALLENGER", line: "EPISODE 1 • RELEGATION MATCH" },
     },
   ];
   const LATEST_RULES = RULESETS[RULESETS.length - 1].id;
@@ -471,6 +474,10 @@
     btnLeagueRedoEp: document.getElementById("btnLeagueRedoEp"),
     btnLeagueReset: document.getElementById("btnLeagueReset"),
     btnLeagueRestart: document.getElementById("btnLeagueRestart"),
+    leaguePatchBar: document.getElementById("leaguePatchBar"),
+    leaguePatchInfo: document.getElementById("leaguePatchInfo"),
+    btnPatchNotes: document.getElementById("btnPatchNotes"),
+    btnPatchNotesRec: document.getElementById("btnPatchNotesRec"),
     btnWinRedoEp: document.getElementById("btnWinRedoEp"),
     leagueSaveStatus: document.getElementById("leagueSaveStatus"),
     btnLeagueExport: document.getElementById("btnLeagueExport"),
@@ -2024,6 +2031,12 @@
     if (extras.cover && typeof extras.cover.toBlob === "function") {
       extras.cover.toBlob((blob) => {
         if (blob) setTimeout(() => saveBlobAs(blob, `${base} - Cover.png`), 1000);
+      }, "image/png");
+    }
+    // Patch Notes: the last frame of the video as a 1080x1920 PNG, named like the video.
+    if (extras.still && typeof extras.still.toBlob === "function") {
+      extras.still.toBlob((blob) => {
+        if (blob) setTimeout(() => saveBlobAs(blob, `${base}.png`), 700);
       }, "image/png");
     }
   }
@@ -8519,21 +8532,24 @@
 
   // A fighter (or a kit preview) with its weapons turning, drawn offscreen first:
   // drawCoreFighter sets absolute opacities internally, which would ignore fades.
-  function drawPortrait(g, f, px, py, scale) {
-    if (!portraitCtx) return;
-    const half = portraitCanvas.width / 2;
-    portraitCtx.setTransform(1, 0, 0, 1, 0, 0);
-    portraitCtx.clearRect(0, 0, portraitCanvas.width, portraitCanvas.height);
-    portraitCtx.translate(half, half);
-    portraitCtx.scale(scale, scale);
-    const spin = animNow() * 0.0022 * (f.spinDir || 1);
-    drawCoreFighter(portraitCtx, {
+  // `pc`: a bigger scratch canvas for large portraits; `clockMs`: the spin clock
+  // (default: the match animation clock, which stops while paused).
+  function drawPortrait(g, f, px, py, scale, pc = portraitCanvas, clockMs = null) {
+    const pctx = pc === portraitCanvas ? portraitCtx : pc.getContext("2d");
+    if (!pctx) return;
+    const half = pc.width / 2;
+    pctx.setTransform(1, 0, 0, 1, 0, 0);
+    pctx.clearRect(0, 0, pc.width, pc.height);
+    pctx.translate(half, half);
+    pctx.scale(scale, scale);
+    const spin = (clockMs === null ? animNow() : clockMs) * 0.0022 * (f.spinDir || 1);
+    drawCoreFighter(pctx, {
       ...f,
       x: 0, y: 0, renderOffsetX: 0, renderOffsetY: 0, scaleX: 1, scaleY: 1,
       flashTimer: 0, moveState: "stalk", relic: null, critChain: 0, overdriveTimer: 0,
       weaponAngles: f.weaponAngles.map((a) => a + spin),
     }, false);
-    g.drawImage(portraitCanvas, px - half, py - half);
+    g.drawImage(pc, px - half, py - half);
   }
 
   // Enough of a fighter for drawCoreFighter, built from a kit (for "up next").
@@ -10115,6 +10131,11 @@
   function renderReel() {
     if (!reelCtx) return;
     const g = reelCtx;
+    // The Patch Notes sequence owns the frame while it plays; the match stays as it was.
+    if (patchNotes.active) {
+      drawPatchNotes(g, patchNotesTime());
+      return;
+    }
     const [p1, p2] = state.fighters;
     stepReelFx();
     const now = animNow();
@@ -10499,7 +10520,761 @@
     g.restore();
   }
 
-  const recorderState = { active: false, mr: null, chunks: [], autoStop: false, stopAt: 0, nextDrawAt: 0, fileName: "", extras: null };
+  // ---------------------------------------------------------------------------
+  // PATCH NOTES (9:16)
+  // A ~12 s piece in the Reels frame announcing the newest balance patch: a header
+  // slam, one row per `notes` entry of the newest ruleset (core art, the change, a
+  // BUFF / NERF tag), then the ruleset's optional `teaser` (a core drawn big). It is
+  // built from RULESETS data only, so the next patch reuses it as is.
+  // Pure presentation on wall-clock time: while it plays the match loop is held (no
+  // ticks, no seeded RNG, nothing in `state` changes) and renderReel draws this
+  // instead; when it ends the match frame comes back exactly as it was.
+  // Safe zones (1080x1920): key text stays inside x 60-1020 and y 240-1620, i.e. in
+  // the 3:4 profile-grid crop (y 240-1680) and above the caption / app UI at the bottom.
+  // ---------------------------------------------------------------------------
+  const PATCH = {
+    // The first 0.45 s is the still background: the video encoder starts up with a stutter
+    // or two, which then falls on identical frames.
+    eyebrow: 0.45, // "AURA LEAGUE • SEASON N" drops in
+    slam: 0.7, // "PATCH NOTES" slams in (lands 0.3 s later)
+    rowsAt: 1.65, // the first row slides in
+    rowGap: 1.6, // s between rows
+    rowIn: 0.42, // slide-in time of a row
+    pop: 0.5, // a row's new value pops this long after the row starts...
+    stamp: 0.78, // ...and its BUFF / NERF tag stamps
+    hold: 1.0, // s on the full list before the teaser
+    teaser: 3.9, // length of the teaser beat
+    endHold: 1.4, // a patch without a teaser ends on the full list for this long
+    still: 1.0, // the last frame is then held perfectly still this long before REC stops:
+    // a lagging video encoder catches up on still frames, so the end is not cut off
+    tail: 0.35, // s after the REC stop before the match frame returns
+  };
+  const PATCH_KIND = {
+    buff: { label: "BUFF", up: true, fill: "#22c55e", text: "#052e16", value: "#4ade80" },
+    nerf: { label: "NERF", up: false, fill: "#ef4444", text: "#ffffff", value: "#f87171" },
+    change: { label: "CHANGE", up: null, fill: "#38bdf8", text: "#082f49", value: "#7dd3fc" },
+  };
+  const PATCH_ROWS = { x: 80, w: 920, top: 572, bottom: 1590, gap: 26, maxH: 262 };
+  const PATCH_Y = { eyebrow: 300, title: 410, sub: 502, teaserTitle: 640, core: 900, name: 1196, kit: 1266, line: 1340, chips: 1466 };
+  const patchNotes = { active: false, rs: null, layers: null, start: 0, hold: null, rec: false, ended: false, dur: 0, cues: [] };
+  let patchLayerCache = null;
+  let patchProbeCtx = null;
+  const patchBigCanvas = document.createElement("canvas");
+  patchBigCanvas.width = 560;
+  patchBigCanvas.height = 560;
+
+  // The newest ruleset, when it lists patch notes (the League tab shows the buttons then).
+  function patchNotesRules() {
+    const rs = RULESETS[RULESETS.length - 1];
+    return rs && Array.isArray(rs.notes) && rs.notes.some((n) => Array.isArray(n) && n.length >= 4) ? rs : null;
+  }
+
+  function patchNotesFileBase(rs) {
+    return cleanFilePart(`Aura League S${rs.fromSeason} - Patch Notes`, "Aura League - Patch Notes");
+  }
+
+  function patchNotesTime() {
+    return patchNotes.hold !== null ? patchNotes.hold : (performance.now() - patchNotes.start) / 1000;
+  }
+
+  function patchProbe() {
+    if (!patchProbeCtx) patchProbeCtx = document.createElement("canvas").getContext("2d");
+    return patchProbeCtx;
+  }
+
+  // Offscreen layer, drawn once (glows may use shadowBlur here: it is never per frame).
+  function patchLayer(w, h, draw) {
+    const c = document.createElement("canvas");
+    c.width = Math.max(1, Math.ceil(w));
+    c.height = Math.max(1, Math.ceil(h));
+    draw(c.getContext("2d"), c.width, c.height);
+    return c;
+  }
+
+  // Draws a cached layer centred on (cx, cy), scaled and faded.
+  function blitPatchLayer(g, c, cx, cy, scale = 1, alpha = 1, rot = 0) {
+    if (!c || alpha <= 0.003 || scale <= 0.001) return;
+    g.save();
+    g.globalAlpha *= Math.min(1, alpha);
+    g.translate(cx, cy);
+    if (rot) g.rotate(rot);
+    if (scale !== 1) g.scale(scale, scale);
+    g.drawImage(c, -c.width / 2, -c.height / 2);
+    g.restore();
+  }
+
+  // One line of outlined text as a layer. `fill` may be [top, bottom] for a gradient;
+  // `glow` adds a soft halo. The layer remembers its text width in `textW`.
+  function patchTextLayer(text, size, fill, o = {}) {
+    const weight = o.weight || 900;
+    const spacing = o.spacing || 0;
+    const probe = patchProbe();
+    const s = reelFitSize(probe, text, o.maxW || 940, size, weight);
+    const font = `${weight} ${s}px ${REEL_FONT}`;
+    probe.font = font;
+    if (spacing && "letterSpacing" in probe) probe.letterSpacing = `${spacing}px`;
+    const tw = probe.measureText(text).width;
+    if (spacing && "letterSpacing" in probe) probe.letterSpacing = "0px";
+    const pad = Math.ceil(o.glow ? s * 0.5 : s * 0.2) + 6;
+    const c = patchLayer(tw + pad * 2, s * 1.35 + pad * 2, (og, w, h) => {
+      og.font = font;
+      if (spacing && "letterSpacing" in og) og.letterSpacing = `${spacing}px`;
+      og.textAlign = "center";
+      og.textBaseline = "middle";
+      og.lineJoin = "round";
+      const x = w / 2 + spacing / 2; // letter spacing also trails the last letter
+      const y = h / 2;
+      let paint = fill;
+      if (Array.isArray(fill)) {
+        paint = og.createLinearGradient(0, y - s * 0.45, 0, y + s * 0.45);
+        fill.forEach((col, i) => paint.addColorStop(i / Math.max(1, fill.length - 1), col));
+      }
+      if (o.glow) {
+        og.save();
+        og.shadowColor = o.glow;
+        og.shadowBlur = s * 0.4;
+        og.fillStyle = o.glow;
+        og.fillText(text, x, y);
+        og.fillText(text, x, y);
+        og.restore();
+      }
+      og.strokeStyle = "rgba(2, 6, 23, 0.92)";
+      og.lineWidth = Math.max(4, s * (o.strokeMul || 0.16));
+      og.strokeText(text, x, y);
+      og.fillStyle = paint;
+      og.fillText(text, x, y);
+    });
+    c.textW = tw;
+    return c;
+  }
+
+  // Text in a dark rounded pill with a coloured border.
+  function patchPillLayer(text, size, color, border, maxW = 900) {
+    const probe = patchProbe();
+    const s = reelFitSize(probe, text, maxW - size * 1.6, size, 900);
+    probe.font = `900 ${s}px ${REEL_FONT}`;
+    const tw = probe.measureText(text).width;
+    const h = Math.round(s * 1.8);
+    const w = Math.round(tw + s * 1.6);
+    const c = patchLayer(w + 12, h + 12, (og) => {
+      og.translate(6, 6);
+      reelRoundRect(og, 0, 0, w, h, h / 2);
+      og.fillStyle = "rgba(2, 6, 23, 0.9)";
+      og.fill();
+      og.lineWidth = 3;
+      og.strokeStyle = border;
+      og.stroke();
+      og.font = `900 ${s}px ${REEL_FONT}`;
+      og.textAlign = "center";
+      og.textBaseline = "middle";
+      og.fillStyle = color;
+      og.fillText(text, w / 2, h / 2 + 1);
+    });
+    c.boxW = w;
+    return c;
+  }
+
+  function patchTriangle(g, x, cy, size, up, color) {
+    g.beginPath();
+    if (up) {
+      g.moveTo(x, cy + size * 0.42);
+      g.lineTo(x + size, cy + size * 0.42);
+      g.lineTo(x + size / 2, cy - size * 0.48);
+    } else {
+      g.moveTo(x, cy - size * 0.42);
+      g.lineTo(x + size, cy - size * 0.42);
+      g.lineTo(x + size / 2, cy + size * 0.48);
+    }
+    g.closePath();
+    g.fillStyle = color;
+    g.fill();
+  }
+
+  // "BUFF ▲" / "NERF ▼" stamp (the triangle is drawn, not a font glyph).
+  function patchTagLayer(st, size) {
+    const probe = patchProbe();
+    probe.font = `900 ${size}px ${REEL_FONT}`;
+    const tw = probe.measureText(st.label).width;
+    const tri = st.up === null ? 0 : size * 0.7;
+    const h = Math.round(size * 1.75);
+    const w = Math.round(tw + (tri ? tri + size * 0.4 : 0) + size * 1.3);
+    const c = patchLayer(w + 12, h + 12, (og) => {
+      og.translate(6, 6);
+      reelRoundRect(og, 0, 0, w, h, h * 0.28);
+      og.fillStyle = st.fill;
+      og.fill();
+      og.lineWidth = 3;
+      og.strokeStyle = "rgba(2, 6, 23, 0.9)";
+      og.stroke();
+      og.font = `900 ${size}px ${REEL_FONT}`;
+      og.textAlign = "left";
+      og.textBaseline = "middle";
+      og.fillStyle = st.text;
+      og.fillText(st.label, size * 0.65, h / 2 + 1);
+      if (tri) patchTriangle(og, size * 0.65 + tw + size * 0.4, h / 2, tri, st.up, st.text);
+    });
+    c.boxW = w;
+    return c;
+  }
+
+  function patchArrow(g, x0, x1, y, head, color) {
+    g.save();
+    g.lineCap = "round";
+    g.lineJoin = "round";
+    for (const [col, extra] of [["rgba(2, 6, 23, 0.92)", 6], [color, 0]]) {
+      g.strokeStyle = col;
+      g.fillStyle = col;
+      g.lineWidth = head * 0.7 + extra;
+      g.beginPath();
+      g.moveTo(x0, y);
+      g.lineTo(x1 - head, y);
+      g.stroke();
+      g.beginPath();
+      g.moveTo(x1 - head * 1.3 - extra * 0.4, y - head - extra * 0.5);
+      g.lineTo(x1 + extra * 0.5, y);
+      g.lineTo(x1 - head * 1.3 - extra * 0.4, y + head + extra * 0.5);
+      g.closePath();
+      g.fill();
+    }
+    g.restore();
+  }
+
+  // One patch note row: the card (body, core name, what changed, old value struck out,
+  // arrow) is a cached layer; the portrait, the new value and the tag animate on top.
+  function buildPatchRow(note, i, geo) {
+    const [coreId, label, before, after, kindRaw] = note;
+    const kitIdx = ARCHETYPES.findIndex((kk) => kk.id === coreId);
+    const kit = kitIdx >= 0 ? ARCHETYPES[kitIdx] : null;
+    const color = kit ? kit.color : "#94a3b8";
+    const rgb = hexToRgb(color).join(", ");
+    const kind = PATCH_KIND[kindRaw] ? kindRaw : "change";
+    const st = PATCH_KIND[kind];
+    const { x, w, h, k, top } = geo;
+    const pad = 10;
+    const px = 140 * k + 8; // portrait centre, from the card's left edge
+    const tx = 292 * k; // text column
+    const right = w - 30;
+    const tag = patchTagLayer(st, Math.round(30 * k));
+    const nameText = kit ? kit.name : String(coreId || "?").toUpperCase();
+    const labelText = String(label || "");
+    const valY = h * 0.79;
+    const beforeText = String(before);
+    const beforeSize = Math.round(58 * k);
+    const probe = patchProbe();
+    probe.font = `900 ${beforeSize}px ${REEL_FONT}`;
+    const bw = probe.measureText(beforeText).width;
+    const ax0 = tx + bw + 24 * k;
+    const ax1 = ax0 + 74 * k;
+    const afterLayer = patchTextLayer(String(after), Math.round(76 * k), st.value, { maxW: Math.max(80, right - ax1 - 24 * k) });
+    const card = patchLayer(w + pad * 2, h + pad * 2, (og) => {
+      og.translate(pad, pad);
+      reelRoundRect(og, 0, 0, w, h, 26 * k);
+      og.fillStyle = "rgba(8, 13, 28, 0.95)";
+      og.fill();
+      og.save();
+      og.clip();
+      const wash = og.createLinearGradient(0, 0, w * 0.6, 0);
+      wash.addColorStop(0, `rgba(${rgb}, 0.32)`);
+      wash.addColorStop(1, `rgba(${rgb}, 0)`);
+      og.fillStyle = wash;
+      og.fillRect(0, 0, w, h);
+      const glow = og.createRadialGradient(px, h / 2, 8, px, h / 2, 150 * k);
+      glow.addColorStop(0, `rgba(${rgb}, 0.5)`);
+      glow.addColorStop(1, `rgba(${rgb}, 0)`);
+      og.fillStyle = glow;
+      og.fillRect(0, 0, w, h);
+      og.fillStyle = color;
+      og.fillRect(0, 0, 10, h);
+      og.restore();
+      reelRoundRect(og, 1.5, 1.5, w - 3, h - 3, 25 * k);
+      og.lineWidth = 3;
+      og.strokeStyle = `rgba(${rgb}, 0.85)`;
+      og.stroke();
+      const nameMax = right - tx - tag.boxW - 24;
+      reelText(og, nameText, tx, h * 0.23, reelFitSize(og, nameText, nameMax, Math.round(58 * k)), color, "left");
+      reelText(og, labelText, tx, h * 0.5, reelFitSize(og, labelText, right - tx, Math.round(34 * k), 800), "#f1f5f9", "left", 800);
+      reelText(og, beforeText, tx, valY, beforeSize, "#94a3b8", "left");
+      // The old value is struck out with a thin slash, so it still reads.
+      og.lineCap = "round";
+      og.strokeStyle = "rgba(2, 6, 23, 0.9)";
+      og.lineWidth = Math.max(5, 7 * k);
+      og.beginPath();
+      og.moveTo(tx - 6, valY + 14 * k);
+      og.lineTo(tx + bw + 6, valY - 10 * k);
+      og.stroke();
+      og.strokeStyle = "#e2e8f0";
+      og.lineWidth = Math.max(2.5, 3 * k);
+      og.stroke();
+      patchArrow(og, ax0, ax1, valY + 2, 11 * k, st.value);
+    });
+    return {
+      card, pad, x, top, w, h, k, kind, st,
+      preview: kit ? kitPreview(kitIdx, i % 2) : null,
+      portraitX: px,
+      portraitScale: 1.35 * k,
+      tag,
+      tagX: right - tag.boxW / 2,
+      tagY: h * 0.23,
+      after: afterLayer,
+      afterX: ax1 + 24 * k + afterLayer.textW / 2,
+      afterY: valY,
+    };
+  }
+
+  // Recap chip for the teaser card: core name in its colour and the BUFF / NERF arrow.
+  function patchChipLayer(row, note, w) {
+    const kit = row.preview ? row.preview.kit : null;
+    const color = kit ? kit.color : "#94a3b8";
+    const name = kit ? kit.name : String(note[0] || "?").toUpperCase();
+    const h = 64;
+    const c = patchLayer(w + 12, h + 12, (og) => {
+      og.translate(6, 6);
+      reelRoundRect(og, 0, 0, w, h, 18);
+      og.fillStyle = "rgba(2, 6, 23, 0.9)";
+      og.fill();
+      og.lineWidth = 3;
+      og.strokeStyle = color;
+      og.stroke();
+      const tri = row.st.up === null ? 0 : 26;
+      const size = reelFitSize(og, name, w - 40 - (tri ? tri + 14 : 0), 30, 900);
+      og.font = `900 ${size}px ${REEL_FONT}`;
+      const tw = og.measureText(name).width;
+      const x0 = (w - tw - (tri ? tri + 12 : 0)) / 2;
+      og.textAlign = "left";
+      og.textBaseline = "middle";
+      og.fillStyle = color;
+      og.fillText(name, x0, h / 2 + 1);
+      if (tri) patchTriangle(og, x0 + tw + 12, h / 2, tri, row.st.up, row.st.value);
+    });
+    return c;
+  }
+
+  function getPatchBackground() {
+    if (patchLayerCache && patchLayerCache.bg) return patchLayerCache.bg;
+    return patchLayer(REEL_W, REEL_H, (og) => {
+      const bg = og.createLinearGradient(0, 0, 0, REEL_H);
+      bg.addColorStop(0, "#050913");
+      bg.addColorStop(0.45, "#0b1226");
+      bg.addColorStop(1, "#050913");
+      og.fillStyle = bg;
+      og.fillRect(0, 0, REEL_W, REEL_H);
+      // Faint diagonal stripes: a "patch notes" texture that never competes with the text.
+      og.save();
+      og.strokeStyle = "rgba(148, 163, 184, 0.045)";
+      og.lineWidth = 14;
+      for (let d = -REEL_H; d < REEL_W + REEL_H; d += 56) {
+        og.beginPath();
+        og.moveTo(d, 0);
+        og.lineTo(d - REEL_H * 0.6, REEL_H);
+        og.stroke();
+      }
+      og.restore();
+      const top = og.createRadialGradient(REEL_W / 2, 400, 40, REEL_W / 2, 400, 640);
+      top.addColorStop(0, "rgba(253, 224, 71, 0.13)");
+      top.addColorStop(1, "rgba(253, 224, 71, 0)");
+      og.fillStyle = top;
+      og.fillRect(0, 0, REEL_W, REEL_H);
+      const vig = og.createRadialGradient(REEL_W / 2, REEL_H * 0.47, 380, REEL_W / 2, REEL_H * 0.47, 1150);
+      vig.addColorStop(0, "rgba(0, 0, 0, 0)");
+      vig.addColorStop(1, "rgba(0, 0, 0, 0.55)");
+      og.fillStyle = vig;
+      og.fillRect(0, 0, REEL_W, REEL_H);
+    });
+  }
+
+  function buildPatchTeaser(tz, rows, notes, baseBg) {
+    const kitIdx = ARCHETYPES.findIndex((kk) => kk.id === tz.core);
+    const kit = kitIdx >= 0 ? ARCHETYPES[kitIdx] : null;
+    const c1 = kit ? kit.color : "#fde047";
+    const c2 = (kit && kit.secondary) || "#fbbf24";
+    const rgb1 = hexToRgb(c1).join(", ");
+    const rgb2 = hexToRgb(c2).join(", ");
+    const cy = PATCH_Y.core;
+    const n = rows.length;
+    const chipGap = 18;
+    const chipW = Math.min(280, (900 - chipGap * (n - 1)) / Math.max(1, n));
+    // Sunburst behind the core: alternating wedges that fade out from the centre. It is
+    // baked into the teaser background and stays still: a turning full-frame pattern made
+    // the video encoder fall behind (the end of the recording went missing).
+    const burst = patchLayer(650, 650, (og) => {
+      const c = 325;
+      const wedges = 18;
+      for (let j = 0; j < wedges; j++) {
+        const a0 = (j / wedges) * TWO_PI - Math.PI / 2;
+        og.beginPath();
+        og.moveTo(c, c);
+        og.arc(c, c, c, a0, a0 + (TWO_PI / wedges) * 0.5);
+        og.closePath();
+        og.fillStyle = j % 2 ? `rgba(${rgb1}, 0.16)` : `rgba(${rgb2}, 0.11)`;
+        og.fill();
+      }
+      og.globalCompositeOperation = "destination-in";
+      const m = og.createRadialGradient(c, c, 30, c, c, c);
+      m.addColorStop(0, "rgba(0, 0, 0, 1)");
+      m.addColorStop(1, "rgba(0, 0, 0, 0)");
+      og.fillStyle = m;
+      og.fillRect(0, 0, 650, 650);
+    });
+    return {
+      kit, c1, c2, rgb2,
+      // `overcharged` adds the turning halo without Phase 3's battle-damage cracks.
+      preview: kit ? { ...kitPreview(kitIdx, 0), overcharged: true } : null,
+      // The patch background with the core's glow and the sunburst baked in: one
+      // full-frame blit a frame.
+      bg: patchLayer(REEL_W, REEL_H, (og) => {
+        og.drawImage(baseBg, 0, 0);
+        const a = og.createRadialGradient(REEL_W / 2, cy, 30, REEL_W / 2, cy, 640);
+        a.addColorStop(0, `rgba(${rgb1}, 0.42)`);
+        a.addColorStop(0.55, `rgba(${rgb1}, 0.12)`);
+        a.addColorStop(1, `rgba(${rgb1}, 0)`);
+        og.fillStyle = a;
+        og.fillRect(0, 0, REEL_W, REEL_H);
+        const b = og.createRadialGradient(REEL_W / 2, cy, 10, REEL_W / 2, cy, 300);
+        b.addColorStop(0, `rgba(${rgb2}, 0.26)`);
+        b.addColorStop(1, `rgba(${rgb2}, 0)`);
+        og.fillStyle = b;
+        og.fillRect(0, 0, REEL_W, REEL_H);
+        og.globalAlpha = 0.95;
+        og.drawImage(burst, REEL_W / 2 - 650, cy - 650, 1300, 1300);
+        og.globalAlpha = 1;
+      }),
+      title: tz.title ? patchTextLayer(String(tz.title).toUpperCase(), 104, ["#fffbeb", c2], { glow: c1, maxW: 900 }) : null,
+      name: kit ? patchTextLayer(kit.name, 116, c1, { glow: `rgba(${rgb2}, 0.75)`, maxW: 900, strokeMul: 0.12 }) : null,
+      kitTitle: kit && kit.title ? patchTextLayer(String(kit.title).toUpperCase(), 30, c2, { weight: 800, spacing: 6 }) : null,
+      line: tz.line ? patchPillLayer(String(tz.line), 36, "#ffffff", c2) : null,
+      chips: rows.map((r, i) => patchChipLayer(r, notes[i], chipW)),
+      chipW,
+      chipGap,
+    };
+  }
+
+  function getPatchLayers(rs) {
+    if (patchLayerCache && patchLayerCache.rs === rs) return patchLayerCache;
+    const bg = getPatchBackground();
+    const notes = rs.notes.filter((n) => Array.isArray(n) && n.length >= 4);
+    const n = notes.length;
+    const R = PATCH_ROWS;
+    const avail = R.bottom - R.top;
+    const h = clamp((avail - R.gap * (n - 1)) / Math.max(1, n), 120, R.maxH);
+    const top0 = R.top + (avail - (n * h + (n - 1) * R.gap)) / 2;
+    const k = h / R.maxH;
+    const rows = notes.map((note, i) => buildPatchRow(note, i, { x: R.x, w: R.w, h, k, top: top0 + i * (h + R.gap) }));
+    const header = {
+      eyebrow: patchTextLayer(`AURA LEAGUE  •  SEASON ${rs.fromSeason}`, 36, "#cbd5e1", { weight: 800, spacing: 6 }),
+      title: patchTextLayer("PATCH NOTES", 136, ["#ffffff", "#fde047"], { glow: "rgba(253, 224, 71, 0.6)", maxW: 900, strokeMul: 0.1 }),
+      sub: patchPillLayer(`${String(rs.name || `Ruleset ${rs.id}`).toUpperCase()}  •  ${n} CHANGE${n === 1 ? "" : "S"}`, 28, "#fde047", "rgba(253, 224, 71, 0.8)"),
+      flash: patchLayer(REEL_W, 240, (og) => {
+        const fl = og.createLinearGradient(0, 0, 0, 240);
+        fl.addColorStop(0, "rgba(253, 224, 71, 0)");
+        fl.addColorStop(0.5, "rgba(253, 224, 71, 0.4)");
+        fl.addColorStop(1, "rgba(253, 224, 71, 0)");
+        og.fillStyle = fl;
+        og.fillRect(0, 0, REEL_W, 240);
+      }),
+    };
+    const listDone = PATCH.rowsAt + Math.max(0, n - 1) * PATCH.rowGap + PATCH.stamp + 0.3;
+    const teaser = rs.teaser ? buildPatchTeaser(rs.teaser, rows, notes, bg) : null;
+    const teaserAt = listDone + PATCH.hold;
+    const dur = teaser ? teaserAt + PATCH.teaser : listDone + PATCH.endHold;
+    patchLayerCache = { rs, bg, rows, header, teaser, teaserAt, dur };
+    return patchLayerCache;
+  }
+
+  // Sound cues, keyed to the sequence clock (sound only; the match is untouched).
+  function patchSlamSound(big) {
+    if (!sound.sfx(big ? "koSlam" : "slam", { vol: big ? 0.5 : 0.46 })) sound.playIntroCue("fight", 0);
+  }
+
+  function patchStampSound(kind) {
+    if (kind === "buff") {
+      if (!sound.sfx("rise", { vol: 0.34 })) sound.tone(520, 1240, 0.16, "triangle", 0.08);
+    } else if (kind === "nerf") {
+      sound.tone(560, 150, 0.3, "sawtooth", 0.05);
+      if (!sound.sfx("drop", { vol: 0.36, rate: 0.75 })) sound.tone(300, 120, 0.2, "square", 0.05);
+    }
+    sound.playIntroCue("lock", 0.25);
+  }
+
+  function buildPatchCues(L) {
+    const cues = [];
+    const at = (t, fn) => cues.push({ t, fn, done: false });
+    at(PATCH.eyebrow, () => sound.playIntroCue("whoosh", 0));
+    at(PATCH.slam + 0.3, () => patchSlamSound(false));
+    L.rows.forEach((r, i) => {
+      const s = PATCH.rowsAt + i * PATCH.rowGap;
+      at(s, () => sound.playIntroCue("whoosh", 0.6));
+      at(s + PATCH.pop, () => sound.playIntroCue("tick", 0.3));
+      at(s + PATCH.stamp, () => patchStampSound(r.kind));
+    });
+    const tz = L.teaser;
+    if (tz) {
+      const T = L.teaserAt;
+      at(T - 1.0, () => sound.playRiser());
+      at(T, () => sound.playIntroCue("whoosh", -0.5));
+      at(T + 0.6, () => patchSlamSound(true));
+      if (tz.preview) {
+        for (let j = 0; j < 6; j++) at(T + 0.7 + j * 0.14, () => sound.playIntroCue("tick", j % 2 ? 0.35 : -0.35));
+        at(T + 1.55, () => {
+          if (!sound.sfx("powerUp", { vol: 0.42 })) sound.playSuccess();
+        });
+      }
+      if (tz.line) at(T + 1.7, () => sound.playIntroCue("lock", 0));
+      tz.chips.forEach((_, i) => at(T + 2.2 + i * 0.12, () => sound.playIntroCue("tick", (i / Math.max(1, tz.chips.length - 1) - 0.5) * 0.8)));
+    }
+    return cues.sort((a, b) => a.t - b.t);
+  }
+
+  function patchShake(t, t0, dur, amp) {
+    const d = t - t0;
+    if (d < 0 || d > dur) return [0, 0];
+    const f = amp * (1 - d / dur) * (1 - d / dur);
+    return [Math.sin(d * 97) * f, Math.cos(d * 71) * f];
+  }
+
+  function patchRing(g, x, y, r, color, alpha, width) {
+    if (alpha <= 0.01) return;
+    g.save();
+    g.globalAlpha *= alpha;
+    g.beginPath();
+    g.arc(x, y, r, 0, TWO_PI);
+    g.lineWidth = width;
+    g.strokeStyle = color;
+    g.stroke();
+    g.restore();
+  }
+
+  // One frame of the sequence at `t` seconds. Every motion is a function of `t`, so a
+  // frame can be redrawn exactly (the PNG still is the frame at the end).
+  function drawPatchNotes(g, tIn) {
+    const pn = patchNotes;
+    const L = pn.layers;
+    if (!L) return;
+    const t = Math.min(tIn, L.dur); // past the end: the last frame, exactly (the still hold)
+    const clockMs = pn.start + t * 1000; // portrait spin follows the sequence clock
+    const cx = REEL_W / 2;
+    g.save();
+    g.globalAlpha = 1;
+    const tz = L.teaser;
+    const u = t - L.teaserAt; // seconds into the teaser
+    const tbg = tz && u > 0 ? clamp(u / 0.4, 0, 1) : 0; // teaser background cross-fade
+    if (tbg < 1) g.drawImage(L.bg, 0, 0);
+    if (tbg > 0) {
+      g.globalAlpha = tbg;
+      g.drawImage(tz.bg, 0, 0);
+      g.globalAlpha = 1;
+    }
+
+    const titleLand = PATCH.slam + 0.3;
+    const [sx1, sy1] = patchShake(t, titleLand, 0.32, 12);
+    const [sx2, sy2] = tz ? patchShake(t, L.teaserAt + 0.6, 0.36, 16) : [0, 0];
+    const [sx3, sy3] = tz && tz.preview ? patchShake(t, L.teaserAt + 1.55, 0.3, 10) : [0, 0];
+    g.save();
+    g.translate(sx1 + sx2 + sx3, sy1 + sy2 + sy3);
+
+    // Header (stays up for the whole piece, so the last frame still says what it is).
+    const H = L.header;
+    const pe = clamp((t - PATCH.eyebrow) / 0.35, 0, 1);
+    if (pe > 0) blitPatchLayer(g, H.eyebrow, cx, PATCH_Y.eyebrow - (1 - easeOutCubic(pe)) * 46, 1, pe);
+    const ps = clamp((t - PATCH.slam) / 0.3, 0, 1);
+    if (ps > 0) {
+      const fl = clamp((t - titleLand) / 0.45, 0, 1);
+      if (fl > 0 && fl < 1) blitPatchLayer(g, H.flash, cx, PATCH_Y.title, 1, 1 - fl);
+      blitPatchLayer(g, H.title, cx, PATCH_Y.title, lerp(2.6, 1, easeOutCubic(ps)), Math.min(1, ps * 2.5));
+    }
+    const pp = clamp((t - titleLand - 0.15) / 0.3, 0, 1);
+    if (pp > 0) blitPatchLayer(g, H.sub, cx, PATCH_Y.sub, lerp(0.8, 1, easeOutBack(pp)), pp);
+
+    // Rows: slide in from the right one at a time; the new value pops, the tag stamps.
+    L.rows.forEach((r, i) => {
+      const s = PATCH.rowsAt + i * PATCH.rowGap;
+      const p = clamp((t - s) / PATCH.rowIn, 0, 1);
+      if (p <= 0) return;
+      let dx = (1 - easeOutCubic(p)) * 760;
+      let alpha = Math.min(1, p * 1.6);
+      if (tz && u > 0) {
+        const q = clamp((u - i * 0.07) / 0.42, 0, 1);
+        dx -= q * q * q * 1150;
+        alpha *= 1 - q;
+      }
+      if (alpha <= 0.003) return;
+      const x = r.x + dx;
+      const cy = r.top + r.h / 2;
+      g.save();
+      g.globalAlpha = alpha;
+      g.drawImage(r.card, x - r.pad, r.top - r.pad);
+      if (r.preview) {
+        const pop = clamp((t - s - 0.12) / 0.35, 0, 1);
+        drawPortrait(g, r.preview, x + r.portraitX, cy, r.portraitScale * lerp(0.6, 1, easeOutBack(pop)), portraitCanvas, clockMs);
+      }
+      const vp = clamp((t - s - PATCH.pop) / 0.28, 0, 1);
+      if (vp > 0) {
+        const ringP = clamp((t - s - PATCH.pop) / 0.45, 0, 1);
+        if (ringP < 1) patchRing(g, x + r.afterX, r.top + r.afterY, lerp(16, 78 * r.k, easeOutCubic(ringP)), r.st.value, 1 - ringP, 6 * (1 - ringP) + 1);
+        blitPatchLayer(g, r.after, x + r.afterX, r.top + r.afterY, lerp(1.9, 1, easeOutBack(vp)), Math.min(1, vp * 3));
+      }
+      const tp = clamp((t - s - PATCH.stamp) / 0.22, 0, 1);
+      if (tp > 0) blitPatchLayer(g, r.tag, x + r.tagX, r.top + r.tagY, lerp(2.2, 1, easeOutCubic(tp)), Math.min(1, tp * 2), -0.05);
+      g.restore();
+    });
+
+    // Teaser: title slam, the core drawn big (a WILDCARD tumbles its die and lands a 6),
+    // its name, the teaser line and a recap chip per change.
+    if (tz && u > 0) {
+      const pt = clamp((u - 0.3) / 0.3, 0, 1);
+      if (pt > 0) {
+        const fl = clamp((u - 0.6) / 0.45, 0, 1);
+        if (fl > 0 && fl < 1) blitPatchLayer(g, H.flash, cx, PATCH_Y.teaserTitle, 1, 1 - fl);
+        blitPatchLayer(g, tz.title, cx, PATCH_Y.teaserTitle, lerp(2.4, 1, easeOutCubic(pt)), Math.min(1, pt * 2.5));
+      }
+      const pc = clamp((u - 0.55) / 0.5, 0, 1);
+      if (tz.preview && pc > 0) {
+        const landed = u >= 1.55;
+        const f = { ...tz.preview, wcFace: landed ? 6 : 1 + (Math.floor(u * 14) % 6), wcLoaded: landed, auraSpin: t * 1.6 };
+        drawPortrait(g, f, cx, PATCH_Y.core, 3.1 * easeOutBack(pc), patchBigCanvas, clockMs);
+        const lu = u - 1.55;
+        if (lu >= 0 && lu < 0.8) {
+          const q = lu / 0.8;
+          const e = easeOutCubic(q);
+          patchRing(g, cx, PATCH_Y.core, lerp(130, 560, e), tz.c2, 1 - q, 12 * (1 - q) + 2);
+          patchRing(g, cx, PATCH_Y.core, lerp(100, 430, easeOutCubic(clamp((lu - 0.08) / 0.72, 0, 1))), tz.c1, 1 - q, 8 * (1 - q) + 2);
+          g.save();
+          g.globalAlpha = 1 - q;
+          g.lineCap = "round";
+          g.lineWidth = 7;
+          for (let j = 0; j < 18; j++) {
+            const a = (j / 18) * TWO_PI + 0.17;
+            const r0 = lerp(170, 500, e);
+            const len = 70 * (1 - q);
+            g.strokeStyle = j % 2 ? tz.c1 : tz.c2;
+            g.beginPath();
+            g.moveTo(cx + Math.cos(a) * r0, PATCH_Y.core + Math.sin(a) * r0);
+            g.lineTo(cx + Math.cos(a) * (r0 + len), PATCH_Y.core + Math.sin(a) * (r0 + len));
+            g.stroke();
+          }
+          g.restore();
+        }
+      }
+      const pn2 = clamp((u - 1.0) / 0.35, 0, 1);
+      if (tz.name && pn2 > 0) blitPatchLayer(g, tz.name, cx, PATCH_Y.name + (1 - easeOutCubic(pn2)) * 36, 1, pn2);
+      const pk = clamp((u - 1.2) / 0.35, 0, 1);
+      if (tz.kitTitle && pk > 0) blitPatchLayer(g, tz.kitTitle, cx, PATCH_Y.kit, 1, pk);
+      const pl = clamp((u - 1.7) / 0.25, 0, 1);
+      if (tz.line && pl > 0) blitPatchLayer(g, tz.line, cx, PATCH_Y.line, lerp(1.5, 1, easeOutCubic(pl)), Math.min(1, pl * 2));
+      const n = tz.chips.length;
+      const rowW = n * tz.chipW + (n - 1) * tz.chipGap;
+      tz.chips.forEach((chip, i) => {
+        const pc2 = clamp((u - 2.2 - i * 0.12) / 0.25, 0, 1);
+        if (pc2 <= 0) return;
+        const chipX = cx - rowW / 2 + tz.chipW / 2 + i * (tz.chipW + tz.chipGap);
+        blitPatchLayer(g, chip, chipX, PATCH_Y.chips, lerp(0.6, 1, easeOutBack(pc2)), pc2);
+      });
+      // JACKPOT flash when the die lands.
+      const lf = u - 1.55;
+      if (tz.preview && lf >= 0 && lf < 0.3) {
+        g.fillStyle = `rgba(${tz.rgb2}, ${0.26 * (1 - lf / 0.3)})`;
+        g.fillRect(-40, -40, REEL_W + 80, REEL_H + 80);
+      }
+    }
+    g.restore();
+
+    g.restore();
+  }
+
+  // Plays the sequence in the Clip frame (switching to it if needed). `rec`: started by
+  // REC Patch Notes, which then saves the video and a still at its end.
+  function startPatchNotes(rec = false) {
+    const rs = patchNotesRules();
+    if (!rs || HEADLESS || state.scanning || !reelCtx) return false;
+    if (!state.clipMode) toggleClipMode(true);
+    setSetupOpen(false);
+    const L = getPatchLayers(rs);
+    Object.assign(patchNotes, { active: true, rs, layers: L, start: performance.now(), hold: null, rec, ended: false, dur: L.dur, cues: buildPatchCues(L) });
+    // The match's music, pulse and heartbeat pause with the match; the sequence has its own cues.
+    sound.stepBgm(0);
+    sound.stopTensionBed(false);
+    // Draw the key beats once before frame 0 (header slam, full list, teaser cross-fade,
+    // jackpot, end card): every cached layer reaches the GPU and every drawing path is
+    // set up now, in the click, instead of as hitches early in the recording.
+    const T = L.teaser ? L.teaserAt : L.dur;
+    for (const wt of [PATCH.slam + 0.15, PATCH.slam + 0.45, T - 0.5, T + 0.3, T + 1.6, L.dur]) drawPatchNotes(reelCtx, Math.min(wt, L.dur));
+    renderReel();
+    return true;
+  }
+
+  function stopPatchNotes() {
+    if (!patchNotes.active) return;
+    patchNotes.active = false;
+    patchNotes.rec = false;
+    patchNotes.hold = null;
+  }
+
+  // The frame at the end of the sequence, drawn again into its own canvas (PNG still).
+  function patchNotesStill() {
+    const c = document.createElement("canvas");
+    c.width = REEL_W;
+    c.height = REEL_H;
+    drawPatchNotes(c.getContext("2d", { alpha: false }), patchNotes.dur);
+    return c;
+  }
+
+  // Once a frame (from the loop) while the sequence plays: sound cues, then the end.
+  function stepPatchNotes() {
+    const pn = patchNotes;
+    if (!pn.active) return;
+    const t = patchNotesTime();
+    for (const c of pn.cues) {
+      if (c.done || t < c.t) continue;
+      c.done = true;
+      // A cue more than a beat late (tab hitch, QA jump) is dropped, not stacked.
+      if (pn.hold === null && t - c.t < 0.25) {
+        try {
+          c.fn();
+        } catch {}
+      }
+    }
+    sound.stepBgm(0);
+    sound.stepPulse(0, 0);
+    if (!pn.ended && t >= pn.dur + PATCH.still) {
+      pn.ended = true;
+      if (pn.rec && recorderState.active && recorderState.kind === "patchnotes") {
+        recorderState.extras = { text: null, cover: null, still: patchNotesStill() };
+        stopRecording();
+      }
+    }
+    if (pn.hold === null && t >= pn.dur + PATCH.still + PATCH.tail) stopPatchNotes();
+    // Clip mode turned off (C) during a preview: the 9:16 frame is gone, so is the preview.
+    else if (!state.clipMode && !recorderState.active) stopPatchNotes();
+  }
+
+  // REC Patch Notes: the sequence from the top, recorded; it stops by itself at the end
+  // and saves "Aura League S<n> - Patch Notes.mp4" plus a PNG of the last frame.
+  function recordPatchNotes() {
+    if (recorderState.active || state.scanning) return false;
+    const rs = patchNotesRules();
+    if (!rs) return false;
+    if (!reelCanvas || typeof reelCanvas.captureStream !== "function" || typeof MediaRecorder === "undefined") {
+      triggerAlertBanner("REC UNSUPPORTED IN THIS BROWSER");
+      return false;
+    }
+    try {
+      sound.ensure(true);
+      if (!startPatchNotes(true)) return false;
+      const base = patchNotesFileBase(rs);
+      const { isMp4 } = startReelRecorder((mp4) => `${base}.${mp4 ? "mp4" : "webm"}`, "patchnotes");
+      patchNotes.start = performance.now(); // the sequence starts with the recording
+      pushKillFeed(`🔴 REC Patch Notes ${isMp4 ? "MP4" : "WEBM"} • stops by itself at the end (V to stop)`);
+      return true;
+    } catch {
+      recorderState.active = false;
+      recorderState.autoStop = false;
+      syncRecordButton();
+      stopPatchNotes();
+      triggerAlertBanner("RECORDER ERROR");
+      return false;
+    }
+  }
+
+  const recorderState = { active: false, mr: null, chunks: [], autoStop: false, stopAt: 0, nextDrawAt: 0, fileName: "", extras: null, kind: "match" };
   const REC_FPS = 60;
   const REC_FRAME_MS = 1000 / REC_FPS;
 
@@ -10611,9 +11386,74 @@
     if (recorderState.mr && recorderState.mr.state !== "inactive") {
       try { recorderState.mr.stop(); } catch {}
       // Same task as stop(), so the match is still this clip's; the stop event (which
-      // saves everything) is only dispatched afterwards.
-      if (!recorderState.extras) recorderState.extras = captureRecExtras(recorderState.fileName);
+      // saves everything) is only dispatched afterwards. The Patch Notes recording has
+      // no match captions or cover: it leaves its own still in `extras` (or nothing).
+      if (!recorderState.extras && recorderState.kind !== "patchnotes") recorderState.extras = captureRecExtras(recorderState.fileName);
     }
+  }
+
+  // Starts MediaRecorder on the 9:16 Reels canvas with the game's audio. `nameFor(isMp4)`
+  // names the file. kind "match": stops by itself after the winner card (loop) and saves
+  // the clip's captions + cover; kind "patchnotes": the Patch Notes sequence stops it at
+  // its end. Throws if the recorder cannot start (callers reset recorderState).
+  function startReelRecorder(nameFor, kind = "match") {
+    const vStream = reelCanvas.captureStream();
+    const tracks = [...vStream.getVideoTracks()];
+    const aStream = sound.getAudioStream ? sound.getAudioStream() : null;
+    if (aStream) tracks.push(...aStream.getAudioTracks());
+    const combined = new MediaStream(tracks);
+    const mimeType = pickRecorderMime();
+    const opts = { videoBitsPerSecond: 18000000, audioBitsPerSecond: 128000, videoBitrateMode: "variable" };
+    if (mimeType) opts.mimeType = mimeType;
+    let mr;
+    try {
+      mr = new MediaRecorder(combined, opts);
+    } catch {
+      delete opts.videoBitrateMode;
+      mr = new MediaRecorder(combined, opts);
+    }
+    const isMp4 = (mr.mimeType || mimeType).includes("mp4");
+    const fileName = nameFor(isMp4);
+
+    recorderState.chunks = [];
+    recorderState.mr = mr;
+    recorderState.kind = kind;
+    recorderState.fileName = fileName;
+    recorderState.extras = null;
+    recorderState.active = true;
+    recorderState.autoStop = kind === "match";
+    recorderState.stopAt = 0;
+    recorderState.nextDrawAt = 0;
+    mr.ondataavailable = (ev) => {
+      if (ev.data && ev.data.size > 0) recorderState.chunks.push(ev.data);
+    };
+    mr.onstop = () => {
+      recorderState.active = false;
+      recorderState.autoStop = false;
+      recorderState.stopAt = 0;
+      syncRecordButton();
+      const extras = recorderState.extras;
+      recorderState.extras = null;
+      try {
+        if (recorderState.chunks.length > 0) {
+          const blob = new Blob(recorderState.chunks, { type: mr.mimeType || (isMp4 ? "video/mp4" : "video/webm") });
+          // Chrome's MP4 is fragmented with a 0 s duration in its header, so phones and
+          // Google Drive read it as ~2 s. mp4-fix.js rebuilds it as a plain MP4 (no
+          // re-encode); if that fails, the original is saved as before.
+          const fixer = isMp4 && window.AuraMp4 ? window.AuraMp4.remuxFragmentedMp4 : null;
+          (fixer ? fixer(blob).catch(() => blob) : Promise.resolve(blob)).then((out) => saveBlobAs(out, fileName));
+          const saved = extras ? [extras.text && "captions", extras.cover && "cover", extras.still && "PNG"].filter(Boolean) : [];
+          pushKillFeed(`💾 SAVED ${fileName}${saved.length ? ` + ${saved.join(" + ")}` : ""}`);
+          saveRecExtras(extras, fileName);
+        }
+      } catch {}
+      // Only the video track is ours to stop; the audio track belongs to the
+      // sound engine's persistent stream and is reused by the next recording.
+      vStream.getTracks().forEach((t) => t.stop());
+    };
+    mr.start(1000);
+    syncRecordButton();
+    return { isMp4, fileName };
   }
 
   // Records the 9:16 Reels canvas (1080x1920, HUD in the safe zone) with game audio.
@@ -10631,6 +11471,8 @@
     }
     try {
       sound.ensure(true);
+      // A match REC replaces a Patch Notes preview that is still playing.
+      stopPatchNotes();
       if (!state.clipMode) toggleClipMode(true);
       setSetupOpen(false);
       if (!state.running || state.finished) {
@@ -10646,60 +11488,7 @@
       render();
       renderReel();
 
-      const vStream = reelCanvas.captureStream();
-      const tracks = [...vStream.getVideoTracks()];
-      const aStream = sound.getAudioStream ? sound.getAudioStream() : null;
-      if (aStream) tracks.push(...aStream.getAudioTracks());
-      const combined = new MediaStream(tracks);
-      const mimeType = pickRecorderMime();
-      const opts = { videoBitsPerSecond: 18000000, audioBitsPerSecond: 128000, videoBitrateMode: "variable" };
-      if (mimeType) opts.mimeType = mimeType;
-      let mr;
-      try {
-        mr = new MediaRecorder(combined, opts);
-      } catch {
-        delete opts.videoBitrateMode;
-        mr = new MediaRecorder(combined, opts);
-      }
-      const isMp4 = (mr.mimeType || mimeType).includes("mp4");
-      const fileName = buildMediaFileName(isMp4 ? "mp4" : "webm");
-
-      recorderState.chunks = [];
-      recorderState.mr = mr;
-      recorderState.fileName = fileName;
-      recorderState.extras = null;
-      recorderState.active = true;
-      recorderState.autoStop = true;
-      recorderState.stopAt = 0;
-      recorderState.nextDrawAt = 0;
-      mr.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) recorderState.chunks.push(ev.data);
-      };
-      mr.onstop = () => {
-        recorderState.active = false;
-        recorderState.autoStop = false;
-        recorderState.stopAt = 0;
-        syncRecordButton();
-        const extras = recorderState.extras;
-        recorderState.extras = null;
-        try {
-          if (recorderState.chunks.length > 0) {
-            const blob = new Blob(recorderState.chunks, { type: mr.mimeType || (isMp4 ? "video/mp4" : "video/webm") });
-            // Chrome's MP4 is fragmented with a 0 s duration in its header, so phones and
-            // Google Drive read it as ~2 s. mp4-fix.js rebuilds it as a plain MP4 (no
-            // re-encode); if that fails, the original is saved as before.
-            const fixer = isMp4 && window.AuraMp4 ? window.AuraMp4.remuxFragmentedMp4 : null;
-            (fixer ? fixer(blob).catch(() => blob) : Promise.resolve(blob)).then((out) => saveBlobAs(out, fileName));
-            pushKillFeed(`💾 SAVED ${fileName}${extras ? " + captions + cover" : ""}`);
-            saveRecExtras(extras, fileName);
-          }
-        } catch {}
-        // Only the video track is ours to stop; the audio track belongs to the
-        // sound engine's persistent stream and is reused by the next recording.
-        vStream.getTracks().forEach((t) => t.stop());
-      };
-      mr.start(1000);
-      syncRecordButton();
+      const { isMp4 } = startReelRecorder((mp4) => buildMediaFileName(mp4 ? "mp4" : "webm"), "match");
       pushKillFeed(`🔴 REC 9:16 ${isMp4 ? "MP4" : "WEBM"} • auto-stops after the KO (V to stop)`);
       return true;
     } catch {
@@ -10894,6 +11683,8 @@
 
   const startFight = () => {
     if (state.scanning) return;
+    // FIGHT ends a Patch Notes preview (a Patch Notes REC plays to its end first).
+    if (!recorderState.active) stopPatchNotes();
     setSetupOpen(false);
     sound.ensure();
     sound.playUiClick();
@@ -11183,6 +11974,19 @@
     loadLeagueEpisode(next);
     toggleRecording();
   });
+  // Patch Notes of the newest ruleset: preview (from the top) or REC (saves MP4 + PNG).
+  ui.btnPatchNotes?.addEventListener("click", () => {
+    if (state.scanning || recorderState.active) return;
+    sound.ensure(true);
+    sound.playUiClick();
+    startPatchNotes(false);
+  });
+  ui.btnPatchNotesRec?.addEventListener("click", () => {
+    if (state.scanning || recorderState.active) return;
+    sound.ensure(true);
+    sound.playUiClick();
+    recordPatchNotes();
+  });
   ui.leagueEpisodes?.addEventListener("click", (e) => {
     const row = e.target.closest(".lg-ep");
     if (!row || state.scanning) return;
@@ -11405,7 +12209,8 @@
     } else if (k === "m") {
       ui.btnSound?.click();
     } else if (e.key === "Escape") {
-      if (ui.socialModal && !ui.socialModal.classList.contains("hidden")) closeSocialModal();
+      if (patchNotes.active && !recorderState.active) stopPatchNotes();
+      else if (ui.socialModal && !ui.socialModal.classList.contains("hidden")) closeSocialModal();
       else if (ui.thumbModal && !ui.thumbModal.classList.contains("hidden")) closeThumbMaker();
       else if (!ui.readyOverlay?.classList.contains("hidden")) setSetupOpen(false);
       else if (!ui.winnerOverlay?.classList.contains("hidden")) ui.winnerOverlay.classList.add("hidden");
@@ -12360,6 +13165,15 @@
       ui.btnLeagueRec.disabled = !next;
       ui.btnLeagueRec.textContent = next ? `● REC ${leagueStageLabel(next)}` : "● REC";
     }
+    if (ui.leaguePatchBar) {
+      // Shown while the newest ruleset has patch notes (the next patch reuses it).
+      const prs = patchNotesRules();
+      ui.leaguePatchBar.classList.toggle("hidden", !prs);
+      if (prs && ui.leaguePatchInfo) {
+        const n = prs.notes.length;
+        ui.leaguePatchInfo.textContent = `${prs.name} • ${n} change${n === 1 ? "" : "s"}${prs.teaser ? " + teaser" : ""} • 9:16 video`;
+      }
+    }
     if (ui.btnLeagueRedoEp) {
       const canRedo = Boolean(cur && cur.result);
       ui.btnLeagueRedoEp.disabled = !canRedo;
@@ -12529,6 +13343,24 @@
     }),
     advanceTourneyRound,
     toggleRecording,
+    // Patch Notes (QA): `at(t)` starts the sequence if needed and holds it at `t` s
+    // (no sound cues); `at(null)` lets it run on the wall clock again; `stop()` ends it.
+    patchNotes: {
+      at: (t) => {
+        if (!patchNotes.active && !startPatchNotes(false)) return null;
+        if (t === null) {
+          patchNotes.start = performance.now() - (patchNotes.hold || 0) * 1000;
+          patchNotes.hold = null;
+        } else {
+          patchNotes.hold = Math.max(0, Number(t) || 0);
+        }
+        renderReel();
+        return { t: patchNotesTime(), dur: patchNotes.dur };
+      },
+      info: () => ({ active: patchNotes.active, rec: patchNotes.rec, ended: patchNotes.ended, t: patchNotes.active ? patchNotesTime() : null, dur: patchNotes.dur, kind: recorderState.kind }),
+      stop: () => stopPatchNotes(),
+      record: () => recordPatchNotes(),
+    },
   };
 
   // One fixed 1/120 s step. Everything that can change the result of a match
@@ -12682,7 +13514,9 @@
       return;
     }
     if (!(state.running && state.paused)) state.animClock = now;
-    advanceFrame(rawDt);
+    // Patch Notes holds the match (no ticks at all) while it owns the Reels frame.
+    if (patchNotes.active) stepPatchNotes();
+    else advanceFrame(rawDt);
 
     // While recording, paint on a steady REC_FPS (60 fps) grid: on a 60 Hz screen that is
     // every frame, on 90/120/144/165 Hz screens still 60 paints a second. The previous
@@ -12696,7 +13530,9 @@
         draw = false;
       }
     }
-    if (draw) {
+    if (patchNotes.active) {
+      if (draw) renderReel();
+    } else if (draw) {
       withInterpolation(() => {
         render();
         flushThumbPeak();
