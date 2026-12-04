@@ -2294,6 +2294,36 @@ body:not(.dark-theme) .league-save-status.is-error {
   gap: 6px;
 }
 
+/* Patch Notes: the newest ruleset's balance changes as a 9:16 video. */
+.league-patch-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 2px 0 8px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: rgba(253, 224, 71, 0.08);
+  border: 1px solid rgba(253, 224, 71, 0.45);
+}
+
+.league-patch-info {
+  font-size: 12px;
+  font-weight: 800;
+  color: #fde047;
+}
+
+body:not(.dark-theme) .league-patch-info {
+  color: #a16207;
+}
+
+.league-patch-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 /* Battle Royale Bar & Multi-Fighter Scoreboard Scalability */
 .royale-bar {
   display: flex;
