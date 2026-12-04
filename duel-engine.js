@@ -9478,7 +9478,11 @@
         try {
           if (recorderState.chunks.length > 0) {
             const blob = new Blob(recorderState.chunks, { type: mr.mimeType || (isMp4 ? "video/mp4" : "video/webm") });
-            saveBlobAs(blob, fileName);
+            // Chrome's MP4 is fragmented with a 0 s duration in its header, so phones and
+            // Google Drive read it as ~2 s. mp4-fix.js rebuilds it as a plain MP4 (no
+            // re-encode); if that fails, the original is saved as before.
+            const fixer = isMp4 && window.AuraMp4 ? window.AuraMp4.remuxFragmentedMp4 : null;
+            (fixer ? fixer(blob).catch(() => blob) : Promise.resolve(blob)).then((out) => saveBlobAs(out, fileName));
             pushKillFeed(`💾 SAVED ${fileName}${extras ? " + captions + cover" : ""}`);
             saveRecExtras(extras, fileName);
           }
