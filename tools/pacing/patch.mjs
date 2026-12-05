@@ -23,7 +23,7 @@ const subs = [
   // Ruleset override for measurements (any ruleset outside league mode).
   ["  function activeRulesId() {\n", "  function activeRulesId() {\n    if (window.__MF_RULES) return window.__MF_RULES;\n"],
   ["  function fxMoment(kind, d = {}) {\n    if (HEADLESS) return;", "  function fxMoment(kind, d = {}) {\n    if (window.__MF) window.__MF.fx(kind, d, state.elapsed);\n    if (HEADLESS) return;"],
-  ["  function spawnText(x, y, text, color = \"#ffffff\", scale = 1) {\n    if (HEADLESS) return;", "  function spawnText(x, y, text, color = \"#ffffff\", scale = 1) {\n    if (window.__MF) window.__MF.text(text, state.elapsed);\n    if (HEADLESS) return;"],
+  ["  function spawnText(x, y, text, color = \"#ffffff\", scale = 1, life = 0.85, alpha = 1) {\n    if (HEADLESS) return;", "  function spawnText(x, y, text, color = \"#ffffff\", scale = 1, life = 0.85, alpha = 1) {\n    if (window.__MF) window.__MF.text(text, state.elapsed);\n    if (HEADLESS) return;"],
   ["  function triggerSecretBanner(text, color) {\n    if (HEADLESS) return;", "  function triggerSecretBanner(text, color) {\n    if (window.__MF) window.__MF.banner(\"secret\", text, state.elapsed);\n    if (HEADLESS) return;"],
   ["  function triggerAlertBanner(msg) {\n", "  function triggerAlertBanner(msg) {\n    if (window.__MF) window.__MF.banner(\"alert\", msg, state.elapsed);\n"],
   ["    target.hp = Math.max(0, target.hp - hpDmg);\n    target.flashTimer = 0.11;\n", "    target.hp = Math.max(0, target.hp - hpDmg);\n    target.flashTimer = 0.11;\n    if (window.__MF) window.__MF.dmg(attacker && attacker !== target ? attacker.slot : -1, target.slot, hpDmg, absorbed, sourceKind, isCrit, state.elapsed);\n"],
