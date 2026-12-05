@@ -6,8 +6,8 @@ const [inFile, outFile] = process.argv.slice(2);
 const runs = fs.readFileSync(inFile, "utf8").trim().split("\n").map((l) => JSON.parse(l));
 const q = (arr, p) => { const s = arr.filter(Number.isFinite).sort((a, b) => a - b); if (!s.length) return null; const i = (s.length - 1) * p; const lo = Math.floor(i), hi = Math.ceil(i); return +(s[lo] + (s[hi] - s[lo]) * (i - lo)).toFixed(2); };
 const mean = (arr) => { const s = arr.filter(Number.isFinite); return s.length ? +(s.reduce((a, b) => a + b, 0) / s.length).toFixed(3) : null; };
-const NAMED_FX = new Set(["fx:skill", "fx:crit", "fx:blackFlash", "fx:comboBreaker", "fx:wallSlam", "fx:clashStart", "fx:clashLock", "fx:guardBreak", "fx:phaseBreak", "fx:overdrive", "fx:miracle", "fx:domain", "fx:wcLand", "fx:wcRoll", "fx:finalShowdown", "fx:suddenDeath", "fx:lethal", "fx:lastHit"]);
-const SKILL_SRC = new Set(["skill", "cleave", "beam", "lance", "jackpot", "singularity", "proj"]);
+const NAMED_FX = new Set(["fx:skill", "fx:crit", "fx:blackFlash", "fx:comboBreaker", "fx:wallSlam", "fx:clashStart", "fx:clashLock", "fx:guardBreak", "fx:phaseBreak", "fx:overdrive", "fx:miracle", "fx:domain", "fx:wcLand", "fx:wcRoll", "fx:finalShowdown", "fx:suddenDeath", "fx:lethal", "fx:lastHit", "fx:deflect", "fx:stagger", "fx:counter", "fx:wallStep"]);
+const SKILL_SRC = new Set(["skill", "cleave", "beam", "lance", "jackpot", "singularity", "proj", "deflect"]);
 const rows = [];
 const gapHist = { contact: Array(8).fill(0), named: Array(12).fill(0) };
 for (const r of runs) {
@@ -17,7 +17,7 @@ for (const r of runs) {
   const frames = r.frames.map((f) => ({ real: f[0] / 1000, t: f[1] / 1000, d: f[2], bits: f[3], tempo: f[4] / 100, ten0: f[8], ten1: f[9] }));
   const realAt = (t) => { let lo = 0, hi = frames.length - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (frames[m].t >= t - 1e-9) hi = m; else lo = m + 1; } return frames[lo].real; };
   const named = ev.filter((e) => NAMED_FX.has(e.k) || (e.k === "orb-") || (e.k === "dmg" && SKILL_SRC.has(e.x) && (e.hp > 0.01 || e.abs > 0.01))).map((e) => e.t);
-  const contact = ev.filter((e) => (e.k === "dmg" && e.x === "melee" && (e.hp > 0.01 || e.abs > 0.01)) || e.k === "parry").map((e) => e.t);
+  const contact = ev.filter((e) => (e.k === "dmg" && (e.x === "melee" || e.x === "counter") && (e.hp > 0.01 || e.abs > 0.01)) || e.k === "parry").map((e) => e.t);
   const cs = ev.filter((e) => e.k === "fx:clashStart").map((e) => e.t);
   const gb = ev.filter((e) => e.k === "fx:guardBreak").map((e) => e.t);
   const spans = cs.map((s) => [s, gb.find((g) => g >= s) ?? s + 1.85]);

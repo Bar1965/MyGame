@@ -30,8 +30,8 @@ function analyzeRun(r) {
   const lastText = new Map();
   for (const e of ev) if (e.k === "text") { const lt = lastText.get(e.x); if (lt !== undefined && e.t - lt < 0.2) continue; lastText.set(e.x, e.t); texts.push(e); }
   const isHit = (e) => e.k === "dmg" && e.x !== "dot" && (e.hp > 0.01 || e.abs > 0.01);
-  const contact = ev.filter((e) => (e.k === "dmg" && e.x === "melee" && (e.hp > 0.01 || e.abs > 0.01)) || e.k === "parry");
-  const SAL = new Set(["parry", "fx:skill", "fx:crit", "fx:blackFlash", "fx:clashStart", "fx:clashLock", "fx:guardBreak", "fx:phaseBreak", "fx:wallSlam", "fx:bodySlam", "orb-", "fx:overdrive", "fx:miracle", "fx:domain", "fx:comboBreaker", "fx:wcRoll", "fx:wcLand", "fx:finalShowdown", "fx:suddenDeath", "fx:lethal", "fx:lastHit"]);
+  const contact = ev.filter((e) => (e.k === "dmg" && (e.x === "melee" || e.x === "counter") && (e.hp > 0.01 || e.abs > 0.01)) || e.k === "parry");
+  const SAL = new Set(["parry", "fx:skill", "fx:crit", "fx:blackFlash", "fx:clashStart", "fx:clashLock", "fx:guardBreak", "fx:phaseBreak", "fx:wallSlam", "fx:bodySlam", "orb-", "fx:overdrive", "fx:miracle", "fx:domain", "fx:comboBreaker", "fx:wcRoll", "fx:wcLand", "fx:finalShowdown", "fx:suddenDeath", "fx:lethal", "fx:lastHit", "fx:deflect", "fx:stagger", "fx:counter", "fx:wallStep"]);
   const salient = ev.filter((e) => (isHit(e) || SAL.has(e.k) || e.k.startsWith("banner:"))).concat(texts);
   const gapsOf = (list, a0, a1, spans) => {
     const ts = list.map((e) => e.t).filter((t) => t >= a0 && t <= a1);
