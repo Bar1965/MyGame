@@ -204,13 +204,41 @@
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   }
   // Seeds are 6-digit numbers so they are easy to read, note down and type.
+  // While the Preview tab is on, seeds come from a range above it (see PREVIEW_SEED_BASE).
   function randomSeed() {
-    return 1 + Math.floor(Math.random() * 999999);
+    return (preview.on ? PREVIEW_SEED_BASE : 0) + 1 + Math.floor(Math.random() * 999999);
   }
   function seedFromText(text) {
     let h = 2166136261;
     for (const ch of String(text)) h = Math.imul(h ^ ch.codePointAt(0), 16777619) >>> 0;
     return 1 + (h % 999999);
+  }
+
+  // Preview tab (sandbox for a coming season's features, see PREVIEW LAB further down).
+  // Declared up here because randomSeed(), activeRulesId() and arenaSkin() read it.
+  // Every league seed is seedFromText(...) = 1..999999; preview seeds are this base plus
+  // such a number, so a preview can never replay a real league episode.
+  const PREVIEW_SEED_BASE = 1000000;
+  const preview = {
+    on: false, // the real league is parked in `saved` and the sandbox is in `league`
+    kind: null, // "duel" (ruleset duel) | "league" (sandbox season scene)
+    saved: null, // { league, mode, leagueEp, duelPair, map, mods, lockedSeed, lockKey }
+    rules: LATEST_RULES, // ruleset of preview duels, applied only while one is set up
+    skin: "s2", // arena look of preview duels: "classic" | "s2"
+    pair: [0, 1],
+    tag: true, // PREVIEW mark on the 9:16 frame for ruleset duels (sandbox: always)
+    season: 2,
+    champ: -1, // pretend champion / last place of the made-up previous season
+    last: -1,
+    sandbox: null, // throwaway league (never saved), rebuilt when the picks change
+    script: [], // made-up results the sandbox scenes are filled with, per episode index
+    scenes: null, // [{ idx, stage, a, b, label, hook }] of the sandbox, for the scene picker
+  };
+  // Every sandbox league object -> the salt of its seeds. Kept off the object itself, so a
+  // sandbox looks exactly like a league and nothing saved or imported can claim to be one.
+  const sandboxSalt = new WeakMap();
+  function previewDuelOn() {
+    return preview.on && preview.kind === "duel" && state.mode === "standard";
   }
 
   // Off-screen simulation (Find Best Duel scanner): skips particles, text, sound
@@ -3255,6 +3283,7 @@
   }
 
   function setSetupOpen(open) {
+    if (open && state.setupTab === "preview") renderPreviewPanel(); // fresh preview status
     if (ui.readyOverlay) ui.readyOverlay.classList.toggle("hidden", !open);
     document.body.classList.toggle("setup-open", open);
     setToggleVisual(ui.btnIntro, open);
@@ -7970,6 +7999,8 @@
   // unless the owner picks Classic. Outside the league "Auto" is classic and "S2"
   // previews Nova Rift. The light theme always keeps the classic look.
   function arenaSkin() {
+    // A Preview tab duel wears the look picked there (Nova Rift needs the dark theme).
+    if (previewDuelOn()) return state.darkTheme ? preview.skin : "classic";
     if (!state.darkTheme || state.arenaSkin === "classic") return "classic";
     if (state.mode === "league" && state.leagueEp !== null && league) return league.season >= 2 ? "s2" : "classic";
     return state.arenaSkin === "s2" ? "s2" : "classic";
@@ -10892,6 +10923,8 @@
   }
 
   function switchSetupTab(tab) {
+    // Leaving the Preview tab ends the preview: the real league and setup come back.
+    if (tab !== "preview") exitPreview();
     state.setupTab = tab;
     if (ui.introTabGroup) {
       ui.introTabGroup.querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
@@ -10900,6 +10933,7 @@
     if (ui.introCustomView) ui.introCustomView.classList.toggle("hidden", tab !== "custom");
     if (ui.introHistoryView) ui.introHistoryView.classList.toggle("hidden", tab !== "history");
     if (ui.introLeagueView) ui.introLeagueView.classList.toggle("hidden", tab !== "league");
+    showPreviewTab(tab === "preview");
     if (tab === "custom") syncCustomEditorFields();
     if (tab === "history") renderHistoryPanel();
     if (tab === "league") {
@@ -10961,24 +10995,30 @@
     const loser = state.fighters.find((f) => f !== champ) || state.fighters[1];
     const timeStr = formatTime(state.elapsed);
 
-    persistentStats.totalMatches += 1;
-    persistentStats.clashes += state.clashes;
-    persistentStats.blackFlashes += state.blackFlashes;
+    // Preview tab matches are a sandbox: they stay out of the stats and history.
+    const keepStats = !preview.on;
+    if (keepStats) {
+      persistentStats.totalMatches += 1;
+      persistentStats.clashes += state.clashes;
+      persistentStats.blackFlashes += state.blackFlashes;
+    }
     let predWin = null;
     if (state.pickedSide !== null) {
-      persistentStats.predictTotal += 1;
+      if (keepStats) persistentStats.predictTotal += 1;
       predWin = state.fighters[state.pickedSide] === champ;
-      if (predWin) persistentStats.predictWins += 1;
+      if (predWin && keepStats) persistentStats.predictWins += 1;
     }
-    persistentStats.history.unshift({
-      winner: champ.name,
-      loser: state.fighters.length > 2 ? `${state.fighters.length} Fighters` : loser.name,
-      color: champ.color,
-      mode: state.fighters.length > 2 ? `${state.fighters.length}P ${state.mode === "custom" ? "Custom" : "Royale"}` : state.mode,
-      time: timeStr,
-    });
-    if (persistentStats.history.length > 12) persistentStats.history.length = 12;
-    saveStats(persistentStats);
+    if (keepStats) {
+      persistentStats.history.unshift({
+        winner: champ.name,
+        loser: state.fighters.length > 2 ? `${state.fighters.length} Fighters` : loser.name,
+        color: champ.color,
+        mode: state.fighters.length > 2 ? `${state.fighters.length}P ${state.mode === "custom" ? "Custom" : "Royale"}` : state.mode,
+        time: timeStr,
+      });
+      if (persistentStats.history.length > 12) persistentStats.history.length = 12;
+      saveStats(persistentStats);
+    }
     const leagueEp = currentLeagueEpisode();
     const tableBefore = leagueEp ? leagueTable() : null;
     const leagueCounted = recordLeagueResult(champ, loser);
@@ -11046,7 +11086,9 @@
     }
     if (ui.winnerSub) {
       let sub = `Won in ${timeStr} • Remaining Phase ${champ.phasesLeft}/${champ.totalPhases} (${Math.ceil(champ.hp)} HP)`;
-      if (leagueEp) {
+      if (leagueEp && preview.on) {
+        sub += ` • Preview ${leagueStageLabel(leagueEp)}: not saved`;
+      } else if (leagueEp) {
         sub += leagueCounted
           ? ` • League ${leagueStageLabel(leagueEp)}: result saved`
           : ` • League ${leagueStageLabel(leagueEp)}: replay, the first result stands`;
@@ -11104,6 +11146,8 @@
   ui.modeGroup?.querySelectorAll(".seg-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       if (state.scanning) return;
+      // Any mode button leaves the Preview tab's sandbox first.
+      exitPreview();
       if (btn.dataset.mode === "league") {
         enterLeagueMode(true);
         setSetupOpen(true);
@@ -13593,6 +13637,7 @@
     drawShards(g);
     g.restore(); // screen shake
     drawFlashes(g);
+    drawPreviewMark(g);
   }
 
   function winnerFlair(champ) {
@@ -14682,6 +14727,8 @@
     }
 
     if (extra) parts.push(cleanFilePart(extra));
+    // Preview tab recordings say so in the file name too (never mistaken for an episode).
+    if (preview.on) parts.unshift("PREVIEW");
     return `${parts.join(" - ")}.${ext}`;
   }
 
@@ -16226,6 +16273,9 @@
   // The ruleset of the match being set up: a league episode plays on its season's
   // ruleset, everything else on the newest one.
   function activeRulesId() {
+    // A Preview tab duel plays the ruleset picked there; a sandbox season (also a
+    // `league`) plays its season's ruleset like the real one would.
+    if (previewDuelOn()) return preview.rules;
     if (state.mode === "league" && state.leagueEp !== null && league) return league.rules || 1;
     return LATEST_RULES;
   }
@@ -16239,6 +16289,8 @@
   }
 
   function saveLeague(syncDisk = true, useBeacon = false) {
+    // Preview tab: `league` is the throwaway sandbox and the real save stays as it was.
+    if (preview.on) return;
     if (syncDisk) localSaveDirty = true;
     try {
       localStorage.setItem(LEAGUE_KEY, JSON.stringify(league));
@@ -16249,6 +16301,7 @@
   let league = loadLeague();
 
   function importLeagueBackup(payload) {
+    exitPreview(); // an import replaces the real league, never the sandbox
     const candidate = payload && payload.league ? payload.league : payload;
     const parsed = parseLeaguePayload(candidate);
     if (!parsed) return { ok: false };
@@ -16361,6 +16414,8 @@
       const n = eps.length;
       eps.push({ ep: n + 1, stage: "FINAL", a: sf1.result.w, b: sf2.result.w, seed: seedFromText(`AURA-S${s}-EP${n + 1}`), result: null });
     }
+    // A sandbox season never plays a real season's seeds (Preview tab).
+    if (sandboxSalt.has(league)) reseedSandbox(league);
   }
 
   function nextLeagueIndex() {
@@ -16536,6 +16591,431 @@
     if (performance.now() >= leagueStatusHoldUntil) setLeagueSaveStatus(defaultLeagueSaveText());
   }
 
+  // ---------------------------------------------------------------------------
+  // PREVIEW LAB (setup tab "Preview")
+  // Checks a coming season's features without starting that season in the real league
+  // (starting one there is a one-way step):
+  //  - ruleset duels: any ruleset of RULESETS, arena look and two cores, played in the
+  //    normal Clip/REC flow;
+  //  - a sandbox season: a throwaway league on top of a made-up previous season whose
+  //    champion and last place the owner picks, for the relegation match, the champion
+  //    badge and head-to-head plate, the episode story hooks and the Grand Final outro.
+  // Safety: entering parks the real `league` object as it is and puts the sandbox in
+  // `league`; saveLeague() writes nothing while preview is on (no localStorage, no disk
+  // sync) and leaving puts the very same object back. Nothing of the real league is read
+  // into the sandbox, sandbox and preview-duel seeds sit above every league seed (see
+  // PREVIEW_SEED_BASE), and preview matches stay out of the stats and history. With
+  // preview off none of this runs, so every other mode plays exactly as before.
+  // ---------------------------------------------------------------------------
+  const pv = {
+    view: document.getElementById("introPreviewView"),
+    rules: document.getElementById("pvRules"),
+    skin: document.getElementById("pvSkin"),
+    p1: document.getElementById("pvP1"),
+    p2: document.getElementById("pvP2"),
+    pairRandom: document.getElementById("pvPairRandom"),
+    tag: document.getElementById("pvTag"),
+    duelPlay: document.getElementById("pvDuelPlay"),
+    duelEnd: document.getElementById("pvDuelEnd"),
+    duelRec: document.getElementById("pvDuelRec"),
+    season: document.getElementById("pvSeason"),
+    champ: document.getElementById("pvChamp"),
+    champLabel: document.getElementById("pvChampLabel"),
+    last: document.getElementById("pvLast"),
+    lastLabel: document.getElementById("pvLastLabel"),
+    pickRandom: document.getElementById("pvPickRandom"),
+    scene: document.getElementById("pvScene"),
+    scenePlay: document.getElementById("pvScenePlay"),
+    sceneEnd: document.getElementById("pvSceneEnd"),
+    sceneRec: document.getElementById("pvSceneRec"),
+    status: document.getElementById("pvStatus"),
+    exit: document.getElementById("pvExit"),
+  };
+  const pvRand = (lo, hi) => lo + Math.floor(Math.random() * (hi - lo + 1));
+
+  // Runs `fn` with `lg` as the league (sandbox bookkeeping reuses the league functions,
+  // which read the global). Synchronous, and nothing in it saves.
+  function withLeague(lg, fn) {
+    const keep = league;
+    league = lg;
+    try {
+      return fn();
+    } finally {
+      league = keep;
+    }
+  }
+
+  // Seasons a sandbox can stand in for: 2 up to the last season a ruleset or a
+  // challenger is planned for, so a new patch shows up here by itself.
+  function previewSeasons() {
+    const top = Math.max(2, ...RULESETS.map((r) => r.fromSeason), ...Object.keys(LEAGUE_CHALLENGERS).map(Number));
+    return Array.from({ length: top - 1 }, (_, i) => i + 2);
+  }
+
+  // A made-up finished season `season` (the launch six) for the sandbox's archive:
+  // `champ` wins everything, `last` loses everything, the rest are shuffled between.
+  // Results come from Math.random only, never from the real league.
+  function previewPastSeason(season, champ, last) {
+    const cores = Array.from({ length: LEAGUE_CORES }, (_, i) => i);
+    const middle = cores.filter((k) => k !== champ && k !== last);
+    for (let i = middle.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [middle[i], middle[j]] = [middle[j], middle[i]];
+    }
+    const order = [champ, ...middle, last]; // final table, best first
+    const rank = new Map(order.map((k, i) => [k, i]));
+    const rows = new Map(cores.map((k) => [k, [k, 0, 0, 0]]));
+    const eps = [];
+    const play = (stage, a, b) => {
+      const [w, l] = rank.get(a) < rank.get(b) ? [a, b] : [b, a];
+      const margin = pvRand(6, 72);
+      eps.push([stage, a, b, w, margin, pvRand(36, 82), null]);
+      if (stage !== "RR") return;
+      rows.get(w)[1] += 1;
+      rows.get(w)[3] += margin;
+      rows.get(l)[2] += 1;
+      rows.get(l)[3] -= margin;
+    };
+    for (const [a, b] of roundRobinPairs(LEAGUE_CORES)) play("RR", a, b);
+    play("SF1", order[0], order[3]);
+    play("SF2", order[1], order[2]);
+    play("FINAL", order[0], order[1]);
+    const table = order.map((k) => rows.get(k));
+    return sanitizeArchive([{ season, rules: rulesForSeason(season), complete: true, champion: champ, runnerUp: order[1], table, eps }])[0] || null;
+  }
+
+  // Sandbox seeds: PREVIEW_SEED_BASE + a hash of the sandbox's own salt, so no sandbox
+  // episode can ever be a real league episode (those are 1..999999).
+  function reseedSandbox(lg) {
+    const salt = sandboxSalt.get(lg);
+    for (const e of lg.episodes) e.seed = PREVIEW_SEED_BASE + seedFromText(`AURA-LAB-${salt}-S${lg.season}-EP${e.ep}`);
+  }
+
+  // Puts the sandbox back to its season start and fills the episodes before `idx` with
+  // the sandbox's made-up results (playoffs are drawn as they get decided), so a scene
+  // opens with the table and story it would have at that point of a season.
+  function fillSandboxTo(lg, idx) {
+    withLeague(lg, () => {
+      lg.episodes = lg.episodes.filter((e) => !isPlayoffStage(e.stage));
+      for (const e of lg.episodes) e.result = null;
+      applyRelegationResult(lg);
+      for (let i = 0; i < idx; i++) {
+        const e = lg.episodes[i];
+        if (!e) break;
+        const s = preview.script[i] || { aWins: true, margin: 30, time: 60 };
+        const w = s.aWins ? e.a : e.b;
+        e.result = { w, l: w === e.a ? e.b : e.a, margin: s.margin, time: s.time, finish: "melee" };
+        if (e.stage === "REL") applyRelegationResult(lg);
+        ensurePlayoffs();
+      }
+    });
+  }
+
+  // A new sandbox season for the current picks (throwaway: never saved).
+  function buildPreviewSandbox() {
+    const seasons = previewSeasons();
+    if (!seasons.includes(preview.season)) preview.season = seasons[0];
+    const cores = Array.from({ length: LEAGUE_CORES }, (_, i) => i);
+    if (!cores.includes(preview.champ) || !cores.includes(preview.last) || preview.champ === preview.last) previewRandomPicks();
+    const s = preview.season;
+    const prev = previewPastSeason(s - 1, preview.champ, preview.last);
+    const lg = newSeason(s, prev ? [prev] : []);
+    sandboxSalt.set(lg, pvRand(1, 999999)); // a new sandbox plays new duels
+    reseedSandbox(lg);
+    preview.script = Array.from({ length: 24 }, () => ({ aWins: Math.random() < 0.5, margin: pvRand(6, 72), time: pvRand(36, 82) }));
+    preview.sandbox = lg;
+    // Every episode with the story it opens on (each story reads only the episodes
+    // before it, so the full made-up season gives the right one for every scene).
+    fillSandboxTo(lg, Infinity);
+    const stories = withLeague(lg, () => leagueStories(lg));
+    preview.scenes = withLeague(lg, () => lg.episodes.map((e, i) => ({
+      idx: i,
+      stage: e.stage,
+      a: e.a,
+      b: e.b,
+      label: leagueStageLabel(e),
+      hook: stories[i] ? stories[i].hook : "",
+    })));
+    fillSandboxTo(lg, 0);
+  }
+
+  function previewRandomPicks() {
+    preview.champ = pvRand(0, LEAGUE_CORES - 1);
+    preview.last = (preview.champ + pvRand(1, LEAGUE_CORES - 1)) % LEAGUE_CORES;
+  }
+
+  function enterPreview() {
+    if (preview.on) return;
+    if (!preview.sandbox) buildPreviewSandbox();
+    preview.saved = {
+      league,
+      mode: state.mode,
+      leagueEp: state.leagueEp,
+      duelPair: [...state.duelPair],
+      map: state.map,
+      mods: { orbs: state.mods.orbs, shrink: state.mods.shrink, secrets: state.mods.secrets },
+      lockedSeed: state.lockedSeed,
+      lockKey: state.lockKey,
+    };
+    preview.on = true;
+    league = preview.sandbox;
+  }
+
+  // Ends the preview: the real league object and the setup from before come back, and
+  // the ruleset pick is cleared (it only ever applies to preview duels).
+  function exitPreview() {
+    if (!preview.on) return;
+    if (recorderState.active) stopRecording(); // saves the clip as a PREVIEW file first
+    const s = preview.saved;
+    preview.on = false;
+    preview.kind = null;
+    preview.saved = null;
+    preview.rules = LATEST_RULES;
+    league = s.league;
+    state.map = s.map;
+    Object.assign(state.mods, s.mods);
+    state.duelPair = s.duelPair;
+    state.mode = s.mode;
+    state.leagueEp = null;
+    state.lockedSeed = s.lockedSeed;
+    state.lockKey = s.lockKey;
+    syncRuleToggles();
+    syncModeButtons();
+    if (s.mode === "league" && s.leagueEp !== null && league.episodes[s.leagueEp]) {
+      loadLeagueEpisode(s.leagueEp);
+    } else {
+      if (state.mode === "league") state.mode = "standard";
+      resetMatch(false);
+      buildMatchupUI();
+      renderLeaguePanel();
+    }
+    renderPreviewPanel();
+  }
+
+  // League rules for preview matches too, so a preview looks like an episode would.
+  function previewLeagueRules() {
+    state.map = "sanctum";
+    state.mods.orbs = true;
+    state.mods.shrink = true;
+    state.mods.secrets = true;
+    syncRuleToggles();
+  }
+
+  function startPreviewDuel(how) {
+    if (state.scanning || recorderState.active) return;
+    enterPreview();
+    preview.kind = "duel";
+    state.mode = "standard";
+    state.leagueEp = null;
+    state.duelPair = [...preview.pair];
+    previewLeagueRules();
+    unlockSeed(false);
+    syncModeButtons();
+    resetMatch(false);
+    buildMatchupUI();
+    previewGo(how);
+  }
+
+  function previewSceneIndex() {
+    const m = /^[ke]:(\d+)$/.exec(pv.scene ? pv.scene.value : "");
+    return m ? Number(m[1]) : -1;
+  }
+
+  function startPreviewScene(how) {
+    if (state.scanning || recorderState.active) return;
+    const idx = previewSceneIndex();
+    if (idx < 0 || !preview.scenes || !preview.scenes[idx]) return;
+    enterPreview();
+    // The newest sandbox (the picks may have changed since the last scene).
+    const lg = preview.sandbox;
+    preview.kind = "league";
+    league = lg;
+    fillSandboxTo(lg, idx);
+    loadLeagueEpisode(Math.min(idx, lg.episodes.length - 1));
+    previewGo(how);
+  }
+
+  // "play" and "end" open the Clip frame and start; "end" then jumps near the KO.
+  function previewGo(how) {
+    sound.ensure(true);
+    if (how === "rec") toggleRecording();
+    else {
+      if (!state.clipMode) toggleClipMode(true);
+      startFight();
+      if (how === "end") previewSkipToEnd();
+    }
+    renderPreviewPanel();
+  }
+
+  // Jumps the running preview match to 3 s before its KO, so the KO, the result card
+  // and the outro can be checked without watching the whole duel. It runs the same
+  // fixed ticks the live loop would, off-screen like the scanner (no sound or effects),
+  // so the match ends exactly as it would have. Needs the Clip forecast (KO time).
+  function previewSkipToEnd() {
+    const fc = state.forecast;
+    if (!preview.on || !state.running || state.finished || state.koPending || recorderState.active) return false;
+    if (!fc || !fc.live || !Number.isFinite(fc.time)) return false;
+    const stopAt = fc.time - 3;
+    if (state.elapsed >= stopAt) return false;
+    const wasHeadless = HEADLESS;
+    const soundWas = sound.enabled;
+    HEADLESS = true;
+    sound.enabled = false;
+    try {
+      state.preroll.active = false;
+      while (state.elapsed < stopAt && !state.koPending && !state.finished) simTick();
+    } finally {
+      HEADLESS = wasHeadless;
+      sound.enabled = soundWas;
+    }
+    state.stepAcc = 0;
+    resetReelFx();
+    updateHud();
+    return true;
+  }
+
+  // Small PREVIEW pill above the series strip of the 9:16 frame, so a preview recording
+  // is never mistaken for a real episode. Sandbox scenes always carry it (they look like
+  // episodes); a plain ruleset duel can drop it with the Preview tab checkbox.
+  function drawPreviewMark(g) {
+    if (!preview.on) return;
+    const scene = Boolean(currentLeagueEpisode());
+    if (!scene && !preview.tag) return;
+    const rs = previewDuelOn() ? RULESETS.find((r) => r.id === appliedRules) : null;
+    const text = scene ? "PREVIEW  •  SANDBOX SEASON" : rs ? `PREVIEW  •  ${rs.name.toUpperCase()}` : "PREVIEW";
+    const size = 26;
+    g.save();
+    g.font = `900 ${size}px ${REEL_FONT}`;
+    const w = g.measureText(text).width + 48;
+    const cy = 160;
+    reelRoundRect(g, REEL_W / 2 - w / 2, cy - 23, w, 46, 23);
+    g.fillStyle = "rgba(2, 6, 23, 0.88)";
+    g.fill();
+    g.lineWidth = 3;
+    g.strokeStyle = "#f59e0b";
+    g.stroke();
+    reelText(g, text, REEL_W / 2, cy + 1, size, "#fbbf24");
+    g.restore();
+  }
+
+  function showPreviewTab(show) {
+    if (!pv.view) return;
+    pv.view.classList.toggle("hidden", !show);
+    if (show) renderPreviewPanel();
+  }
+
+  const pvOptions = (list) => list.map(([v, t]) => `<option value="${escapeHtml(v)}">${escapeHtml(t)}</option>`).join("");
+
+  function renderPreviewScenes() {
+    if (!pv.scene) return;
+    const list = preview.scenes || [];
+    const nm = (k) => (ARCHETYPES[k] ? ARCHETYPES[k].name : "?");
+    const rel = list.find((x) => x.stage === "REL");
+    const champ = list.find((x) => x.stage === "RR" && (x.a === preview.champ || x.b === preview.champ));
+    const fin = list.find((x) => x.stage === "FINAL");
+    const key = [];
+    if (rel) key.push([`k:${rel.idx}`, `Relegation match • ${rel.hook}`]);
+    if (champ) key.push([`k:${champ.idx}`, `Champion intro • ${champ.label} • ${champ.hook}`]);
+    if (fin) key.push([`k:${fin.idx}`, "Grand Final • season outro at the end"]);
+    const all = list.map((x) => [`e:${x.idx}`, `${x.label} • ${nm(x.a)} vs ${nm(x.b)} • ${x.hook}`]);
+    const keep = pv.scene.value;
+    pv.scene.innerHTML = `<optgroup label="Key scenes">${pvOptions(key)}</optgroup><optgroup label="Every episode (opening hook)">${pvOptions(all)}</optgroup>`;
+    if ([...key, ...all].some(([v]) => v === keep)) pv.scene.value = keep;
+  }
+
+  function renderPreviewPanel() {
+    if (!pv.view) return;
+    if (!preview.sandbox) buildPreviewSandbox();
+    if (pv.rules && !pv.rules.options.length) {
+      pv.rules.innerHTML = pvOptions(RULESETS.map((r) => [r.id, `${r.name}${r.fromSeason > 1 ? ` (S${r.fromSeason}+)` : " (S1)"}`]));
+      const cores = ARCHETYPES.map((k, i) => [i, k.name]);
+      pv.p1.innerHTML = pvOptions(cores);
+      pv.p2.innerHTML = pvOptions(cores);
+      const launch = cores.slice(0, LEAGUE_CORES);
+      pv.champ.innerHTML = pvOptions(launch);
+      pv.last.innerHTML = pvOptions(launch);
+      pv.season.innerHTML = pvOptions(previewSeasons().map((s) => {
+        const rs = RULESETS.find((r) => r.id === rulesForSeason(s)) || RULESETS[0];
+        const ch = LEAGUE_CHALLENGERS[s] ? ARCHETYPES.find((k) => k.id === LEAGUE_CHALLENGERS[s]) : null;
+        return [s, `Season ${s} • ${rs.name}${ch ? ` • ${ch.name} challenger` : ""}`];
+      }));
+    }
+    if (pv.rules) pv.rules.value = String(preview.rules);
+    if (pv.skin) pv.skin.value = preview.skin;
+    if (pv.p1) pv.p1.value = String(preview.pair[0]);
+    if (pv.p2) pv.p2.value = String(preview.pair[1]);
+    if (pv.tag) pv.tag.checked = preview.tag;
+    if (pv.season) pv.season.value = String(preview.season);
+    if (pv.champ) pv.champ.value = String(preview.champ);
+    if (pv.last) pv.last.value = String(preview.last);
+    if (pv.champLabel) pv.champLabel.textContent = `Pretend S${preview.season - 1} champion`;
+    if (pv.lastLabel) pv.lastLabel.textContent = `Pretend S${preview.season - 1} last place`;
+    renderPreviewScenes();
+    const noScene = !(preview.scenes && preview.scenes.length);
+    [pv.scenePlay, pv.sceneEnd, pv.sceneRec].forEach((b) => { if (b) b.disabled = noScene; });
+    if (pv.exit) pv.exit.disabled = !preview.on;
+    if (pv.status) {
+      const ep = currentLeagueEpisode();
+      const rs = RULESETS.find((r) => r.id === appliedRules);
+      pv.status.textContent = !preview.on
+        ? "Preview off. Your league is not touched here."
+        : ep
+          ? `PREVIEW ON • sandbox S${league.season} ${leagueStageLabel(ep)} • nothing is saved`
+          : `PREVIEW ON • ${rs ? rs.name : "ruleset"} duel • nothing is saved`;
+      pv.status.classList.toggle("is-on", preview.on);
+    }
+  }
+
+  const pvClick = (el, fn) => el?.addEventListener("click", () => {
+    if (state.scanning) return;
+    sound.playUiClick();
+    fn();
+  });
+  pv.rules?.addEventListener("change", () => {
+    const id = Number(pv.rules.value);
+    if (knownRules(id)) preview.rules = id; // used from the next Play
+  });
+  pv.skin?.addEventListener("change", () => {
+    preview.skin = pv.skin.value === "classic" ? "classic" : "s2"; // presentation: applies at once
+  });
+  pv.p1?.addEventListener("change", () => { preview.pair[0] = boundedInt(pv.p1.value, 0, ARCHETYPES.length - 1, 0); });
+  pv.p2?.addEventListener("change", () => { preview.pair[1] = boundedInt(pv.p2.value, 0, ARCHETYPES.length - 1, 1); });
+  pv.tag?.addEventListener("change", () => { preview.tag = pv.tag.checked; });
+  pvClick(pv.pairRandom, () => {
+    const a = pvRand(0, ARCHETYPES.length - 1);
+    preview.pair = [a, (a + pvRand(1, ARCHETYPES.length - 1)) % ARCHETYPES.length];
+    renderPreviewPanel();
+  });
+  const pvRebuild = () => {
+    buildPreviewSandbox();
+    renderPreviewPanel();
+  };
+  pv.season?.addEventListener("change", () => {
+    preview.season = boundedInt(pv.season.value, 2, 9999, 2);
+    pvRebuild();
+  });
+  pv.champ?.addEventListener("change", () => {
+    preview.champ = boundedInt(pv.champ.value, 0, LEAGUE_CORES - 1, 0);
+    if (preview.last === preview.champ) preview.last = (preview.champ + 1) % LEAGUE_CORES;
+    pvRebuild();
+  });
+  pv.last?.addEventListener("change", () => {
+    preview.last = boundedInt(pv.last.value, 0, LEAGUE_CORES - 1, 1);
+    if (preview.champ === preview.last) preview.champ = (preview.last + 1) % LEAGUE_CORES;
+    pvRebuild();
+  });
+  pvClick(pv.pickRandom, () => {
+    previewRandomPicks();
+    pvRebuild();
+  });
+  pvClick(pv.duelPlay, () => startPreviewDuel("play"));
+  pvClick(pv.duelEnd, () => startPreviewDuel("end"));
+  pvClick(pv.duelRec, () => startPreviewDuel("rec"));
+  pvClick(pv.scenePlay, () => startPreviewScene("play"));
+  pvClick(pv.sceneEnd, () => startPreviewScene("end"));
+  pvClick(pv.sceneRec, () => startPreviewScene("rec"));
+  pvClick(pv.exit, () => exitPreview());
+
   // Read-only Inspection Hook for Verification / QA
   window.AC_DEBUG = {
     getState: () => ({
@@ -16631,6 +17111,13 @@
     stories: () => (league ? leagueStories(league).map((x) => ({ ...x })) : null),
     // Rulesets: the newest id, the one the current setup plays on, and the list.
     rules: () => ({ latest: LATEST_RULES, active: activeRulesId(), applied: appliedRules, list: RULESETS.map((r) => ({ id: r.id, fromSeason: r.fromSeason, name: r.name })) }),
+    // Preview tab: on/kind, the picks, and whether `league` is the sandbox right now.
+    preview: () => ({
+      on: preview.on, kind: preview.kind, rules: preview.rules, skin: preview.skin, arena: arenaSkin(), season: preview.season,
+      champ: preview.champ, last: preview.last, leagueIsSandbox: sandboxSalt.has(league), parked: Boolean(preview.saved),
+      scenes: preview.scenes ? preview.scenes.map((x) => ({ ...x })) : null,
+      sandboxSeeds: preview.sandbox ? preview.sandbox.episodes.map((e) => e.seed) : null,
+    }),
     // Starts league season `n` from scratch (tools/check-determinism.mjs replays saved seasons).
     startSeason: (n) => {
       switchLeague(newSeason(boundedInt(n, 1, 9999, 1), league.archive || []));
@@ -16919,6 +17406,9 @@
       const res = await fetch("/api/save", { cache: "no-store" });
       if (!res.ok) return;
       const body = await res.json();
+      // The disk save may replace the real league: give it back first if the Preview
+      // tab parked it while this request was on its way.
+      exitPreview();
       diskSaveReached = true;
       const data = body && body.data && typeof body.data === "object" ? body.data : null;
       const localPlayed = leaguePlayedCount(league);

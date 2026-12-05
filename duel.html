@@ -298,6 +298,7 @@
                 <button type="button" class="seg-btn active" data-tab="roster">Matchup</button>
                 <button type="button" class="seg-btn" data-tab="custom">Custom</button>
                 <button type="button" class="seg-btn" data-tab="league">League</button>
+                <button type="button" class="seg-btn" data-tab="preview" title="Preview Lab: try new rulesets and a sandbox season without touching your league (nothing is saved)">🧪 Preview</button>
                 <button type="button" class="seg-btn" data-tab="history">History</button>
               </div>
               <button type="button" id="btnCloseReady" class="modal-close-btn" aria-label="Hide setup panel" title="Hide Setup (Esc)">×</button>
@@ -505,6 +506,58 @@
               <button type="button" id="btnLeagueReset" class="btn-secondary" title="File this season under Past Seasons and start the next one (new matchup order and seeds)">Season 2 ▶</button>
               <button type="button" id="btnLeagueRec" class="btn-secondary league-rec" title="Record this episode as a 9:16 Reels clip">● REC EPISODE</button>
               <button type="button" id="btnLeaguePlay" class="btn-primary">▶ PLAY EPISODE</button>
+            </div>
+          </div>
+
+          <!-- TAB: Preview Lab (sandbox for a coming season's features; nothing is saved) -->
+          <div id="introPreviewView" class="league-view preview-view hidden">
+            <div class="ready-body">
+              <h2>🧪 Preview Lab</h2>
+              <p class="predict-hint">Try a new season's features without starting it. Nothing here is saved: your league, stats and history stay as they are. Leaving this tab ends the preview.</p>
+
+              <fieldset class="custom-box pv-box">
+                <legend>Ruleset duel</legend>
+                <div class="field-split">
+                  <label class="field-row"><span>Ruleset</span><select id="pvRules"></select></label>
+                  <label class="field-row"><span>Arena</span><select id="pvSkin"><option value="classic">Classic</option><option value="s2" selected>S2 Nova Rift</option></select></label>
+                </div>
+                <div class="field-split">
+                  <label class="field-row"><span>P1</span><select id="pvP1"></select></label>
+                  <label class="field-row"><span>P2</span><select id="pvP2"></select></label>
+                </div>
+                <div class="pv-row">
+                  <label class="pv-check" title="Small PREVIEW tag at the top of the 9:16 video (sandbox scenes always have it)"><input id="pvTag" type="checkbox" checked /> PREVIEW tag on video</label>
+                  <button type="button" id="pvPairRandom" class="btn-secondary small-btn">🎲 Cores</button>
+                </div>
+                <div class="pv-actions">
+                  <button type="button" id="pvDuelPlay" class="btn-primary small-btn" title="Play this duel in the 9:16 Clip frame">▶ Play</button>
+                  <button type="button" id="pvDuelEnd" class="btn-secondary small-btn" title="Play and jump to 3 s before the KO (KO animation and result card)">⏭ Ending</button>
+                  <button type="button" id="pvDuelRec" class="btn-secondary small-btn league-rec" title="Record this duel as a 9:16 clip (file name starts with PREVIEW)">● REC</button>
+                </div>
+              </fieldset>
+
+              <fieldset class="custom-box pv-box">
+                <legend>Sandbox season</legend>
+                <label class="field-row"><span>Season</span><select id="pvSeason"></select></label>
+                <div class="field-split">
+                  <label class="field-row"><span id="pvChampLabel">Pretend S1 champion</span><select id="pvChamp"></select></label>
+                  <label class="field-row"><span id="pvLastLabel">Pretend S1 last place</span><select id="pvLast"></select></label>
+                </div>
+                <div class="pv-row">
+                  <span class="pv-note">A made-up past season, not your real one.</span>
+                  <button type="button" id="pvPickRandom" class="btn-secondary small-btn">🎲 Random</button>
+                </div>
+                <label class="field-row"><span>Scene</span><select id="pvScene"></select></label>
+                <div class="pv-actions">
+                  <button type="button" id="pvScenePlay" class="btn-primary small-btn" title="Play this sandbox episode in the 9:16 Clip frame">▶ Play</button>
+                  <button type="button" id="pvSceneEnd" class="btn-secondary small-btn" title="Play and jump to 3 s before the KO (result card and outro)">⏭ Ending</button>
+                  <button type="button" id="pvSceneRec" class="btn-secondary small-btn league-rec" title="Record this sandbox episode as a 9:16 clip (file name starts with PREVIEW)">● REC</button>
+                </div>
+              </fieldset>
+              <p id="pvStatus" class="pv-status">Preview off.</p>
+            </div>
+            <div class="modal-actions ready-footer">
+              <button type="button" id="pvExit" class="btn-secondary" disabled title="End the preview: your league and setup come back">✕ Exit Preview</button>
             </div>
           </div>
 
