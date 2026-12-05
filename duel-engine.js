@@ -1017,6 +1017,8 @@
   // Season 3 calls sit under the core they belong to (under its name tag): hit and skill
   // popups rise above the contact point, so the call does not pile onto them. Above the
   // core instead when the bottom wall, or the rival's body or name tag, is in the way.
+  const S3_LABEL_BELOW = 40; // px from the core's rim to the call: under its name tag
+  const S3_LABEL_ABOVE = 44; // or over the core, clear of the STAGGER stars
   function showS3Label(kind, f, text, color, dur, size) {
     if (HEADLESS) return;
     const x = clamp(f.x, WALL_PAD + 92, ARENA_SIZE - WALL_PAD - 92);
@@ -1033,14 +1035,14 @@
       }
       return false;
     };
-    const below = f.y + f.radius + 40;
-    const above = f.y - f.radius - 38;
+    const below = f.y + f.radius + S3_LABEL_BELOW;
+    const above = f.y - f.radius - S3_LABEL_ABOVE;
     let y = !blocked(below) ? below : !blocked(above) ? above : null;
     if (y === null) y = below <= ARENA_SIZE - WALL_PAD - 26 ? below : above;
-    showFxLabel(kind, text, color, x, y, dur, size);
+    showFxLabel(kind, text, color, x, y, dur, size, f);
   }
 
-  function showFxLabel(kind, text, color, x, y, dur, size = 25) {
+  function showFxLabel(kind, text, color, x, y, dur, size = 25, follow = null) {
     if (HEADLESS) return;
     const cur = coreFx.label;
     if (cur && cur.cutAt === null && (FX_LABEL_PRIO[cur.kind] || 1) > (FX_LABEL_PRIO[kind] || 1) && fxLabelAge(cur) < cur.dur * 0.6) return;
@@ -1058,6 +1060,9 @@
       at: animNow(),
       wait,
       cutAt: null,
+      // A Season 3 call rides with its core (same side of it) while the core drifts.
+      follow,
+      dy: follow ? y - follow.y : 0,
     };
   }
 
@@ -1493,6 +1498,14 @@
     }
     const age = fxLabelAge(L);
     if (age < 0) return; // waiting for a plaque to be read
+    if (L.follow && L.follow.alive) {
+      // Its side of the core flips (and stays flipped) when the core drifts to a wall.
+      const F = L.follow;
+      if (L.dy > 0 && F.y + L.dy > ARENA_SIZE - WALL_PAD - 26) L.dy = -(F.radius + S3_LABEL_ABOVE);
+      else if (L.dy < 0 && F.y + L.dy < WALL_PAD + 30) L.dy = F.radius + S3_LABEL_BELOW;
+      L.x = clamp(F.x, WALL_PAD + 92, ARENA_SIZE - WALL_PAD - 92);
+      L.y = clamp(F.y + L.dy, WALL_PAD + 30, ARENA_SIZE - WALL_PAD - 26);
+    }
     // The tease goes as soon as it is answered (a hit broke the streak, or the flash fired)
     // or the cores drift apart.
     if (L.kind === "bf" && !followPair(L) && L.cutAt === null) L.cutAt = age;
@@ -2251,8 +2264,10 @@
     const sc = lerp(1.18, 1.0, easeOutCubic(enter));
     const slideX = (1 - easeOutCubic(enter)) * -18;
     const accent = b.color || "#38bdf8";
+    // A "PHASE N!" / clash / secret banner covers the top of the arena: keep below it.
+    const by = state.duelAlertTimer > 0 || state.secretBanner ? Math.max(b.y, WALL_PAD + 60) : b.y;
     g.save();
-    g.translate(b.x + slideX, b.y);
+    g.translate(b.x + slideX, by);
     g.rotate(b.rot);
     g.scale(sc, sc);
     g.globalAlpha = fade * clamp(enter * 2.2, 0, 1);
