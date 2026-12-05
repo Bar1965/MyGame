@@ -2340,6 +2340,66 @@ body:not(.dark-theme) .league-patch-info {
   gap: 6px;
 }
 
+/* Preview Lab tab: ruleset duels and a sandbox season (never saved). */
+.pv-box {
+  margin: 0 0 10px;
+}
+
+.pv-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.pv-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.pv-check input {
+  accent-color: #f59e0b;
+}
+
+.pv-note {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.pv-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.pv-status {
+  margin: 2px 0 4px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--muted);
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+}
+
+.pv-status.is-on {
+  color: #fbbf24;
+  background: rgba(245, 158, 11, 0.1);
+  border-color: rgba(245, 158, 11, 0.55);
+}
+
+body:not(.dark-theme) .pv-status.is-on {
+  color: #b45309;
+}
+
 /* Battle Royale Bar & Multi-Fighter Scoreboard Scalability */
 .royale-bar {
   display: flex;
