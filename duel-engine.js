@@ -102,7 +102,9 @@
     // wall-bounce skills, wall step, cracked stagger, earned counter), tuned with
     // off-screen duels of the league cores. Deflect costs AETHER most of all (its orbs meet
     // the rival's blade head-on), so its Reverse Pulse comes one block sooner; the closing
-    // wall and wall-fired Novas favour AEGIS, so its blade hits a little lighter.
+    // wall and wall-fired Novas favour AEGIS, so its blade hits a little lighter. CRIMSON's
+    // blade hits a little lighter too and its wall Cleave takes 10 bounces; SOLAR's Thermal
+    // Release recharges in 3 s instead of 4.
     // No patch notes yet, so the Patch Notes video keeps showing Season 2's.
     {
       id: 3,
@@ -119,32 +121,39 @@
           skillDesc: "Heavy non-reversing core. After blocking 38 DMG: erupts Bastion Nova + heals 12% HP (max 2x/phase). Every 10 wall bounces: a half-power Nova.",
         },
         crimson: {
-          skillDesc: "Every 3 hits (even blocked): slashes Cross Cleave & permanently gains +8% Barrier Pierce (max 64%). Every 8 wall bounces: a half-power Cleave.",
+          damage: 14,
+          skillDesc: "Every 3 hits (even blocked): slashes Cross Cleave & permanently gains +8% Barrier Pierce (max 64%). Every 10 wall bounces: a half-power Cleave.",
+        },
+        solar: {
+          skillShort: "6 Heat: Flares + Plasma Beam (3s CD)",
+          skillDesc: "Every 6 hits, parries or body clashes: fires ricochet Solar Flares & sweeps a Heavy Plasma Beam (recharges for 3s after firing).",
         },
       },
       tune: {
         ults: true,
-        // Meter: about one ultimate per core every ~25 s, the first ~22 s after FIGHT.
-        // A Phase Break taken fills a big chunk, so the core that is behind often answers
-        // with its ultimate (a comeback the viewer can see coming on the ULT gauge).
-        ultFill: { start: 30, dealt: 0.1, taken: 0.07, parry: 1.0, phaseBreak: 45 },
+        // Meter: about 1.6 ultimates per core a match, the first ~21 s after FIGHT (AEGIS's
+        // ~28 s). A Phase Break taken fills a big chunk, so the core that is behind often
+        // answers with its ultimate (a comeback the viewer can see coming on the ULT gauge).
+        ultFill: { start: 30, dealt: 0.085, taken: 0.06, parry: 1.0, phaseBreak: 45 },
         // ULT_DEFS give every ultimate the same expected damage; these two are the balance
         // levers. AETHER usually leads at clash time and loses most comeback clashes, so its
         // ultimate comes sooner and hits harder; AEGIS's rush is the hardest to punish.
-        ultRate: { aether: 1.3, crimson: 1.1, tempest: 0.9, aegis: 0.85 },
+        ultRate: { aether: 1.3, crimson: 1.1, tempest: 0.9, aegis: 0.8 },
         ultPower: { aether: 1.35, crimson: 1.2, tempest: 0.9, aegis: 0.8 },
         ultEvade: 900,
         // Clash: tension fills at ~0.38x (about 3 clashes a match instead of ~6), and the
-        // push follows the HP race (the core behind wins ~3 in 4) plus Crit Overdrive.
+        // push follows the HP race (the core behind wins about 2 in 3) plus Crit Overdrive
+        // and a little luck, so a clash is a likely comeback, not a sure one.
         clashV3: true,
-        clashBehindW: 1.4,
-        clashLuck: 0.2,
+        clashBehindW: 1.1,
+        clashLuck: 0.25,
         tensionPassiveMul: 0.38,
         tensionContactMul: 0.38,
         // Mid-fight mechanics (deflect, wall-bounce skills, wall step, stagger, counter).
         deflect: true, deflectCooldown: 3, deflectDamage: 0.6,
-        wallSkillAegis: 10, wallSkillCrimson: 8, wallSkillPower: 0.5,
-        wallStep: 12, crackStagger: true, earnedCounter: true, counterDamage: 16,
+        wallSkillAegis: 10, wallSkillCrimson: 10, wallSkillPower: 0.5,
+        wallStep: 12, crackStagger: true, earnedCounter: true, counterDamage: 20,
+        thermalReleaseCooldown: 3,
       },
     },
   ];
@@ -5853,7 +5862,8 @@
   // caster lands on the aim point).
   // dmg is per hit (before TUNE.ultPower); hold = s the caster stays rooted after the
   // wind-up; range = distance it waits for before starting; dur = s the resolution lasts;
-  // pull (well, cyclone) = px/s the target is dragged toward the centre.
+  // pull (well, cyclone) = px/s the target is dragged toward the centre; launch (charge) =
+  // px/s the rammed target flies off at.
   // The numbers give every core about the same expected damage per ultimate once misses
   // are counted (measured over random seeds): a big single hit that is easier to dodge
   // and a spread of small hits that rarely all land come out even.
@@ -5863,7 +5873,7 @@
     tempest: { name: "GALE CYCLONE", shape: "cyclone", dmg: 7, pierce: 0.4, range: 460, dur: 0.85, hold: 0.1, r: 64, speed: 560, tick: 0.1, pull: 240, pullR: 90 },
     abyss: { name: "VOID COLLAPSE", shape: "well", dmg: 25, pierce: 0.5, range: 9999, dur: 0.45, hold: 0.1, r: 150, core: 116, pull: 300, drag: 6 },
     solar: { name: "SUNCHAIN", shape: "chain", dmg: 20, pierce: 0.4, range: 420, dur: 0.5, hold: 0.36, r: 56, step: 82, count: 5, gap: 0.08, start: 72 },
-    aegis: { name: "BULWARK RUSH", shape: "charge", dmg: 28, pierce: 0.35, range: 380, dur: 0.45, hold: 0.42, speed: 950, reach: 22, shield: 20, turn: 1.8 },
+    aegis: { name: "BULWARK RUSH", shape: "charge", dmg: 28, pierce: 0.35, range: 380, dur: 0.45, hold: 0.42, speed: 950, reach: 22, shield: 20, turn: 1.8, launch: 480 },
     wildcard: { name: "ALL IN", shape: "rain", dmg: 20, pierce: 0.5, range: 9999, dur: 0.62, hold: 0.1, r: 95, cardR: 42, spread: 0.7 },
     zenith: { name: "APEX DIVE", shape: "dive", dmg: 25, pierce: 0.5, range: 420, dur: 0.32, hold: 0.32, r: 72 },
   };
@@ -6128,9 +6138,9 @@
         f.vy *= 0.2;
         applyUltHit(u, d.dmg, t.x, t.y, Math.cos(u.ang), Math.sin(u.ang));
         if (t.alive && !state.koPending) {
-          // Rammed: launched along the charge, hard enough for a wall slam.
-          t.vx = Math.cos(u.ang) * 620;
-          t.vy = Math.sin(u.ang) * 620;
+          // Rammed: launched along the charge at d.launch px/s (a wall slam when a wall is near).
+          t.vx = Math.cos(u.ang) * d.launch;
+          t.vy = Math.sin(u.ang) * d.launch;
           t.knockedTimer = Math.max(t.knockedTimer, 0.45);
         }
       }
