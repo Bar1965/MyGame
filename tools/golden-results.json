@@ -1,7 +1,415 @@
 {
  "duels": {
-  "rules": 2,
-  "cases": {
+  "1": {
+   "duel-0v1": {
+    "w": 0,
+    "t": "63.6417",
+    "hp": [
+     93.695,
+     0
+    ],
+    "ph": [
+     1,
+     1
+    ],
+    "alive": [
+     true,
+     false
+    ],
+    "fin": "clash"
+   },
+   "duel-0v2": {
+    "w": 1,
+    "t": "61.5333",
+    "hp": [
+     0,
+     172.682
+    ],
+    "ph": [
+     1,
+     1
+    ],
+    "alive": [
+     false,
+     true
+    ],
+    "fin": "overdrive"
+   },
+   "duel-0v3": {
+    "w": 1,
+    "t": "59.7167",
+    "hp": [
+     0,
+     160.965
+    ],
+    "ph": [
+     1,
+     1
+    ],
+    "alive": [
+     false,
+     true
+    ],
+    "fin": "melee"
+   },
+   "duel-0v4": {
+    "w": 0,
+    "t": "56.6833",
+    "hp": [
+     210,
+     0
+    ],
+    "ph": [
+     1,
+     1
+    ],
+    "alive": [
+     true,
+     false
+    ],
+    "fin": "clash"
+   },
+   "duel-0v5": {
+    "w": 1,
+    "t": "65.4083",
+    "hp": [
+     0,
+     190.389
+    ],
+    "ph": [
+     1,
+     1
+    ],
+    "alive": [
+     false,
+     true
+    ],
+    "fin": "melee"
+   },
+   "duel-1v2": {
+    "w": 1,
+    "t": "55.4583",
+    "hp": [
+     0,
+     179.668
+    ],
+    "ph": [
+     1,
+     1
+    ],
+    "alive": [
+     false,
+     true
+    ],
+    "fin": "clash"
+   },
+   "duel-1v3": {
+    "w": 1,
+    "t": "50.4500",
+    "hp": [
+     0,
+     104.76
+    ],
+    "ph": [
+     1,
+     1
+    ],
+    "alive": [
+     false,
+     true
+    ],
+    "fin": "clash"
+   },
+   "duel-1v4": {
+    "w": 0,
+    "t": "43.2500",
+    "hp": [
+     195.64,
+     0
+    ],
+    "ph": [
+     1,
+     1
+    ],
+    "alive": [
+     true,
+     false
+    ],
+    "fin": "wall"
+   },
+   "duel-1v5": {
+    "w": 1,
+    "t": "64.8000",
+    "hp": [
+     0,
+     44.851
+    ],
+    "ph": [
+     1,
+     1
+    ],
+    "alive": [
+     false,
+     true
+    ],
+    "fin": "wall"
+   },
+   "duel-2v3": {
+    "w": 0,
+    "t": "58.4667",
+    "hp": [
+     57.633,
+     0
+    ],
+    "ph": [
+     1,
+     1
+    ],
+    "alive": [
+     true,
+     false
+    ],
+    "fin": "clash"
+   },
+   "duel-2v4": {
+    "w": 1,
+    "t": "43.9083",
+    "hp": [
+     0,
+     186.8
+    ],
+    "ph": [
+     1,
+     1
+    ],
+    "alive": [
+     false,
+     true
+    ],
+    "fin": "melee"
+   },
+   "duel-2v5": {
+    "w": 0,
+    "t": "59.0667",
+    "hp": [
+     191.777,
+     0
+    ],
+    "ph": [
+     1,
+     1
+    ],
+    "alive": [
+     true,
+     false
+    ],
+    "fin": "overdrive"
+   },
+   "duel-3v4": {
+    "w": 0,
+    "t": "51.9500",
+    "hp": [
+     24.823,
+     0
+    ],
+    "ph": [
+     1,
+     1
+    ],
+    "alive": [
+     true,
+     false
+    ],
+    "fin": "clash"
+   },
+   "duel-3v5": {
+    "w": 1,
+    "t": "50.1333",
+    "hp": [
+     0,
+     137.674
+    ],
+    "ph": [
+     1,
+     1
+    ],
+    "alive": [
+     false,
+     true
+    ],
+    "fin": "melee"
+   },
+   "duel-4v5": {
+    "w": 1,
+    "t": "60.9333",
+    "hp": [
+     0,
+     116.533
+    ],
+    "ph": [
+     1,
+     1
+    ],
+    "alive": [
+     false,
+     true
+    ],
+    "fin": "clash"
+   },
+   "duel-pinball": {
+    "w": 1,
+    "t": "51.6250",
+    "hp": [
+     0,
+     60.123
+    ],
+    "ph": [
+     1,
+     1
+    ],
+    "alive": [
+     false,
+     true
+    ],
+    "fin": "beam"
+   },
+   "duel-core": {
+    "w": 1,
+    "t": "48.9167",
+    "hp": [
+     0,
+     157.274
+    ],
+    "ph": [
+     1,
+     1
+    ],
+    "alive": [
+     false,
+     true
+    ],
+    "fin": "clash"
+   },
+   "duel-no-mods": {
+    "w": 1,
+    "t": "59.3000",
+    "hp": [
+     0,
+     210
+    ],
+    "ph": [
+     1,
+     1
+    ],
+    "alive": [
+     false,
+     true
+    ],
+    "fin": "melee"
+   },
+   "boss": {
+    "w": 0,
+    "t": "55.1750",
+    "hp": [
+     160,
+     0
+    ],
+    "ph": [
+     2,
+     1
+    ],
+    "alive": [
+     true,
+     false
+    ],
+    "fin": "clash"
+   },
+   "hyper": {
+    "w": 1,
+    "t": "61.1417",
+    "hp": [
+     0,
+     47.817
+    ],
+    "ph": [
+     1,
+     1
+    ],
+    "alive": [
+     false,
+     true
+    ],
+    "fin": "clash"
+   },
+   "royale-6": {
+    "w": 5,
+    "t": "40.4833",
+    "hp": [
+     0,
+     0,
+     0,
+     0,
+     0,
+     2.877
+    ],
+    "ph": [
+     1,
+     1,
+     1,
+     1,
+     1,
+     1
+    ],
+    "alive": [
+     false,
+     false,
+     false,
+     false,
+     false,
+     true
+    ],
+    "fin": "overdrive"
+   },
+   "royale-9": {
+    "w": 7,
+    "t": "27.9083",
+    "hp": [
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0.34,
+     0
+    ],
+    "ph": [
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1
+    ],
+    "alive": [
+     false,
+     false,
+     false,
+     false,
+     false,
+     false,
+     false,
+     true,
+     false
+    ],
+    "fin": "melee"
+   }
+  },
+  "2": {
    "duel-0v1": {
     "w": 0,
     "t": "60.8833",
@@ -406,6 +814,57 @@
      false,
      false,
      false
+    ],
+    "fin": "melee"
+   },
+   "duel-7v0": {
+    "w": 0,
+    "t": "60.4833",
+    "hp": [
+     16,
+     0
+    ],
+    "ph": [
+     1,
+     1
+    ],
+    "alive": [
+     true,
+     false
+    ],
+    "fin": "clash"
+   },
+   "duel-1v7": {
+    "w": 1,
+    "t": "52.5583",
+    "hp": [
+     0,
+     192.459
+    ],
+    "ph": [
+     1,
+     1
+    ],
+    "alive": [
+     false,
+     true
+    ],
+    "fin": "wall"
+   },
+   "duel-7v4": {
+    "w": 1,
+    "t": "58.7917",
+    "hp": [
+     0,
+     28.89
+    ],
+    "ph": [
+     1,
+     1
+    ],
+    "alive": [
+     false,
+     true
     ],
     "fin": "melee"
    }

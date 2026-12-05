@@ -66,6 +66,9 @@
       // big, a title and one line. Presentation only; it never changes a match.
       teaser: { core: "wildcard", title: "NEW CHALLENGER", line: "EPISODE 1 • RELEGATION MATCH" },
     },
+    // Season 3 patch: mechanics for the middle of a fight, each behind its own TUNE flag.
+    // No patch notes yet, so the Patch Notes video keeps showing Season 2's.
+    { id: 3, fromSeason: 3, name: "S3 Patch", kits: {}, tune: {} },
   ];
   const LATEST_RULES = RULESETS[RULESETS.length - 1].id;
   // The league is the six launch cores; a core added later (ZENITH concept) plays every
@@ -10737,9 +10740,9 @@
 
   // ---------------------------------------------------------------------------
   // PATCH NOTES (9:16)
-  // A ~12 s piece in the Reels frame announcing the newest balance patch: a header
-  // slam, one row per `notes` entry of the newest ruleset (core art, the change, a
-  // BUFF / NERF tag), then the ruleset's optional `teaser` (a core drawn big). It is
+  // A ~12 s piece in the Reels frame announcing the next season's balance patch (see
+  // patchNotesRules): a header slam, one row per `notes` entry of that ruleset (core art,
+  // the change, a BUFF / NERF tag), then its optional `teaser` (a core drawn big). It is
   // built from RULESETS data only, so the next patch reuses it as is.
   // Pure presentation on wall-clock time: while it plays the match loop is held (no
   // ticks, no seeded RNG, nothing in `state` changes) and renderReel draws this
@@ -10778,10 +10781,17 @@
   patchBigCanvas.width = 560;
   patchBigCanvas.height = 560;
 
-  // The newest ruleset, when it lists patch notes (the League tab shows the buttons then).
+  // The patch the next league season starts on: the ruleset of the season after the
+  // current one, or, while that ruleset has no notes yet, the newest earlier one that has
+  // (a patch still in the works never shows up half-written). Null when none has notes;
+  // the League tab shows the Patch Notes buttons otherwise.
   function patchNotesRules() {
-    const rs = RULESETS[RULESETS.length - 1];
-    return rs && Array.isArray(rs.notes) && rs.notes.some((n) => Array.isArray(n) && n.length >= 4) ? rs : null;
+    const hasNotes = (rs) => Array.isArray(rs.notes) && rs.notes.some((n) => Array.isArray(n) && n.length >= 4);
+    const next = rulesForSeason((league && league.season ? league.season : 1) + 1);
+    for (let i = RULESETS.length - 1; i >= 0; i--) {
+      if (RULESETS[i].id <= next && hasNotes(RULESETS[i])) return RULESETS[i];
+    }
+    return null;
   }
 
   function patchNotesFileBase(rs) {
@@ -13113,10 +13123,12 @@
   }
 
   // The ruleset of the match being set up: a league episode plays on its season's
-  // ruleset, everything else on the newest one.
+  // ruleset, everything else on the newest one (or on the one AC_DEBUG.forceRules picked,
+  // so tools/check-determinism.mjs can replay the saved duels of every ruleset).
+  let forcedRules = null;
   function activeRulesId() {
     if (state.mode === "league" && state.leagueEp !== null && league) return league.rules || 1;
-    return LATEST_RULES;
+    return forcedRules || LATEST_RULES;
   }
 
   function loadLeague() {
@@ -13383,7 +13395,7 @@
       ui.btnLeagueRec.textContent = next ? `● REC ${leagueStageLabel(next)}` : "● REC";
     }
     if (ui.leaguePatchBar) {
-      // Shown while the newest ruleset has patch notes (the next patch reuses it).
+      // Shown while the next season's patch (or an earlier one) has notes.
       const prs = patchNotesRules();
       ui.leaguePatchBar.classList.toggle("hidden", !prs);
       if (prs && ui.leaguePatchInfo) {
@@ -13510,7 +13522,14 @@
     // Episode stories of the current season ({ kind, hook, line, prompt } per episode).
     stories: () => (league ? leagueStories(league).map((x) => ({ ...x })) : null),
     // Rulesets: the newest id, the one the current setup plays on, and the list.
-    rules: () => ({ latest: LATEST_RULES, active: activeRulesId(), applied: appliedRules, list: RULESETS.map((r) => ({ id: r.id, fromSeason: r.fromSeason, name: r.name })) }),
+    rules: () => ({ latest: LATEST_RULES, active: activeRulesId(), applied: appliedRules, forced: forcedRules, list: RULESETS.map((r) => ({ id: r.id, fromSeason: r.fromSeason, name: r.name })) }),
+    // Plays every non-league setup on ruleset `id` until called with null (determinism
+    // check and pacing tools). League episodes keep their season's ruleset. Returns the
+    // ruleset the current setup now uses.
+    forceRules: (id) => {
+      forcedRules = knownRules(id) ? id : null;
+      return activeRulesId();
+    },
     // Starts league season `n` from scratch (tools/check-determinism.mjs replays saved seasons).
     startSeason: (n) => {
       switchLeague(newSeason(boundedInt(n, 1, 9999, 1), league.archive || []));

@@ -6,17 +6,29 @@
 // Reels frame, auto tempo, recording) must never change a result. This script opens
 // duel.html in headless Chrome/Edge and checks three things:
 //
-//   1. Off-screen duels (several modes and maps) still give the saved results for the
-//      current ruleset (tools/golden-results.json).
+//   1. Off-screen duels (several modes and maps) still give the saved results, for every
+//      ruleset (balance patch) the game knows: each ruleset keeps its own saved results in
+//      tools/golden-results.json (`duels: { "<ruleset id>": { "<case id>": result } }`),
+//      and the page plays the cases on that ruleset through AC_DEBUG.forceRules.
 //   2. Live matches with ragged frame times, Clip mode, auto tempo and full drawing every
-//      frame end exactly like the off-screen run, and drawing never consumes the match RNG.
+//      frame end exactly like the off-screen run, and drawing never consumes the match RNG
+//      (all live cases on the newest ruleset, one on each older ruleset from 2 on).
 //   3. Every saved league season replays to the same table, playoffs and champion.
 //
 // Usage:
-//   node tools/check-determinism.mjs            check against the saved results
-//   node tools/check-determinism.mjs --update   save results for a NEW ruleset (balance
-//                                               patch) and for league seasons not saved yet
-// Saved league seasons are never overwritten: a season that stops replaying is a bug.
+//   node tools/check-determinism.mjs                check every ruleset against its results
+//   node tools/check-determinism.mjs --rules=2,3    check only these rulesets' duels (the
+//                                                   league seasons are always checked)
+//   node tools/check-determinism.mjs --update       save results for a ruleset that has none
+//                                                   yet (a NEW patch), new duel cases, and
+//                                                   league seasons not saved yet
+//   node tools/check-determinism.mjs --update --redo=3
+//                                                   re-save the NEWEST ruleset's duels while
+//                                                   that patch is still being tuned (refused
+//                                                   for older rulesets)
+// Saved results of a released ruleset and saved league seasons are never overwritten: one
+// that stops replaying is a bug. Files saved before per-ruleset results (`duels: { rules,
+// cases }`) are converted on the next run, keeping their results as they are.
 // Needs Node 22+ and Chrome or Edge (set CHROME_PATH to use another browser).
 
 import http from "node:http";
@@ -30,6 +42,12 @@ import { setTimeout as sleep } from "node:timers/promises";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const GOLDEN = path.join(ROOT, "tools", "golden-results.json");
 const UPDATE = process.argv.includes("--update");
+const argList = (name) => {
+  const a = process.argv.find((x) => x.startsWith(`--${name}=`));
+  return a ? a.slice(name.length + 3).split(",").map(Number).filter((n) => Number.isInteger(n) && n > 0) : null;
+};
+const ONLY_RULES = argList("rules");
+const REDO = argList("redo") || [];
 
 const MIME = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
@@ -139,7 +157,8 @@ async function launchBrowser(exe, profile) {
   return { evaluate, nav, close, errors };
 }
 
-// Off-screen cases: every round-robin pair once, plus the other modes and maps.
+// Off-screen cases: every round-robin pair once, plus the other modes and maps. A case
+// with `minRules` only runs on that ruleset and later ones (WILDCARD joined in Season 2).
 const PAIRS = [];
 for (let a = 0; a < 6; a++) for (let b = a + 1; b < 6; b++) PAIRS.push([a, b]);
 const CASES = [
@@ -151,8 +170,13 @@ const CASES = [
   { id: "hyper", mode: "hyper", map: "sanctum", p: [4, 0], seed: 856789 },
   { id: "royale-6", mode: "royale", map: "sanctum", royale: 6, seed: 967890 },
   { id: "royale-9", mode: "royale", map: "sanctum", royale: 9, seed: 178901 },
+  { id: "duel-7v0", mode: "standard", map: "sanctum", p: [7, 0], seed: 281923, minRules: 2 },
+  { id: "duel-1v7", mode: "standard", map: "sanctum", p: [1, 7], seed: 392034, minRules: 2 },
+  { id: "duel-7v4", mode: "standard", map: "sanctum", p: [7, 4], seed: 503145, minRules: 2 },
 ];
-// Live cases: ragged frames, Clip mode + auto tempo, drawing every frame.
+const casesFor = (rules) => CASES.filter((c) => !c.minRules || rules >= c.minRules);
+// Live cases: ragged frames, Clip mode + auto tempo, drawing every frame. All of them run
+// on the newest ruleset, the first one on every older ruleset from 2 on.
 const LIVE = ["duel-2v5", "duel-0v3", "royale-6"];
 
 const PAGE_HELPERS = `(() => {
@@ -223,49 +247,74 @@ async function main() {
   const failures = [];
   const notes = [];
   let changed = false;
+  const summary = { sims: {}, liveRuns: 0 };
   try {
     await b.nav(base);
     await b.evaluate(`localStorage.clear(); true`);
     await b.nav(base);
     await b.evaluate(PAGE_HELPERS);
-    const rules = await b.evaluate(`AC_DEBUG.rules ? AC_DEBUG.rules().latest : 1`);
+    const info = await b.evaluate(`AC_DEBUG.rules ? AC_DEBUG.rules() : { latest: 1, list: [{ id: 1 }] }`);
+    const latest = info.latest;
+    const canForce = await b.evaluate(`typeof AC_DEBUG.forceRules === "function"`);
+    // Saved before per-ruleset results: { rules, cases } becomes { [rules]: cases }.
+    if (golden.duels && Number.isInteger(golden.duels.rules) && golden.duels.cases) {
+      golden.duels = { [golden.duels.rules]: golden.duels.cases };
+      changed = true;
+      notes.push(`Converted the saved duel results to per-ruleset results (ruleset ${Object.keys(golden.duels)[0]}, unchanged).`);
+    }
+    golden.duels = golden.duels || {};
+    let rulesToCheck = canForce ? info.list.map((r) => r.id) : [latest];
+    if (!canForce) notes.push("AC_DEBUG.forceRules is missing: only the newest ruleset was checked.");
+    if (ONLY_RULES) rulesToCheck = rulesToCheck.filter((r) => ONLY_RULES.includes(r));
+    for (const r of REDO) {
+      if (r !== latest) failures.push(`--redo=${r} refused: only the newest ruleset (${latest}) may be re-saved; ruleset ${r} is released.`);
+      else if (!UPDATE) failures.push(`--redo=${r} needs --update.`);
+    }
 
-    // 1) Off-screen duels for the current ruleset.
-    const sims = {};
-    for (const c of CASES) sims[c.id] = await b.evaluate(`__sim(${JSON.stringify(c)})`);
-    const g = golden.duels;
-    if (!g || g.rules !== rules) {
-      if (UPDATE) {
-        golden.duels = { rules, cases: sims };
-        changed = true;
-        notes.push(`Saved ${CASES.length} duel results for ruleset ${rules}.`);
-      } else if (!g) {
-        failures.push(`No saved duel results yet. Run with --update once to create ${path.relative(ROOT, GOLDEN)}.`);
-      } else {
-        failures.push(`Saved duel results are for ruleset ${g.rules}, the game is on ruleset ${rules}. If that patch is intended, run with --update.`);
+    // 1) Off-screen duels, ruleset by ruleset.
+    for (const rules of rulesToCheck) {
+      if (canForce) await b.evaluate(`AC_DEBUG.forceRules(${rules})`);
+      const cases = casesFor(rules);
+      const res = (summary.sims[rules] = {});
+      for (const c of cases) res[c.id] = await b.evaluate(`__sim(${JSON.stringify(c)})`);
+      const g = golden.duels[rules];
+      if (!g || (UPDATE && REDO.includes(rules) && rules === latest)) {
+        if (UPDATE) {
+          golden.duels[rules] = res;
+          changed = true;
+          notes.push(`Saved ${cases.length} duel results for ruleset ${rules}.`);
+        } else {
+          failures.push(`No saved duel results for ruleset ${rules}. If that patch is intended, run with --update once to save them.`);
+        }
+        continue;
       }
-    } else {
-      for (const c of CASES) {
-        if (!g.cases[c.id]) { notes.push(`${c.id}: new case, not in the saved results (run --update to add it).`); continue; }
-        if (!same(g.cases[c.id], sims[c.id])) failures.push(`${c.id} (seed ${c.seed}) changed: saved ${fmt(g.cases[c.id])} -> now ${fmt(sims[c.id])}`);
+      for (const c of cases) {
+        if (!g[c.id]) { if (!UPDATE) notes.push(`ruleset ${rules} ${c.id}: new case, not in the saved results (run --update to add it).`); continue; }
+        if (!same(g[c.id], res[c.id])) failures.push(`ruleset ${rules} ${c.id} (seed ${c.seed}) changed: saved ${fmt(g[c.id])} -> now ${fmt(res[c.id])}`);
       }
       if (UPDATE) {
-        const added = CASES.filter((c) => !g.cases[c.id]);
-        for (const c of added) g.cases[c.id] = sims[c.id];
-        if (added.length) { changed = true; notes.push(`Added ${added.length} new duel case(s).`); }
+        const added = cases.filter((c) => !g[c.id]);
+        for (const c of added) g[c.id] = res[c.id];
+        if (added.length) { changed = true; notes.push(`Added ${added.length} new duel case(s) to ruleset ${rules}.`); }
       }
     }
 
     // 2) Live driver == off-screen, and drawing never touches the match RNG.
-    for (const id of LIVE) {
-      const c = CASES.find((x) => x.id === id);
-      const live = await b.evaluate(`__live(${JSON.stringify(c)})`);
-      const ref = sims[id];
-      const want = { t: ref.t, hp: ref.hp, ph: ref.ph, alive: ref.alive, fin: ref.fin };
-      if (!same(want, live.snap)) failures.push(`${id}: the live match ended differently from the off-screen run: ${fmt(want)} vs ${fmt(live.snap)}`);
-      if (!live.canDraw) notes.push("AC_DEBUG.drawFrame is missing: drawing was not checked.");
-      else if (live.rngInDraw > 0) failures.push(`${id}: drawing used the match RNG on ${live.rngInDraw} frame(s). Visual randomness must use Math.random.`);
+    for (const rules of rulesToCheck) {
+      if (rules < 2 && rules !== latest) continue; // ruleset 1 plays live in the league check below
+      for (const id of rules === latest ? LIVE : LIVE.slice(0, 1)) {
+        const c = CASES.find((x) => x.id === id);
+        if (canForce) await b.evaluate(`AC_DEBUG.forceRules(${rules})`);
+        const live = await b.evaluate(`__live(${JSON.stringify(c)})`);
+        summary.liveRuns += 1;
+        const ref = summary.sims[rules][id];
+        const want = { t: ref.t, hp: ref.hp, ph: ref.ph, alive: ref.alive, fin: ref.fin };
+        if (!same(want, live.snap)) failures.push(`ruleset ${rules} ${id}: the live match ended differently from the off-screen run: ${fmt(want)} vs ${fmt(live.snap)}`);
+        if (!live.canDraw) notes.push("AC_DEBUG.drawFrame is missing: drawing was not checked.");
+        else if (live.rngInDraw > 0) failures.push(`ruleset ${rules} ${id}: drawing used the match RNG on ${live.rngInDraw} frame(s). Visual randomness must use Math.random.`);
+      }
     }
+    if (canForce) await b.evaluate(`AC_DEBUG.forceRules(null)`);
 
     // 3) League seasons replay the same table and champion.
     const seasons = Object.keys(golden.league).map(Number).filter((n) => n > 0);
@@ -318,7 +367,8 @@ async function main() {
     for (const f of failures) console.log(" - " + f);
     process.exit(1);
   }
-  console.log(`\nOK: ${CASES.length} off-screen duels, ${LIVE.length} live matches with drawing, league season(s) ${Object.keys(golden.league).join(", ") || "1"} replay identically.`);
+  const duelCount = Object.values(summary.sims).reduce((n, x) => n + Object.keys(x).length, 0);
+  console.log(`\nOK: ${duelCount} off-screen duels on ruleset(s) ${Object.keys(summary.sims).join(", ")}, ${summary.liveRuns} live matches with drawing, league season(s) ${Object.keys(golden.league).join(", ") || "1"} replay identically.`);
 }
 
 main().catch((err) => {
