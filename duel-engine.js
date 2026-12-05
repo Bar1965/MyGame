@@ -790,6 +790,526 @@
     g.restore();
   }
 
+  // --- Effect tiers outside the Blade Storm Clash (presentation only) ---
+  // Three weights instead of ~150 equal ones a match: T1 hits and parries stay small and
+  // short, T2 (skills, crits, the end of a parry streak) gets a medium freeze and flash,
+  // and only T3 (Guard Break, Phase Break, KO) gets camera zoom punches, cinema bars,
+  // drama slow motion and a long freeze, so the biggest moments read as the peaks.
+  // Hitstop only delays fixed ticks in the live driver (no tick runs while
+  // state.hitStop > 0) and the off-screen simulation never reads it, so none of these
+  // sizes can change a result.
+  const HITSTOP = {
+    hit: 0.018, // T1: a melee hit
+    proj: 0.012, // T1: a projectile hit
+    parry: [0.016, 0.03, 0.04], // T1 rising to T2 with the parry streak (1, 2, 3+)
+    headOn: 0.03,
+    crit: 0.045, // T2
+    comboBreaker: 0.045,
+    blackFlash: 0.05,
+    overdrive: 0.045,
+    phaseBreak: 0.11, // T3
+    miracle: 0.11,
+  };
+
+  // Indicators and cues drawn on and around each core. One indicator layer per core, the
+  // most important one only: the red KO lock-on (drawLethalLock) > GUARD BROKEN > CLASH
+  // READY > SKILL READY > clash charging. Beside it, event cues that replace generic
+  // popups ("BLOCK N" becomes a shield flash, "+N HP" a heal glow), the BLACK FLASH? tease
+  // and CLOSE CALL. Render only like reelFx: written from the simulation only outside
+  // HEADLESS, Math.random and the render clock only, never read back by the match.
+  const GUARD_BROKEN_SEC = 0.45; // the knocked window a Guard Break gives its loser
+  // band: how near (px past the rival's hit radius, which is body + 7) a blade pass must come
+  // to be tracked; gap: the pass that gets the CLOSE CALL treatment; grace: how long after the
+  // pass a hit or parry still cancels it. Clean passes are rarer than the raw 14 px count
+  // suggests (most of those are a blade closing in a tick before it lands): measured on
+  // 20 live league-condition duels, dash passes within 22 px come ~1 a match.
+  const CLOSE_CALL = { band: 24, gap: 22, maxPerMatch: 3, spacing: 8, grace: 0.15, from: 4 };
+  const coreFx = {
+    slots: [],
+    gbClash: 0, // state.clashes of the last Guard Break noticed
+    gbSlot: -1, // the core that lost it
+    gbAt: -1e9, // sim time of that Guard Break
+    label: null, // the one transient label: { kind, text, color, x, y, at, dur }
+    close: { shown: 0, lastAt: -1e9, track: [null, null], parries: 0, clashes: 0, hitCd: [0, 0], contactAt: [-1e9, -1e9], near: 0, cands: 0, gaps: [] },
+  };
+
+  function resetCoreFx() {
+    coreFx.slots.length = 0;
+    coreFx.gbClash = 0;
+    coreFx.gbSlot = -1;
+    coreFx.gbAt = -1e9;
+    coreFx.label = null;
+    const cc = coreFx.close;
+    cc.shown = 0;
+    cc.lastAt = -1e9;
+    cc.track[0] = null;
+    cc.track[1] = null;
+    cc.parries = 0;
+    cc.clashes = 0;
+    cc.hitCd[0] = 0;
+    cc.hitCd[1] = 0;
+    cc.contactAt[0] = -1e9;
+    cc.contactAt[1] = -1e9;
+    cc.near = 0;
+    cc.cands = 0;
+    cc.gaps.length = 0;
+  }
+
+  function slotFx(f) {
+    if (!coreFx.slots[f.slot]) coreFx.slots[f.slot] = { blockAt: -1e9, blockAng: 0, blockAmt: 0, blockBroke: false, healAt: -1e9, healAmt: 0 };
+    return coreFx.slots[f.slot];
+  }
+
+  // Shield flash in place of the "BLOCK N" popup: the shield ring lights up on the side
+  // that was hit, wider for a bigger block, and bursts when the block emptied it.
+  function cueShieldBlock(target, hitX, hitY, absorbed) {
+    if (HEADLESS) return;
+    const s = slotFx(target);
+    s.blockAt = animNow();
+    s.blockAng = Math.atan2(hitY - target.y, hitX - target.x);
+    s.blockAmt = absorbed;
+    s.blockBroke = target.shield <= 0.01;
+  }
+
+  // Heal glow in place of the "+N HP" popup: a green aura and rising sparks, bigger for a
+  // bigger heal. Two heals close together (Guard Break + Black Flash) add up.
+  function cueHeal(f, gained) {
+    if (HEADLESS) return;
+    const s = slotFx(f);
+    const now = animNow();
+    s.healAmt = (now - s.healAt < 500 ? s.healAmt : 0) + gained;
+    s.healAt = now;
+  }
+
+  // The one transient label of the core layer (BLACK FLASH?, CLOSE!); a new one replaces it.
+  function showFxLabel(kind, text, color, x, y, dur) {
+    if (HEADLESS) return;
+    coreFx.label = {
+      kind, text, color, dur,
+      x: clamp(x, WALL_PAD + 92, ARENA_SIZE - WALL_PAD - 92),
+      y: clamp(y, WALL_PAD + 30, ARENA_SIZE - WALL_PAD - 26),
+      at: animNow(),
+      cutAt: null,
+    };
+  }
+
+  // Parry streak escalation: each parry of a streak throws a bigger spark, a higher note
+  // and a longer freeze (see the parry check). Only the streak is labelled. At x2 with
+  // Black Flash off cooldown the next parry (or a crit) triggers it, so the frame teases
+  // it first; a parry that fires Black Flash leaves the words to BLACK FLASH! itself.
+  function cueParryStreak(px, py, streak, willFlash) {
+    if (HEADLESS || streak < 2 || willFlash) return;
+    if (streak === 2 && state.blackFlashCooldown <= 0.25) {
+      showFxLabel("bf", "BLACK FLASH?", "#ef4444", px, py, 1.1);
+    } else {
+      spawnText(px, py - 12, `PARRY x${streak}!`, "#fde047", 1.0);
+    }
+  }
+
+  // CLOSE CALL: a blade passes within CLOSE_CALL.band px of the rival's hit radius with no
+  // hit on it and no parry from 0.25 s before the pass to CLOSE_CALL.grace after it (a clean
+  // near-miss). Only passes made while a core is dashing count, and only the tightest get the
+  // treatment: at most 3 a match, spaced out. Called once per tick by the live simulation
+  // (never in HEADLESS); it only reads the match.
+  function trackCloseCalls(allPts) {
+    const fs = state.fighters;
+    const cc = coreFx.close;
+    const now = state.elapsed;
+    // The ticks of a clash skip this call, so a pass from before it must not finish after it.
+    const newClash = cc.clashes !== state.clashes;
+    cc.clashes = state.clashes;
+    if (newClash || fs.length !== 2 || !fs[0].alive || !fs[1].alive || state.clash.active || state.intro.active || state.koPending || state.finished) {
+      cc.track[0] = null;
+      cc.track[1] = null;
+      cc.parries = state.parries;
+      cc.contactAt[0] = now;
+      cc.contactAt[1] = now;
+      return;
+    }
+    const parried = state.parries !== cc.parries;
+    cc.parries = state.parries;
+    const dashing = fs[0].moveState === "dash" || fs[1].moveState === "dash";
+    for (let s = 0; s < 2; s++) {
+      const A = fs[s];
+      const D = fs[1 - s];
+      // This blade landing on this rival, any parry, or the rival flying knocked makes it an
+      // exchange, not a dodge. (The rival striking back is fine: that is a dodge and counter.)
+      const struck = A.hitCooldown > cc.hitCd[s] + 1e-6;
+      cc.hitCd[s] = A.hitCooldown;
+      if (parried || struck || D.knockedTimer > 0) cc.contactAt[s] = now;
+      let gap = Infinity;
+      let best = null;
+      for (const seg of allPts[s] || []) {
+        const g = distPointToSeg(D.x, D.y, seg.x1, seg.y1, seg.x2, seg.y2) - (D.radius + 7);
+        if (g < gap) {
+          gap = g;
+          best = seg;
+        }
+      }
+      const inBand = gap <= CLOSE_CALL.band;
+      let t = cc.track[s];
+      if (!t && inBand) {
+        t = cc.track[s] = { minGap: Infinity, closedAt: null, dash: false, spoiled: now - cc.contactAt[s] < 0.25, x: 0, y: 0, tipX: 0, tipY: 0, ang: 0, angles: null };
+      }
+      if (!t) continue;
+      if (inBand) {
+        t.closedAt = null; // a second pass inside the grace joins the same near-miss
+        if (dashing) t.dash = true;
+        if (gap <= 0) t.spoiled = true; // the blade overlaps the body: it reads as a hit
+        if (gap < t.minGap) {
+          t.minGap = gap;
+          t.x = D.x;
+          t.y = D.y;
+          t.tipX = best.x2;
+          t.tipY = best.y2;
+          t.ang = best.ang;
+          t.angles = D.weaponAngles.slice();
+        }
+      } else if (t.closedAt === null) {
+        t.closedAt = now;
+      }
+      if (cc.contactAt[s] === now) t.spoiled = true;
+      if (t.closedAt === null || now - t.closedAt < CLOSE_CALL.grace) continue;
+      cc.track[s] = null;
+      if (t.spoiled) continue;
+      cc.near += 1;
+      if (!t.dash) continue;
+      cc.cands += 1;
+      if (cc.gaps.length < 64) cc.gaps.push(Math.round(t.minGap * 10) / 10);
+      if (t.minGap <= CLOSE_CALL.gap && cc.shown < CLOSE_CALL.maxPerMatch && now - cc.lastAt >= CLOSE_CALL.spacing && now >= CLOSE_CALL.from) {
+        cc.shown += 1;
+        cc.lastAt = now;
+        cueCloseCall(D, t);
+      }
+    }
+  }
+
+  // A white afterimage of the core where the blade grazed it, the blade's swipe, a whoosh
+  // and a short CLOSE! label.
+  function cueCloseCall(D, t) {
+    state.afterimages.push({
+      x: t.x, y: t.y, color: "#ffffff", radius: D.radius, scaleX: 1, scaleY: 1,
+      weaponAngles: t.angles || [...D.weaponAngles], weaponReach: D.weaponReach,
+      relicKind: null, id: D.id, phaseStage: D.phaseStage, auraSpin: D.auraSpin,
+      alpha: 0.6, life: 0.45, maxLife: 0.45,
+    });
+    if (state.afterimages.length > 24) state.afterimages.shift();
+    state.slashes.push({ x: t.tipX, y: t.tipY, ang: t.ang + Math.PI / 2, color: "#e2e8f0", life: 0.24, maxLife: 0.24 });
+    sound.playCloseCall(D.x < ARENA_SIZE / 2 ? -0.5 : 0.5);
+    showFxLabel("close", "CLOSE!", "#ffffff", D.x, D.y - D.radius - 34, 0.8);
+  }
+
+  // SKILL READY: one trigger away from the core's own skill (the last pip of n, or 72%+ of
+  // AEGIS's block target). ABYSS (2 hits taken) sits at 1 of 2 for half the match, so it
+  // is left out; its charged Warp Strike already has its own ring.
+  function skillReadyCue(f) {
+    const m = skillMeter(f);
+    if (m.cooling || m.ready) return false;
+    if (m.n === 0) return m.frac >= 0.72;
+    return m.n >= 3 && m.filled === m.n - 1;
+  }
+
+  // The next parry (or a crit) fires Black Flash: a streak of 2+ with its cooldown done.
+  // Duels only, outside a clash, like the BLACK FLASH? label.
+  function blackFlashPrimed() {
+    return state.parryStreak >= 2 && state.blackFlashCooldown <= 0.25 && !state.clash.active && state.fighters.length === 2 && !state.koPending;
+  }
+
+  // Notices a Guard Break on the first live tick after a clash ended with a winner (sim
+  // time, so a frame drawn late, after a preroll for example, cannot start a stale dizzy).
+  function noteGuardBreak() {
+    const cl = state.clash;
+    if (cl.active || cl.resolvedWinner === null || coreFx.gbClash === state.clashes) return;
+    coreFx.gbClash = state.clashes;
+    coreFx.gbSlot = cl.resolvedWinner === 0 ? cl.p2Idx : cl.p1Idx;
+    coreFx.gbAt = state.elapsed;
+  }
+
+  // The one indicator a core shows right now, or null (duels only, like the lock-on).
+  function coreIndicator(f) {
+    if (!f.alive || state.fighters.length !== 2 || state.clash.active || state.koPending || state.finished || state.intro.active || state.preroll.active) return null;
+    if (tensionLive() && lastLegsShare(f) <= TENSION.lethal) return null; // the red KO lock-on owns this core
+    if (coreFx.gbSlot === f.slot && state.elapsed - coreFx.gbAt < GUARD_BROKEN_SEC) return "dizzy";
+    if (f.overcharged) return "clash";
+    if (skillReadyCue(f)) return "skill";
+    if (f.tension >= 85) return "charge";
+    return null;
+  }
+
+  const glowSprites = new Map();
+  // Soft round glow as a cached sprite (one gradient per colour, ever).
+  function glowSprite(rgb) {
+    let c = glowSprites.get(rgb);
+    if (c) return c;
+    c = document.createElement("canvas");
+    c.width = 128;
+    c.height = 128;
+    const cg = c.getContext("2d");
+    const gr = cg.createRadialGradient(64, 64, 6, 64, 64, 64);
+    gr.addColorStop(0, `rgba(${rgb}, 0.85)`);
+    gr.addColorStop(0.45, `rgba(${rgb}, 0.38)`);
+    gr.addColorStop(1, `rgba(${rgb}, 0)`);
+    cg.fillStyle = gr;
+    cg.fillRect(0, 0, 128, 128);
+    glowSprites.set(rgb, c);
+    return c;
+  }
+
+  const STAR_PTS = Array.from({ length: 10 }, (_, k) => {
+    const a = -Math.PI / 2 + (k * Math.PI) / 5;
+    const r = k % 2 === 0 ? 1 : 0.45;
+    return [Math.cos(a) * r, Math.sin(a) * r];
+  });
+
+  // Under the core: the heal glow.
+  function drawCoreUnderFx(g, f, isLight) {
+    const s = coreFx.slots[f.slot];
+    if (!s || !f.alive) return;
+    const age = (animNow() - s.healAt) / 1000;
+    if (age >= 0.8 || age < 0) return;
+    const k = 1 - age / 0.8;
+    const cx = f.x + (f.renderOffsetX || 0);
+    const cy = f.y + (f.renderOffsetY || 0);
+    const size = f.radius * (2.3 + Math.min(1.3, s.healAmt / 16));
+    g.save();
+    if (!isLight) g.globalCompositeOperation = "lighter";
+    g.globalAlpha = k * (isLight ? 0.7 : 0.95);
+    g.drawImage(glowSprite("74, 222, 128"), cx - size, cy - size, size * 2, size * 2);
+    g.restore();
+  }
+
+  // Over the core: the shield flash, the heal sparks and the one indicator.
+  function drawCoreFx(g, f, kind, isLight) {
+    if (!f.alive) return;
+    const now = animNow();
+    const r = f.radius;
+    const cx = f.x + (f.renderOffsetX || 0);
+    const cy = f.y + (f.renderOffsetY || 0);
+    const under = isLight ? "rgba(15, 23, 42, 0.3)" : "rgba(2, 6, 23, 0.6)";
+    g.save();
+    g.translate(cx, cy);
+    g.lineCap = "round";
+    g.lineJoin = "round";
+    const s = coreFx.slots[f.slot];
+
+    if (s) {
+      const bAge = (now - s.blockAt) / 1000;
+      if (bAge >= 0 && bAge < 0.28) {
+        const k = 1 - bAge / 0.28;
+        const col = f.id === "aegis" ? "#fb923c" : "#38bdf8";
+        const span = 0.55 + Math.min(1.0, s.blockAmt * 0.07);
+        const R = r + 10 + 7 * (1 - k);
+        g.globalAlpha = k;
+        g.strokeStyle = col;
+        g.lineWidth = (4 + Math.min(5, s.blockAmt * 0.35)) * (0.6 + 0.4 * k);
+        g.beginPath();
+        g.arc(0, 0, R, s.blockAng - span, s.blockAng + span);
+        g.stroke();
+        g.strokeStyle = "#ffffff";
+        g.lineWidth *= 0.45;
+        g.stroke();
+        if (s.blockBroke) {
+          // The block emptied the shield: the ring bursts outward in pieces.
+          g.strokeStyle = col;
+          g.lineWidth = 3;
+          for (let i = 0; i < 6; i++) {
+            const a = s.blockAng + (i - 2.5) * 0.5;
+            const r0 = R + 2 + 14 * (1 - k);
+            g.beginPath();
+            g.moveTo(Math.cos(a) * r0, Math.sin(a) * r0);
+            g.lineTo(Math.cos(a) * (r0 + 7), Math.sin(a) * (r0 + 7));
+            g.stroke();
+          }
+        }
+        g.globalAlpha = 1;
+      }
+      const hAge = (now - s.healAt) / 1000;
+      if (hAge >= 0 && hAge < 0.8) {
+        // Rising "+" sparks (shapes, not text), three for a small heal, five for a big one.
+        const n = s.healAmt >= 12 ? 5 : 3;
+        g.globalAlpha = clamp((0.8 - hAge) / 0.3, 0, 1);
+        for (let i = 0; i < n; i++) {
+          const ph = (i * 0.37) % 1;
+          const x = (i - (n - 1) / 2) * r * 0.55;
+          const y = -r * 0.4 - (hAge * 70 + ph * 14);
+          const sz = 4.5 + (i % 2) * 1.5;
+          g.lineWidth = 5;
+          g.strokeStyle = under;
+          g.beginPath();
+          g.moveTo(x - sz, y); g.lineTo(x + sz, y);
+          g.moveTo(x, y - sz); g.lineTo(x, y + sz);
+          g.stroke();
+          g.lineWidth = 2.6;
+          g.strokeStyle = "#4ade80";
+          g.stroke();
+        }
+        g.globalAlpha = 1;
+      }
+    }
+
+    if (kind === "dizzy") {
+      const age = state.elapsed - coreFx.gbAt;
+      const a = clamp(age / 0.05, 0, 1) * clamp((GUARD_BROKEN_SEC - age) / 0.12, 0, 1);
+      g.globalAlpha = a;
+      // A broken grey guard ring and three stars circling over the core.
+      g.setLineDash([9, 7]);
+      g.lineDashOffset = -now * 0.03;
+      g.lineWidth = 6;
+      g.strokeStyle = under;
+      g.beginPath();
+      g.arc(0, 0, r + 12, 0, TWO_PI);
+      g.stroke();
+      g.lineWidth = 3;
+      g.strokeStyle = "#cbd5e1";
+      g.stroke();
+      g.setLineDash([]);
+      const spin = now * 0.012;
+      for (let k = 0; k < 3; k++) {
+        const ang = spin + (k * TWO_PI) / 3;
+        const depth = Math.sin(ang);
+        const sx = Math.cos(ang) * r * 1.05;
+        const sy = -r * 1.02 + depth * r * 0.32;
+        const sz = 6.5 + 1.8 * depth;
+        g.beginPath();
+        STAR_PTS.forEach(([px, py], i) => (i === 0 ? g.moveTo(sx + px * sz, sy + py * sz) : g.lineTo(sx + px * sz, sy + py * sz)));
+        g.closePath();
+        g.lineWidth = 2.4;
+        g.strokeStyle = "#0f172a";
+        g.stroke();
+        g.fillStyle = "#fde047";
+        g.fill();
+      }
+    } else if (kind === "clash") {
+      // CLASH READY: a spinning gold ring with sparks, pulsing while it waits for the rival.
+      const pulse = 0.5 + 0.5 * Math.sin(now * 0.012);
+      const R = r + 21;
+      g.lineWidth = 8;
+      g.strokeStyle = under;
+      g.beginPath();
+      g.arc(0, 0, R, 0, TWO_PI);
+      g.stroke();
+      g.rotate(now * 0.004);
+      g.strokeStyle = "#fde047";
+      g.lineWidth = 3.4 + 1.4 * pulse;
+      for (let k = 0; k < 3; k++) {
+        const a0 = (k * TWO_PI) / 3;
+        g.beginPath();
+        g.arc(0, 0, R, a0 + 0.2, a0 + TWO_PI / 3 - 0.2);
+        g.stroke();
+      }
+      g.strokeStyle = "#ffffff";
+      g.lineWidth = 2.4;
+      for (let k = 0; k < 3; k++) {
+        const a = (k * TWO_PI) / 3;
+        const out = 7 + 6 * pulse;
+        g.beginPath();
+        g.moveTo(Math.cos(a) * (R - 5), Math.sin(a) * (R - 5));
+        g.lineTo(Math.cos(a + 0.09) * (R + out * 0.45), Math.sin(a + 0.09) * (R + out * 0.45));
+        g.lineTo(Math.cos(a - 0.05) * (R + out), Math.sin(a - 0.05) * (R + out));
+        g.stroke();
+      }
+    } else if (kind === "charge") {
+      // Clash charging (tension 85 to 100): a gold arc filling clockwise from the top.
+      const p = clamp((f.tension - 85) / 15, 0, 1);
+      const R = r + 21;
+      g.lineWidth = 6.5;
+      g.strokeStyle = under;
+      g.beginPath();
+      g.arc(0, 0, R, 0, TWO_PI);
+      g.stroke();
+      g.lineWidth = 3.2;
+      g.strokeStyle = "rgba(253, 224, 71, 0.9)";
+      g.beginPath();
+      g.arc(0, 0, R, -Math.PI / 2, -Math.PI / 2 + TWO_PI * Math.max(0.04, p));
+      g.stroke();
+    } else if (kind === "skill") {
+      // SKILL READY: a ring in the core's own colour that breathes, with four inward ticks.
+      const breathe = 0.5 + 0.5 * Math.sin(now * 0.0095);
+      const R = r + 17 + 3.5 * breathe;
+      g.lineWidth = 8;
+      g.strokeStyle = under;
+      g.beginPath();
+      g.arc(0, 0, R, 0, TWO_PI);
+      g.stroke();
+      g.globalAlpha = 0.7 + 0.3 * breathe;
+      g.lineWidth = 3.4 + 1.6 * breathe;
+      g.strokeStyle = f.color;
+      g.stroke();
+      g.globalAlpha = 0.5 + 0.5 * breathe;
+      g.lineWidth = 1.3;
+      g.strokeStyle = "#ffffff";
+      g.stroke();
+      g.globalAlpha = 1;
+      g.rotate(now * 0.0016);
+      g.fillStyle = f.color;
+      g.strokeStyle = under;
+      g.lineWidth = 2;
+      for (let k = 0; k < 4; k++) {
+        const a = (k * TWO_PI) / 4;
+        const ca = Math.cos(a);
+        const sa = Math.sin(a);
+        const tip = R - 4;
+        const base = R + 8;
+        g.beginPath();
+        g.moveTo(ca * tip, sa * tip);
+        g.lineTo(ca * base - sa * 5, sa * base + ca * 5);
+        g.lineTo(ca * base + sa * 5, sa * base - ca * 5);
+        g.closePath();
+        g.stroke();
+        g.fill();
+      }
+    }
+    g.restore();
+  }
+
+  // BLACK FLASH? rides under the pair, below the name tags (above them when there is no room
+  // below): hit and skill popups rise above the contact point, so the tease does not pile
+  // onto them, and it follows the cores as they move. Returns false once the cores have
+  // drifted apart: the label would float in open arena and the next parry is not near.
+  function followPair(L) {
+    const [a, b] = state.fighters;
+    if (!a || !b || !a.alive || !b.alive || Math.hypot(a.x - b.x, a.y - b.y) > 240) return false;
+    const low = Math.max(a.y + a.radius, b.y + b.radius);
+    const high = Math.min(a.y - a.radius, b.y - b.radius);
+    L.x = clamp((a.x + b.x) / 2, WALL_PAD + 92, ARENA_SIZE - WALL_PAD - 92);
+    L.y = low + 46 <= ARENA_SIZE - WALL_PAD - 26 ? low + 46 : Math.max(WALL_PAD + 30, high - 30);
+    return true;
+  }
+
+  // The transient label (BLACK FLASH?, CLOSE!), drawn over the popups.
+  function drawFxLabel(g, isLight) {
+    const L = coreFx.label;
+    if (!L) return;
+    const age = (animNow() - L.at) / 1000;
+    // The tease goes as soon as it is answered (a hit broke the streak, or the flash fired)
+    // or the cores drift apart.
+    if (L.kind === "bf" && !followPair(L) && L.cutAt === null) L.cutAt = age;
+    if (L.kind === "bf" && L.cutAt === null && state.parryStreak < 2) L.cutAt = age;
+    const end = L.cutAt !== null ? Math.min(L.dur, L.cutAt + 0.12) : L.dur;
+    if (age >= end || age < 0) {
+      coreFx.label = null;
+      return;
+    }
+    const alpha = clamp(age / 0.05, 0, 1) * clamp((end - age) / 0.16, 0, 1);
+    const pop = age < 0.12 ? 1.25 - 0.25 * easeOutCubic(age / 0.12) : 1;
+    const flicker = L.kind === "bf" ? 0.85 + 0.15 * Math.sin(age * 60) : 1;
+    g.save();
+    g.globalAlpha = alpha * flicker;
+    g.translate(L.x, L.y - (L.kind === "bf" ? 0 : age * 12));
+    g.scale(pop, pop);
+    if (L.kind === "close") g.transform(1, 0, -0.18, 1, 0, 0); // a slanted, fast-looking word
+    g.font = `900 ${L.kind === "bf" ? 23 : 25}px 'Segoe UI', sans-serif`;
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.lineJoin = "round";
+    g.lineWidth = 6;
+    g.strokeStyle = L.kind === "bf" ? "#000000" : isLight ? "#0f172a" : "rgba(7, 11, 20, 0.95)";
+    g.strokeText(L.text, 0, 0);
+    g.fillStyle = L.color;
+    g.fillText(L.text, 0, 0);
+    g.restore();
+  }
+
   // Called every frame by the real-time driver, never by the off-screen simulation.
   function stepTension(rawDt) {
     if (HEADLESS) return;
@@ -1323,6 +1843,7 @@
     arenaFx.rings.length = 0;
     resetTension();
     resetImpactFx();
+    resetCoreFx();
   }
 
   // Remaining strength (1 to 0) of a timed effect.
@@ -1437,12 +1958,21 @@
     if (tiltRad) c.tilt = clamp((c.tilt || 0) + tiltRad, -0.055, 0.055);
   }
 
-  function triggerDramaSlow(minScale = 0.28, dur = 0.34) {
+  // Slow motion only feeds the fixed-step accumulator slower. `tier` 3 (the default) also
+  // brings the cinema bars; a tier-2 slow (a big WILDCARD roll, Black Flash) does not.
+  function triggerDramaSlow(minScale = 0.28, dur = 0.34, tier = 3) {
     if (HEADLESS) return;
-    if (state.dramaSlow.timer > 0 && state.dramaSlow.minScale < minScale) return;
+    if (state.dramaSlow.timer > 0 && state.dramaSlow.minScale < minScale) {
+      // A deeper slow is already running; a bigger moment still gets its bars.
+      state.dramaSlow.tier = Math.max(state.dramaSlow.tier || 3, tier);
+      return;
+    }
+    // A tier-2 slow that replaces a running tier-3 one must not take its bars away mid-moment.
+    const prevTier = state.dramaSlow.timer > 0 ? (state.dramaSlow.tier || 3) : 0;
     state.dramaSlow.minScale = minScale;
     state.dramaSlow.dur = dur;
     state.dramaSlow.timer = dur;
+    state.dramaSlow.tier = Math.max(prevTier, tier);
   }
 
   function getArenaCamera() {
@@ -2078,34 +2608,33 @@
         }
         break;
       case "crit":
+        // T2: a shake and a ring, no zoom (zoom punches are kept for T3).
         sound.playCrit();
-        if (state.finalShowdownTriggered) {
-          triggerCamFocus(ax, ay, 0.075, 0.22, (Math.random() < 0.5 ? 1 : -1) * 0.015);
-        }
         if (reel) {
+          const [rx, ry] = arenaToReel(ax, ay);
+          fxRing(reelFx, rx, ry, "#fde047", 24, 150, 0.2, 6);
           fxShake(5, 0.12);
-          fxPunch(0.022, 0.14, ax, ay);
         } else if (desktop) {
-          pushPunch(arenaFx, 0.024, 0.13, ax, ay);
+          fxRing(arenaFx, ax, ay, "#fde047", 14, 90, 0.2, 4);
         }
         break;
       case "blackFlash":
+        // T2, the end of a parry streak: the dark impact frame, a red ring and a short
+        // slow beat, but no camera zoom or cinema bars (those are the T3 signature).
         queueThumbPeak("BLACK FLASH", 4);
-        triggerCamFocus(ax, ay, 0.20, 0.42, (ax < ARENA_SIZE * 0.5 ? 1 : -1) * 0.032);
-        triggerDramaSlow(0.26, 0.36);
+        triggerDramaSlow(0.55, 0.22, 2);
+        if (coreFx.label && coreFx.label.kind === "bf") coreFx.label = null; // the tease is answered
         if (reel) {
           const [rx, ry] = arenaToReel(ax, ay);
           fxFlash("#000000", 0.45, 0.12);
-          fxFlash("#ef4444", 0.65, 0.36, "edge");
-          fxRing(reelFx, rx, ry, "#ef4444", 40, 620, 0.36, 12);
-          fxSpeedBurst(reelFx, "#ef4444", 0.34, rx, ry);
-          fxShake(16, 0.3);
-          fxPunch(0.06, 0.25, ax, ay);
+          fxFlash("#ef4444", 0.55, 0.3, "edge");
+          fxRing(reelFx, rx, ry, "#ef4444", 40, 520, 0.32, 11);
+          fxSpeedBurst(reelFx, "#ef4444", 0.28, rx, ry);
+          fxShake(11, 0.24);
         } else if (desktop) {
-          fxFlash("#ef4444", 0.45, 0.32, "edge", arenaFx);
-          fxRing(arenaFx, ax, ay, "#ef4444", 24, 340, 0.32, 8);
-          fxSpeedBurst(arenaFx, "#ef4444", 0.30, ax, ay);
-          pushPunch(arenaFx, 0.055, 0.24, ax, ay);
+          fxFlash("#ef4444", 0.4, 0.28, "edge", arenaFx);
+          fxRing(arenaFx, ax, ay, "#ef4444", 24, 300, 0.3, 7);
+          fxSpeedBurst(arenaFx, "#ef4444", 0.26, ax, ay);
         }
         break;
       case "phaseBreak": {
@@ -2166,23 +2695,21 @@
         else if (desktop) fxFlash("#ef4444", 0.32, 0.5, "edge", arenaFx);
         break;
       case "comboBreaker":
-        triggerCamFocus(ax, ay, 0.14, 0.32, 0.024);
+        // T2: flash, ring and shake; no camera zoom.
         // Can happen several times a match; the voice would turn into a catchphrase.
         if (state.elapsed - reelFx.comboVoiceAt >= 20 && sound.announce("voComboBreaker")) reelFx.comboVoiceAt = state.elapsed;
         if (reel) {
           const [rx, ry] = arenaToReel(ax, ay);
           fxFlash("#38bdf8", 0.4, 0.3, "edge");
           fxRing(reelFx, rx, ry, "#38bdf8", 36, 480, 0.3, 8);
-          fxShake(9, 0.2);
-          fxPunch(0.035, 0.18, ax, ay);
+          fxShake(8, 0.18);
         } else if (desktop) {
           fxFlash("#38bdf8", 0.32, 0.28, "edge", arenaFx);
           fxRing(arenaFx, ax, ay, "#38bdf8", 24, 240, 0.28, 6);
-          pushPunch(arenaFx, 0.035, 0.18, ax, ay);
         }
         break;
       case "overdrive":
-        if (d.f) triggerCamFocus(d.f.x, d.f.y, 0.14, 0.38, (d.f.slot === 0 ? 1 : -1) * 0.022);
+        // T2 (a crit chain): flash, ring, speed lines; no camera zoom.
         if (reel) {
           const fx = d.f ? d.f.x : ARENA_SIZE * 0.5;
           const fy = d.f ? d.f.y : ARENA_SIZE * 0.5;
@@ -2266,12 +2793,12 @@
         sound.playSkillFire(d.f && d.f.slot === 0 ? -0.55 : 0.55);
         break;
       case "wcRoll": {
-        // WILDCARD big roll: slow motion and the camera leans in while the dice tumble.
+        // WILDCARD big roll: slow motion while the dice tumble. A skill is T2, so no camera
+        // zoom and no cinema bars.
         const f = d.f;
         if (!f || !d.big) break;
         sound.playRiser();
-        triggerCamFocus(f.x, f.y, 0.16, 0.95, (f.slot === 0 ? -1 : 1) * 0.02);
-        triggerDramaSlow(0.35, 0.95);
+        triggerDramaSlow(0.35, 0.95, 2);
         if (reel) {
           const [rx, ry] = arenaToReel(f.x, f.y);
           fxRing(reelFx, rx, ry, f.color, 30, 260, 0.5, 6);
@@ -2322,21 +2849,12 @@
       }
       case "wallSlam":
         queueThumbPeak("WALL SLAM", 1);
-        // Camera kick toward the struck wall (the rubble and cracks live in impactFx).
-        if (reel) {
-          fxShake(9, 0.2);
-          fxPunch(0.03, 0.2, ax, ay);
-        } else if (desktop) {
-          pushPunch(arenaFx, 0.035, 0.2, ax, ay);
-        }
+        // T2: a shake; the rubble and cracks live in impactFx. No zoom punch (T3 only).
+        if (reel) fxShake(8, 0.18);
         break;
       case "bodySlam":
-        if (reel) {
-          fxShake(6, 0.14);
-          fxPunch(0.02, 0.16, ax, ay);
-        } else if (desktop) {
-          pushPunch(arenaFx, 0.022, 0.16, ax, ay);
-        }
+        // T1: a small shake.
+        if (reel) fxShake(4, 0.12);
         break;
       case "lethal": {
         // A core is one big hit from a KO: the lock-on ring snaps onto it (drawn with
@@ -2667,7 +3185,8 @@
     if (state.afterimages.length > 24) state.afterimages.shift();
   }
 
-  function spawnText(x, y, text, color = "#ffffff", scale = 1) {
+  // `life` and `alpha` let small (T1) numbers fade sooner and sit back.
+  function spawnText(x, y, text, color = "#ffffff", scale = 1, life = 0.85, alpha = 1) {
     if (HEADLESS) return;
     // Same label fired again within 0.2s (e.g. PARRY! spam) adds noise, not information.
     if (state.texts.some((t) => t.text === text && t.life > t.maxLife - 0.2)) return;
@@ -2679,7 +3198,7 @@
       sy = Math.max(WALL_PAD + 24, sy - 22);
       sx = clamp(sx + (pass % 2 === 0 ? 14 : -14), WALL_PAD + 48, ARENA_SIZE - WALL_PAD - 48);
     }
-    state.texts.push({ x: sx, y: sy, vy: -44, text, color, scale, life: 0.85, maxLife: 0.85 });
+    state.texts.push({ x: sx, y: sy, vy: -44, text, color, scale, life, maxLife: life, alpha });
     // Cap simultaneous labels; climaxes used to stack ~10 of them over the fighters.
     if (state.texts.length > 9) state.texts.shift();
   }
@@ -3349,7 +3868,7 @@
     state.blackFlashCooldown = 3.5;
     state.blackFlashes += 1;
     state.impactFrameTimer = 0.105;
-    state.hitStop = Math.max(state.hitStop, 0.065);
+    state.hitStop = Math.max(state.hitStop, HITSTOP.blackFlash);
     triggerShake(11, 0.22);
     sound.playBlackFlash();
     fxMoment("blackFlash", { x, y });
@@ -3390,7 +3909,7 @@
     f.overdriveTimer = 6.0;
     f.secretCooldown = 10.0;
     f.secretsTriggered += 1;
-    state.hitStop = Math.max(state.hitStop, 0.055);
+    state.hitStop = Math.max(state.hitStop, HITSTOP.overdrive);
     triggerShake(9, 0.18);
     spawnImpact(f.x, f.y, "#fde047", 54, 10);
     state.shockwaves.push({ x: f.x, y: f.y, r: f.radius, maxR: 130, color: "#fde047", life: 0.34, maxLife: 0.34 });
@@ -3423,7 +3942,7 @@
     breaker.tension = Math.min(100, breaker.tension + 12);
     sound.playComboBreaker();
     fxMoment("comboBreaker", { x: bx, y: by });
-    state.hitStop = Math.max(state.hitStop, 0.04);
+    state.hitStop = Math.max(state.hitStop, HITSTOP.comboBreaker);
     spawnImpact(bx, by, "#38bdf8", 54, 10);
     spawnParticles(bx, by, "#38bdf8", 12, 340, true);
     spawnText(bx, by - 24, "COMBO BREAKER!", "#38bdf8", 1.18);
@@ -3452,7 +3971,8 @@
       if (!bypassCap) f.phaseHealsUsed += 1;
       if (!quiet || gained >= 2) {
         sound.playHeal();
-        spawnText(f.x, f.y - f.radius - 16, `+${Math.round(gained)} HP`, "#4ade80", 0.98);
+        // A green aura and rising sparks instead of a "+N HP" popup (the HP bar shows the number).
+        cueHeal(f, gained);
       }
       spawnParticles(f.x, f.y, "#4ade80", 6, 170, true, -Math.PI / 2, 0.7);
       state.hudDirty = true;
@@ -3854,7 +4374,7 @@
       spawnShatter(target, 10, 260, 0.8);
       spawnImpact(target.x, target.y, target.color, 64, 12);
       state.shockwaves.push({ x: target.x, y: target.y, r: target.radius, maxR: 165, color: target.color, life: 0.38, maxLife: 0.38 });
-      state.hitStop = Math.max(state.hitStop, 0.055);
+      state.hitStop = Math.max(state.hitStop, HITSTOP.phaseBreak);
       triggerShake(11, 0.22);
       flashVignette(target.rgb.join(","));
 
@@ -4022,8 +4542,9 @@
       hpDmg = dmg - absorbed;
       if (absorbed > 0) {
         sound.playShieldBlock();
-        spawnText(hitX, hitY - 18, `BLOCK ${Math.round(absorbed)}`, "#38bdf8", 0.85);
-        spawnParticles(hitX, hitY, "#38bdf8", 6, 200, true);
+        // The shield ring flashes on the side that was hit instead of a "BLOCK N" popup.
+        cueShieldBlock(target, hitX, hitY, absorbed);
+        spawnParticles(hitX, hitY, target.id === "aegis" ? "#fb923c" : "#38bdf8", 6, 200, true);
         if (target.id === "aether") triggerConditionalSkill(target, opp, "block");
         if (target.id === "aegis") {
           target.condCount += absorbed;
@@ -4061,7 +4582,7 @@
         target.secretsTriggered += 1;
         target.hp = Math.max(1, Math.round(target.maxHp * 0.15));
         target.flashTimer = 0.2;
-        state.hitStop = Math.max(state.hitStop, 0.065);
+        state.hitStop = Math.max(state.hitStop, HITSTOP.miracle);
         triggerShake(13, 0.26);
         spawnImpact(target.x, target.y, "#fde047", 68, 12);
         state.shockwaves.push({ x: target.x, y: target.y, r: target.radius, maxR: 165, color: "#fde047", life: 0.36, maxLife: 0.36 });
@@ -4154,8 +4675,15 @@
         state.slashes.push({ x: hitX, y: hitY, ang: kbAng + (Math.random() - 0.5) * 0.6, color: cCol, life: 0.18, maxLife: 0.18, heavy: isCrit });
       }
       spawnParticles(hitX, hitY, cCol, isCrit ? 12 : 7, isCrit ? 340 : 250, true, kbAng, 0.9);
-      const dmgLabel = `${isCrit ? "CRIT " : ""}-${Math.max(1, Math.round(hpDmg))}`;
-      spawnText(hitX, hitY - 10, dmgLabel, isCrit ? "#fde047" : "#ffffff", isCrit ? 1.18 : 0.96);
+      // Damage numbers by weight: chip damage stays small and short (T1), a crit is big (T2).
+      // A hit the shield ate whole shows no number; the shield flash says it.
+      const shownDmg = Math.round(hpDmg);
+      if (shownDmg >= 1) {
+        const dmgLabel = `${isCrit ? "CRIT " : ""}-${shownDmg}`;
+        if (isCrit) spawnText(hitX, hitY - 10, dmgLabel, "#fde047", 1.18);
+        else if (shownDmg < 10) spawnText(hitX, hitY - 10, dmgLabel, "#ffffff", 0.74, 0.55, 0.8);
+        else spawnText(hitX, hitY - 10, dmgLabel, "#ffffff", shownDmg >= 20 ? 1.06 : 0.9, 0.7);
+      }
 
       if (isCrit && state.parryStreak >= 2 && attacker && sourceKind !== "domain") {
         const bfOk = triggerBlackFlash(hitX, hitY, attacker);
@@ -4163,11 +4691,14 @@
       } else {
         if (sourceKind !== "domain" && sourceKind !== "thorns") state.lastHitSource = hitFinishTag;
         if (sourceKind !== "domain" && sourceKind !== "thorns") {
-          if (isMelee && hpDmg >= 14) {
-            state.hitStop = Math.max(state.hitStop, 0.03);
-            triggerShake(6.5, 0.13);
+          if (isCrit) {
+            state.hitStop = Math.max(state.hitStop, HITSTOP.crit);
+            triggerShake(7, 0.14);
+          } else if (isMelee && hpDmg >= 14) {
+            state.hitStop = Math.max(state.hitStop, HITSTOP.hit);
+            triggerShake(4.5, 0.11);
           } else if (sourceKind === "proj") {
-            state.hitStop = Math.max(state.hitStop, 0.015);
+            state.hitStop = Math.max(state.hitStop, HITSTOP.proj);
           }
         }
       }
@@ -5066,7 +5597,7 @@
             spawnText(hx, hy - 18, "HEAD-ON PARRY!", "#fde047", 1.12);
             setSquash(p1, Math.atan2(ny, nx), 0.14);
             setSquash(p2, Math.atan2(ny, nx), 0.14);
-            state.hitStop = Math.max(state.hitStop, 0.045);
+            state.hitStop = Math.max(state.hitStop, HITSTOP.headOn);
             triggerShake(6.5, 0.14);
             if (ui.parryPill) ui.parryPill.textContent = formatParryPill();
             if (p1.comboCount >= 4) triggerComboBreaker(p2, p1, hx, hy);
@@ -5130,13 +5661,16 @@
                 p1.tension = Math.min(100, p1.tension + 7 * p1.ultMul);
                 p2.tension = Math.min(100, p2.tension + 7 * p2.ultMul);
 
-                sound.playParry(state.parryStreak);
-                spawnImpact(px, py, "#fde047", 38, 9);
-                if (!HEADLESS) state.slashes.push({ x: px, y: py, ang: Math.atan2(p2.y - p1.y, p2.x - p1.x) + (Math.random() - 0.5) * 0.7, color: "#fde047", life: 0.20, maxLife: 0.20, parry: true });
-                spawnParticles(px, py, "#fde047", 10, 340, true);
-                spawnText(px, py - 12, state.parryStreak >= 2 ? `PARRY x${state.parryStreak}!` : "PARRY!", "#fde047", 1.0);
-                state.hitStop = Math.max(state.hitStop, 0.022);
-                triggerShake(4.5, 0.09);
+                // Streak escalation (presentation only): spark, note and freeze grow per parry.
+                const streakTier = Math.min(3, state.parryStreak);
+                sound.playParry(state.parryStreak, 0.1);
+                spawnImpact(px, py, "#fde047", 28 + streakTier * 10, 6 + streakTier * 3);
+                if (!HEADLESS) state.slashes.push({ x: px, y: py, ang: Math.atan2(p2.y - p1.y, p2.x - p1.x) + (Math.random() - 0.5) * 0.7, color: "#fde047", life: 0.16 + streakTier * 0.04, maxLife: 0.16 + streakTier * 0.04, parry: true, heavy: streakTier >= 2 });
+                spawnParticles(px, py, "#fde047", 4 + streakTier * 4, 280 + streakTier * 60, true);
+                if (!HEADLESS && streakTier >= 2) spawnRipple(px, py, streakTier >= 3 ? "#ffffff" : "#fde047", 26 + streakTier * 12);
+                cueParryStreak(px, py, state.parryStreak, state.parryStreak >= 3 && state.blackFlashCooldown <= 0);
+                state.hitStop = Math.max(state.hitStop, HITSTOP.parry[Math.max(0, streakTier - 1)]);
+                triggerShake(2.5 + streakTier * 1.6, 0.09);
 
                 if (p1.id === "tempest") triggerConditionalSkill(p1, p2, "parry");
                 if (p2.id === "tempest") triggerConditionalSkill(p2, p1, "parry");
@@ -5188,6 +5722,11 @@
           }
         }
       }
+    }
+    if (!HEADLESS) {
+      // Presentation only: these read the match and write coreFx, never anything the sim reads.
+      noteGuardBreak();
+      trackCloseCalls(allPts);
     }
 
     // Update Energy Projectiles & AETHER Blue/Red Singularity Collision
@@ -5390,22 +5929,27 @@
         targetZoom = distF < 190 ? 1.26 : 1.21;
         sengitTarget = p1Low || p2Low ? 0.90 : 0.65;
         targetBars = p1Low || p2Low ? 24 : 14;
-      } else if (state.parryStreak >= 2 || (eitherDashing && distF < 225)) {
-        targetZoom = 1.19;
-        sengitTarget = 0.60;
-        targetBars = 14;
-      } else if (distF < 175) {
-        targetZoom = 1.13;
+      } else if (state.parryStreak >= 2 && state.blackFlashCooldown <= 0.25) {
+        // Tier 2: a parry streak one step from Black Flash leans in, but cinema bars stay
+        // reserved for tier-3 moments (Guard Break, Phase Break, KO) so they keep their weight.
+        targetZoom = 1.12;
+        sengitTarget = 0.5;
+      } else if ((eitherDashing && distF < 225) || distF < 175) {
+        // Tier 1: ordinary exchanges only drift the camera a little.
+        targetZoom = 1.08;
       } else if (eitherOverdrive || state.domain.active) {
         targetZoom = 1.07;
         sengitTarget = 0.55;
-        targetBars = 12;
       }
     }
 
     if (state.dramaSlow.timer > 0) {
-      sengitTarget = Math.max(sengitTarget, 0.95);
-      targetBars = Math.max(targetBars, 26);
+      if ((state.dramaSlow.tier || 3) >= 3) {
+        sengitTarget = Math.max(sengitTarget, 0.95);
+        targetBars = Math.max(targetBars, 26);
+      } else {
+        sengitTarget = Math.max(sengitTarget, 0.5);
+      }
     }
     if (state.koPending) {
       sengitTarget = 1.0;
@@ -7222,9 +7766,17 @@
       // AETHER's iris keeps its eye on the nearest alive opponent (render-only field).
       const foe = nearestEnemy(f);
       if (foe) f.lookAng = Math.atan2(foe.y - f.y, foe.x - f.x);
-      drawCoreFighter(ctx, f, isLight && !isImpactFrame);
-      drawSkillPips(ctx, f);
+      const fxKind = coreIndicator(f);
+      drawCoreUnderFx(ctx, f, isLight && !isImpactFrame);
+      drawCoreFighter(ctx, f, isLight && !isImpactFrame, {
+        // The CLASH READY / charging ring replaces the dashed overcharge halo.
+        noChargeHalo: fxKind === "clash" || fxKind === "charge",
+        // One parry from Black Flash: the motion arc turns red as a tease.
+        arcCol: blackFlashPrimed() ? "#ef4444" : null,
+      });
+      drawSkillPips(ctx, f, fxKind === "skill");
       drawLethalLock(ctx, f, state.fighters.indexOf(f), isLight && !isImpactFrame);
+      drawCoreFx(ctx, f, fxKind, isLight && !isImpactFrame);
 
       // Fighter Name + HP Label cleanly outlined beneath Core
       ctx.save();
@@ -7400,7 +7952,7 @@
     for (const t of state.texts) {
       const el = t.maxLife - t.life;
       const pop = el < 0.11 ? 0.65 + 0.45 * Math.sin((el / 0.11) * (Math.PI * 0.5)) : 1.0;
-      const alpha = t.life < 0.24 ? clamp(t.life / 0.24, 0, 1) : 1;
+      const alpha = (t.life < 0.24 ? clamp(t.life / 0.24, 0, 1) : 1) * (t.alpha ?? 1);
       ctx.save();
       ctx.globalAlpha = alpha;
       ctx.translate(t.x, t.y);
@@ -7417,6 +7969,7 @@
       ctx.fillText(t.text, 0, 0);
       ctx.restore();
     }
+    drawFxLabel(ctx, isLight && !isImpactFrame);
 
     // Blade Storm Clash Banner + Live Tug-of-War Power Bar rendered cleanly above Clash
     if (state.clash.active) {
@@ -7728,13 +8281,24 @@
   }
 
   // Pips around the inside rim of the core (between the nucleus and the edge).
-  function drawSkillPips(g, f) {
+  function drawSkillPips(g, f, almost = false) {
     const m = skillMeter(f);
     const r = f.radius;
     g.save();
     g.translate(f.x + (f.renderOffsetX || 0), f.y + (f.renderOffsetY || 0));
     g.scale(f.scaleX || 1, f.scaleY || 1); // squash with the core on hits
     const ringR = r * 0.82;
+    if (almost && m.n > 0) {
+      // SKILL READY: the last empty pip blinks in the core's colour (the one that fires it).
+      const a = -Math.PI / 2 + (m.filled / m.n) * TWO_PI;
+      const blink = 0.5 + 0.5 * Math.sin(animNow() * 0.019);
+      g.beginPath();
+      g.arc(Math.cos(a) * ringR, Math.sin(a) * ringR, (m.n > 5 ? 2.3 : 2.7) + 1.6 * blink, 0, TWO_PI);
+      g.fillStyle = f.color;
+      g.globalAlpha = 0.35 + 0.65 * blink;
+      g.fill();
+      g.globalAlpha = 1;
+    }
     if (m.n === 0) {
       g.lineWidth = 3.2;
       g.lineCap = "round";
@@ -13952,6 +14516,16 @@
       impact: Object.fromEntries(["debris", "dust", "skids", "glows", "cracks", "rings", "bursts"].map((k) => [k, impactFx[k].length])),
       skin: arenaSkin(),
       koLook: [reelFx.koLook, arenaFx.koLook].filter(Boolean).map((k) => ({ kind: k.kind, age: (animNow() - k.at) / 1000, reel: k.W === REEL_W }))[0] || null,
+      // Core indicators and CLOSE CALL (what each core shows now, near-misses seen and shown).
+      core: {
+        indicator: state.fighters.map((f) => coreIndicator(f)),
+        label: coreFx.label ? coreFx.label.text : null,
+        guardBroken: coreFx.gbSlot,
+        closeCalls: coreFx.close.shown,
+        nearMisses: coreFx.close.near,
+        closeCands: coreFx.close.cands,
+        closeGaps: [...coreFx.close.gaps],
+      },
     }),
     advanceTourneyRound,
     toggleRecording,

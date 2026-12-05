@@ -259,6 +259,13 @@
 
   const SPRITE_CACHE = new Map();
 
+  // CRIMSON's blade colour per pierce stack (0 to 8): from its rose to a deep blood red.
+  const CRIMSON_PIERCE_RAMP = Array.from({ length: 9 }, (_, i) => {
+    const k = i / 8;
+    const ch = (a, b) => Math.round(a + (b - a) * k).toString(16).padStart(2, "0");
+    return `#${ch(0xf4, 0xd4)}${ch(0x3f, 0x0b)}${ch(0x5e, 0x1f)}`;
+  });
+
   function getWeaponSprite(id, col, strokeCol, lightBg, ghost, boldRim = false) {
     const asset = WEAPON_ASSETS[id];
     if (!asset || !asset.ready || typeof document === "undefined") return null;
@@ -346,22 +353,40 @@
 
     if (!ghost) {
       // Motion slash arc behind orbiting weapons (outer glow + crisp sweep edge)
-      const arcCol = (f.overdriveTimer || 0) > 0 ? "#fde047" : col;
+      const tease = Boolean(opts.arcCol); // an override colour is a warning, so it reads stronger
+      const arcCol = opts.arcCol || ((f.overdriveTimer || 0) > 0 ? "#fde047" : col);
       const arcR = r + reach * 0.72;
-      const arcSpan = isDashing ? 0.78 : isAwakeBlades ? 0.54 : 0.36;
+      const arcSpan = isDashing ? 0.78 : isAwakeBlades ? 0.54 : tease ? 0.5 : 0.36;
       ctx.strokeStyle = arcCol;
-      ctx.globalAlpha = isDashing ? 0.30 : isAwakeBlades ? 0.22 : 0.14;
+      ctx.globalAlpha = isDashing ? 0.30 : isAwakeBlades ? 0.22 : tease ? 0.3 : 0.14;
       ctx.lineWidth = isDashing ? 13 : isAwakeBlades ? 10 : 7;
       ctx.lineCap = "round";
       ctx.beginPath();
       ctx.arc(0, 0, arcR, -sweepDir * arcSpan, 0, sweepDir < 0);
       ctx.stroke();
 
-      ctx.globalAlpha = isDashing ? 0.65 : isAwakeBlades ? 0.48 : 0.28;
+      ctx.globalAlpha = isDashing ? 0.65 : isAwakeBlades ? 0.48 : tease ? 0.7 : 0.28;
       ctx.lineWidth = isDashing ? 5.2 : isAwakeBlades ? 3.8 : 2.5;
-      ctx.strokeStyle = isDashing ? "#ffffff" : arcCol;
+      ctx.strokeStyle = isDashing && !tease ? "#ffffff" : arcCol;
       ctx.stroke();
       ctx.globalAlpha = 1;
+
+      // TEMPEST speed stacks (+1 per parry, kept all match): one wind streak per stack
+      // trailing the blade, so the core's growing speed is visible on the weapon.
+      const wind = f.id === "tempest" ? Math.min(4, f.tempestSpeedStacks || 0) : 0;
+      if (wind > 0) {
+        ctx.strokeStyle = lightBg ? "#3f6212" : "#ecfccb";
+        ctx.lineWidth = 3;
+        for (let k = 0; k < wind; k++) {
+          const R = r + reach * (0.4 + 0.19 * k);
+          const tail = 0.55 + 0.14 * k;
+          ctx.globalAlpha = 0.9 - 0.1 * k;
+          ctx.beginPath();
+          ctx.arc(0, 0, R, -sweepDir * tail, -sweepDir * 0.1, sweepDir < 0);
+          ctx.stroke();
+        }
+        ctx.globalAlpha = 1;
+      }
     }
 
     if (f.id === "aether") {
@@ -416,7 +441,23 @@
         }
       }
     } else if (f.id === "crimson") {
-      const sp = getWeaponSprite("crimson", weaponCol, strokeCol, lightBg, ghost, true);
+      // Pierce stacks (+8% per Cross Cleave, kept all match) redden the blade one step at a
+      // time and grow a red glow along it. Quantised to 9 colours so the sprite cache stays small.
+      const pierce = ghost ? 0 : Math.min(8, Math.round((f.pierceBonus || 0) / 0.08));
+      const plain = !flash && !((f.overdriveTimer || 0) > 0);
+      const bladeCol = pierce > 0 && plain ? CRIMSON_PIERCE_RAMP[pierce] : weaponCol;
+      if (pierce > 0) {
+        ctx.beginPath();
+        ctx.moveTo(r + 6, 0);
+        ctx.lineTo(r + reach + 2, 0);
+        ctx.strokeStyle = "#ff1f2d";
+        ctx.lineCap = "round";
+        ctx.globalAlpha = 0.18 + 0.07 * pierce;
+        ctx.lineWidth = 3 + 0.9 * pierce;
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+      const sp = getWeaponSprite("crimson", bladeCol, strokeCol, lightBg, ghost, true);
       if (sp) {
         const span = reach + 20;
         const sz = span / Math.SQRT2;
@@ -444,7 +485,7 @@
         ctx.quadraticCurveTo(baseX + reach * 0.55, -13, tipX, -2);
         ctx.quadraticCurveTo(baseX + reach * 0.62, -1.5, baseX + 4, 3);
         ctx.closePath();
-        ctx.fillStyle = weaponCol;
+        ctx.fillStyle = bladeCol;
         ctx.fill();
         if (!ghost) {
           ctx.lineWidth = 2;
@@ -1238,7 +1279,10 @@
     ctx.restore();
   }
 
-  function drawCoreFighter(ctx, f, lightBg = false) {
+  // `deco` (optional, from the engine's core indicator layer): `noChargeHalo` drops the
+  // dashed overcharge halo while a CLASH READY ring takes its place, and `arcCol` recolours
+  // the weapons' motion arc (red when the next parry fires Black Flash).
+  function drawCoreFighter(ctx, f, lightBg = false, deco = null) {
     const strokeCol = lightBg ? "#0f172a" : "#ffffff";
     const col = f.flashTimer > 0 ? "#ffffff" : f.color;
     const isAwake = f.phaseStage >= 3 || f.overdriveTimer > 0;
@@ -1305,7 +1349,7 @@
     ctx.scale(f.scaleX || 1, f.scaleY || 1);
 
     // Awakened / Overdrive Aura Halo (+ crackling lightning spokes during 3x Crit Overdrive)
-    if (isAwake || f.overcharged) {
+    if (isAwake || (f.overcharged && !(deco && deco.noChargeHalo))) {
       ctx.save();
       const pulse = 1 + 0.08 * Math.sin(now * 0.014);
       ctx.strokeStyle = f.overdriveTimer > 0 ? "#fde047" : f.phaseStage >= 3 && f.id === "aether" ? "#a855f7" : f.color;
@@ -1464,7 +1508,7 @@
     // Orbiting Energy Weapons — 6 Distinct Weapon Silhouettes! (Giant Blade scales +40%)
     const angles = f.weaponAngles || [f.spinAngle || 0];
     for (let w = 0; w < angles.length; w++) {
-      drawFighterWeapon(ctx, f, angles[w], { strokeCol, col, lightBg, weaponIdx: w });
+      drawFighterWeapon(ctx, f, angles[w], { strokeCol, col, lightBg, weaponIdx: w, arcCol: deco ? deco.arcCol : null });
     }
 
     // Core body: one silhouette per archetype that evolves with the phase stage.
@@ -2050,16 +2094,49 @@
       }
     }
 
-    playParry(streak = 1) {
+    // `rise` is the pitch step per parry of a streak; the open-play parry passes a steeper
+    // one so each parry of a streak is audibly higher than the last.
+    playParry(streak = 1, rise = 0.055) {
       if (!this.allow("parry", 42)) return;
-      const pitch = 0.96 + Math.min(8, streak) * 0.055;
+      const pitch = 0.96 + Math.min(8, streak) * rise;
       const ok = this.sfx("parry", { rate: pitch, jitter: 0.06, vol: 0.44, maxDur: 0.42 });
       this.sfx("slice", { rate: pitch * 1.08, jitter: 0.08, vol: 0.24 });
       if (!ok) {
-        const mul = 1 + Math.min(8, streak) * 0.09;
+        const mul = 1 + Math.min(8, streak) * rise * 1.6;
         this.tone(720 * mul, 1340 * mul, 0.09, "triangle", 0.16);
         this.tone(1180 * mul, 1950 * mul, 0.07, "sine", 0.1, 0.02);
       }
+    }
+
+    // CLOSE CALL: a blade whips past a core without touching it. A fast air whoosh panned
+    // to the dodging core's side plus a thin high whistle; quieter than any hit.
+    playCloseCall(pan = 0) {
+      if (!this.allow("closeCall", 400)) return;
+      const ctx = this.ensure();
+      if (!ctx || !this.master || ctx.state !== "running") return;
+      let dest = this.master;
+      if (typeof ctx.createStereoPanner === "function") {
+        const p = ctx.createStereoPanner();
+        p.pan.value = Math.max(-1, Math.min(1, pan));
+        p.connect(this.master);
+        dest = p;
+      }
+      if (!this.sfx("swish", { rate: 1.3, jitter: 0.05, vol: 0.3, pan }) && window.SfxBank) {
+        window.SfxBank.playNoiseWhoosh(ctx, dest, 0.26, 3000, 500, 0.12);
+      }
+      const t0 = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(2400, t0);
+      osc.frequency.exponentialRampToValueAtTime(1500, t0 + 0.18);
+      g.gain.setValueAtTime(0.001, t0);
+      g.gain.linearRampToValueAtTime(0.045, t0 + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.2);
+      osc.connect(g);
+      g.connect(dest);
+      osc.start(t0);
+      osc.stop(t0 + 0.22);
     }
 
     playSlash(heavy = false) {
