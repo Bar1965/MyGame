@@ -132,8 +132,15 @@
     finale: 8, // s of match time at real speed before the KO (then the KO slow-mo)
     lead: 0.6, // real speed this long before a phase break / elimination / showdown...
     tail: 1.3, // ...and this long after it
-    clash: 1.6, // Blade Storm clashes happen several times a match: only eased
-    domain: 1.8, // same for an Awakened Domain
+    // Blade Storm clashes come ~6 times a match. The first and the last (forecast) play at
+    // real speed from just before the lock to early in the Guard Break signature, so their
+    // choreography reads; the ones in between pay that back at the fast-forward speed (was
+    // 1.6x). Measured on 34 Clip duels and league episodes: REC +0.2-0.3 s on average, and
+    // clips that ran close to 60 s stay within ~0.1 s of their old length.
+    clash: 2.0,
+    clashLead: 0.15,
+    clashTail: 2.2, // the Guard Break comes 1.85 s into the clash
+    domain: 1.8, // an Awakened Domain is only eased
     up: 1.6, // tempo gained per real second (eases into fast-forward)
     down: 8, // tempo lost per real second (snaps back toward real speed)
   };
@@ -854,6 +861,97 @@
     impactFx.lastPos = [null, null];
   }
 
+  // Blade Storm Clash look, presentation only like reelFx. Every clash runs the same
+  // fixed 2.2 s in the simulation, so the look is planned here instead: how big this
+  // clash plays (its order in the match and the phase stage), the cause chips, and the
+  // Guard Break signature of the winner. Filled by fxMoment (never in HEADLESS) and by
+  // the clash drawing from read-only match state, with Math.random only; the match never
+  // reads any of it.
+  // Per tier: size of the clash art, screen flash/ring/shake weight, camera zoom weight,
+  // Guard Break slow motion [min scale, real seconds] and signature length (s of play).
+  const CLASH_TIER = [
+    { size: 0.8, flash: 0.65, ring: 0.75, shake: 0.7, cam: 0.75, slow: [0.4, 0.26], sig: 0.55 }, // first clash: small, quick
+    { size: 0.92, flash: 0.85, ring: 0.9, shake: 0.85, cam: 0.9, slow: [0.3, 0.34], sig: 0.65 },
+    { size: 1.04, flash: 1, ring: 1, shake: 1, cam: 1, slow: [0.24, 0.42], sig: 0.75 },
+    { size: 1.2, flash: 1.2, ring: 1.3, shake: 1.2, cam: 1.12, slow: [0.18, 0.56], sig: 0.9 }, // last phase: biggest
+  ];
+  const clashFx = {
+    order: 0, // state.clashes of the clash this look belongs to (1 = first of the match)
+    tier: 0, // index into CLASH_TIER
+    last: false, // the Reels forecast says no clash comes after this one
+    spin: 1, // per-clash variation: mirror and rotation offset of the art
+    rot: 0,
+    chips: [[], []], // cause chips per clash side: [{ text, w }]
+    brk: null, // Guard Break signature playing: see startClashSignature
+  };
+
+  function resetClashFx() {
+    clashFx.order = 0;
+    clashFx.tier = 0;
+    clashFx.last = false;
+    clashFx.chips = [[], []];
+    clashFx.brk = null;
+  }
+
+  // The signature runs on play time (slow motion and tempo included, frozen on pause).
+  function stepClashFx(dt) {
+    const b = clashFx.brk;
+    if (!b) return;
+    b.age += dt;
+    if (b.age >= b.dur) clashFx.brk = null;
+  }
+
+  // Which tier a clash plays at: the first one small and quick, then bigger with the
+  // clash count and the phase stage, the biggest once a core is on its last phase.
+  function clashTierFor(p1, p2, order) {
+    const lastPhase = [p1, p2].some((f) => f.totalPhases > 1 && f.phasesLeft === 1);
+    if (lastPhase || state.finalShowdownTriggered) return 3;
+    if (order <= 1) return 0;
+    return Math.max(p1.phaseStage, p2.phaseStage) >= 2 || order >= 4 ? 2 : 1;
+  }
+
+  // Cause chips: the visible terms of the clash bias in startForceClash, each on the
+  // side it favours, strongest first. The random term is never computed or shown. The
+  // phase and comeback terms both come from lost phases, so one chip covers them.
+  function clashCauseChips(p1, p2) {
+    const phase = (p1.phaseStage - p2.phaseStage) * 0.24;
+    const comeback = (p1.comebackMul - p2.comebackMul) * 0.42;
+    const terms = [
+      ["+OVERDRIVE", (p1.overdriveTimer > 0 ? 0.36 : 0) - (p2.overdriveTimer > 0 ? 0.36 : 0)],
+      ["+HP", (p1.hp / Math.max(1, p1.maxHp) - p2.hp / Math.max(1, p2.maxHp)) * 0.14],
+    ];
+    if (phase && comeback && Math.sign(phase) === Math.sign(comeback)) terms.push(["+COMEBACK", phase + comeback]);
+    else terms.push(["+PHASE", phase], ["+COMEBACK", comeback]);
+    const chips = [[], []];
+    // Under 0.025 (an HP gap below ~18%) the edge is too small to call a cause.
+    for (const [text, w] of terms) if (Math.abs(w) >= 0.025) chips[w > 0 ? 0 : 1].push({ text, w: Math.abs(w) });
+    for (const side of chips) {
+      side.sort((a, b) => b.w - a.w);
+      side.length = Math.min(side.length, 2);
+    }
+    return chips;
+  }
+
+  // Plans the look of the clash that just started (fxMoment "clashStart"; the clash
+  // drawing calls it too if that was missed). Reads the match, never writes it.
+  function primeClashFx() {
+    const cl = state.clash;
+    const p1 = state.fighters[cl.p1Idx];
+    const p2 = state.fighters[cl.p2Idx];
+    const c = clashFx;
+    c.order = state.clashes;
+    if (!p1 || !p2) return c;
+    c.tier = clashTierFor(p1, p2, c.order);
+    const fc = state.forecast;
+    c.last = Boolean(fc && fc.live && fc.seed === state.seed && fc.clashAt && fc.clashAt.length > 1 && c.order === fc.clashAt.length);
+    if (c.last) c.tier = Math.max(c.tier, 2);
+    c.spin = Math.random() < 0.5 ? -1 : 1;
+    c.rot = Math.random() * TWO_PI;
+    c.chips = clashCauseChips(p1, p2);
+    c.brk = null;
+    return c;
+  }
+
   const rndIn = (a, b) => a + Math.random() * (b - a);
 
   // Oriented kinetic compression on a core's body (drawn by drawCoreFighter).
@@ -1323,6 +1421,7 @@
     arenaFx.rings.length = 0;
     resetTension();
     resetImpactFx();
+    resetClashFx();
   }
 
   // Remaining strength (1 to 0) of a timed effect.
@@ -2215,53 +2314,80 @@
           fxRing(arenaFx, d.f.x, d.f.y, "#fde047", d.f.radius, 340, 0.38, 7);
         }
         break;
-      case "clashStart":
-        triggerCamFocus(state.clash.midX, state.clash.midY, 0.12, 0.35, (Math.random() < 0.5 ? 1 : -1) * 0.020);
+      case "clashStart": {
+        // Sized by the clash tier: the first clash is a quick beat, a last-phase clash
+        // pulls both colours in from the frame edge.
+        const cl = state.clash;
+        const look = primeClashFx();
+        const T = CLASH_TIER[look.tier];
+        const cA = state.fighters[cl.p1Idx];
+        const cB = state.fighters[cl.p2Idx];
+        triggerCamFocus(cl.midX, cl.midY, 0.12 * T.cam, 0.35, (Math.random() < 0.5 ? 1 : -1) * 0.020 * T.cam);
         if (reel) {
-          const [rx, ry] = arenaToReel(state.clash.midX, state.clash.midY);
-          fxFlash("#ffffff", 0.2, 0.15);
-          fxRing(reelFx, rx, ry, "#fde047", 180, 34, 0.32, 8);
-          fxShake(8, 0.2);
+          const [rx, ry] = arenaToReel(cl.midX, cl.midY);
+          fxFlash("#ffffff", 0.2 * T.flash, 0.15);
+          fxRing(reelFx, rx, ry, "#fde047", 180 * T.ring, 34, 0.32, 8 * T.ring);
+          if (look.tier >= 2 && cA && cB) {
+            fxRing(reelFx, rx, ry, cA.color, 250 * T.ring, 60, 0.36, 6);
+            fxRing(reelFx, rx, ry, cB.color, 320 * T.ring, 80, 0.4, 6);
+          }
+          if (look.tier >= 3) fxFlash("#fde047", 0.4, 0.4, "edge");
+          fxShake(8 * T.shake, 0.2);
         } else if (desktop) {
-          fxFlash("#fde047", 0.24, 0.22, "edge", arenaFx);
-          fxRing(arenaFx, state.clash.midX, state.clash.midY, "#fde047", 120, 24, 0.30, 6);
+          fxFlash("#fde047", 0.24 * T.flash, 0.22, "edge", arenaFx);
+          fxRing(arenaFx, cl.midX, cl.midY, "#fde047", 120 * T.ring, 24, 0.30, 6);
+          if (look.tier >= 2 && cA && cB) {
+            fxRing(arenaFx, cl.midX, cl.midY, cA.color, 170 * T.ring, 40, 0.34, 4);
+            fxRing(arenaFx, cl.midX, cl.midY, cB.color, 215 * T.ring, 52, 0.38, 4);
+          }
         }
         break;
-      case "clashLock":
+      }
+      case "clashLock": {
         queueThumbPeak("CLASH", 2);
+        const T = CLASH_TIER[clashFx.tier];
         if (reel) {
           const [rx, ry] = arenaToReel(ax, ay);
-          fxFlash("#ffffff", 0.34, 0.16);
-          fxRing(reelFx, rx, ry, "#fde047", 28, 420, 0.30, 10);
-          fxSpeedBurst(reelFx, "#fde047", 0.24, rx, ry);
-          fxShake(12, 0.22);
-          fxPunch(0.045, 0.20, ax, ay);
+          fxFlash("#ffffff", 0.34 * T.flash, 0.16);
+          fxRing(reelFx, rx, ry, "#fde047", 28, 420 * T.ring, 0.30, 10 * T.ring);
+          fxSpeedBurst(reelFx, "#fde047", 0.24 * T.ring, rx, ry);
+          fxShake(12 * T.shake, 0.22);
+          fxPunch(0.045 * T.cam, 0.20, ax, ay);
         } else if (desktop) {
-          fxFlash("#ffffff", 0.24, 0.14, "full", arenaFx);
-          fxRing(arenaFx, ax, ay, "#fde047", 18, 250, 0.28, 7);
-          fxSpeedBurst(arenaFx, "#fde047", 0.22, ax, ay);
-          pushPunch(arenaFx, 0.042, 0.20, ax, ay);
+          fxFlash("#ffffff", 0.24 * T.flash, 0.14, "full", arenaFx);
+          fxRing(arenaFx, ax, ay, "#fde047", 18, 250 * T.ring, 0.28, 7);
+          fxSpeedBurst(arenaFx, "#fde047", 0.22 * T.ring, ax, ay);
+          pushPunch(arenaFx, 0.042 * T.cam, 0.20, ax, ay);
         }
         break;
-      case "guardBreak":
+      }
+      case "guardBreak": {
+        // The winner's signature takes over (drawClashSignature) and the screen effects
+        // switch from the shared clash yellow to the winner's colour.
         queueThumbPeak("GUARD BREAK", 4);
-        triggerCamFocus(ax, ay, 0.22, 0.46, (Math.random() < 0.5 ? 1 : -1) * 0.038);
-        triggerDramaSlow(0.24, 0.42);
+        const T = CLASH_TIER[clashFx.tier];
+        const win = startClashSignature(ax, ay);
+        const wCol = win ? win.color : "#fde047";
+        triggerCamFocus(ax, ay, 0.22 * T.cam, 0.46, (Math.random() < 0.5 ? 1 : -1) * 0.038);
+        triggerDramaSlow(T.slow[0], T.slow[1]);
         if (reel) {
           const [rx, ry] = arenaToReel(ax, ay);
-          fxFlash("#ffffff", 0.4, 0.2);
-          fxRing(reelFx, rx, ry, "#fde047", 40, 620, 0.36, 11);
-          fxSpeedBurst(reelFx, "#fde047", 0.32, rx, ry);
-          fxShake(15, 0.3);
-          fxPunch(0.05, 0.26, ax, ay);
+          fxFlash("#ffffff", 0.4 * T.flash, 0.2);
+          if (clashFx.tier >= 2) fxFlash(wCol, 0.5 * T.flash, 0.4, "edge");
+          fxRing(reelFx, rx, ry, wCol, 40, 620 * T.ring, 0.36, 11 * T.ring);
+          fxRing(reelFx, rx, ry, "#fde047", 30, 420 * T.ring, 0.3, 6);
+          fxSpeedBurst(reelFx, wCol, 0.32 * T.ring, rx, ry);
+          fxShake(15 * T.shake, 0.3);
+          fxPunch(0.05 * T.cam, 0.26, ax, ay);
         } else if (desktop) {
-          fxFlash("#ffffff", 0.28, 0.16, "full", arenaFx);
-          fxFlash("#fde047", 0.40, 0.32, "edge", arenaFx);
-          fxRing(arenaFx, ax, ay, "#fde047", 26, 330, 0.34, 8);
-          fxSpeedBurst(arenaFx, "#fde047", 0.28, ax, ay);
-          pushPunch(arenaFx, 0.05, 0.24, ax, ay);
+          fxFlash("#ffffff", 0.28 * T.flash, 0.16, "full", arenaFx);
+          fxFlash(wCol, 0.40 * T.flash, 0.32, "edge", arenaFx);
+          fxRing(arenaFx, ax, ay, wCol, 26, 330 * T.ring, 0.34, 8);
+          fxSpeedBurst(arenaFx, wCol, 0.28 * T.ring, ax, ay);
+          pushPunch(arenaFx, 0.05 * T.cam, 0.24, ax, ay);
         }
         break;
+      }
       case "skill":
         sound.playSkillFire(d.f && d.f.slot === 0 ? -0.55 : 0.55);
         break;
@@ -4179,6 +4305,23 @@
     state.hudDirty = true;
   }
 
+  // Clash banner (text only, read from the match). The classic name opens the match;
+  // later clashes call the stakes (last phase, a lone overdrive) or count up, so six
+  // clashes in one video never read the same. A rivalry keeps its tag on the first
+  // clash and on every last-phase clash.
+  const CLASH_LINES = ["⚡ BLADES LOCK AGAIN!", "⚡ CLASH #{n}!", "⚡ STORM RISING!", "⚡ CLASH #{n}!", "⚡ NO GROUND GIVEN!"];
+  function clashBannerText(p1, p2, forced) {
+    const n = state.clashes;
+    const lastPhase = [p1, p2].some((f) => f.totalPhases > 1 && f.phasesLeft === 1);
+    const riv = state.intro.rivalry;
+    if (riv && (n <= 1 || lastPhase)) return riv.tag;
+    if (forced) return "⚡ DIRECTOR CLASH ENGAGED!";
+    if (n <= 1) return "⚡ BLADE STORM CLASH!";
+    if (lastPhase) return n % 2 ? "⚡ LAST-PHASE CLASH!" : "⚡ ALL-IN CLASH!";
+    if ((p1.overdriveTimer > 0) !== (p2.overdriveTimer > 0)) return "⚡ OVERDRIVE CLASH!";
+    return CLASH_LINES[(n - 2) % CLASH_LINES.length].replace("{n}", String(n));
+  }
+
   function startForceClash(forced = false, p1Idx = null, p2Idx = null) {
     if (state.clash.active || state.koPending || state.finished) return;
     const alive = state.fighters.filter((f) => f.alive);
@@ -4240,8 +4383,7 @@
     sound.playClashBurst();
     fxMoment("clashStart");
     spawnRipple(cl.midX, cl.midY, "#fde047", 72);
-    const clashTag = state.intro.rivalry ? state.intro.rivalry.tag : (forced ? "⚡ DIRECTOR CLASH ENGAGED!" : "⚡ BLADE STORM CLASH!");
-    triggerAlertBanner(clashTag);
+    triggerAlertBanner(clashBannerText(p1, p2, forced));
     pushKillFeed(`⚡ ${p1.name} vs ${p2.name} BLADE STORM CLASH!`);
     if (ui.parryPill) ui.parryPill.textContent = formatParryPill();
     syncTransport();
@@ -5271,6 +5413,7 @@
 
   function updateVisuals(dt, rawDt) {
     updateImpactFx(dt);
+    stepClashFx(dt);
     if (state.wallFlash > 0) state.wallFlash = Math.max(0, state.wallFlash - dt * 2.6);
     if (state.impactFrameTimer > 0) state.impactFrameTimer = Math.max(0, state.impactFrameTimer - rawDt);
     if (state.duelAlertTimer > 0) {
@@ -5379,7 +5522,7 @@
       const clashProg = clamp(state.clash.timer / Math.max(0.1, state.clash.duration), 0, 1);
       targetCamX = state.clash.midX;
       targetCamY = state.clash.midY;
-      targetZoom = 1.20 + 0.14 * clashProg;
+      targetZoom = 1 + (0.20 + 0.14 * clashProg) * CLASH_TIER[clashFx.tier].cam; // bigger clash, closer camera
       targetTilt = Math.sin(animNow() * 0.024) * (0.012 + 0.012 * clashProg);
       sengitTarget = 0.85;
       targetBars = 26;
@@ -6618,12 +6761,799 @@
     g.restore();
   }
 
+  // ---- Blade Storm Clash choreography (render only) ---------------------------------
+  // One shape language per core, taken from its kit: AETHER rings and polarity orbs,
+  // CRIMSON crescent cuts and a cross, TEMPEST spirals and wind streaks, ABYSS a dark
+  // well with rings falling in, SOLAR rays and a beam, AEGIS hex plates and hex waves,
+  // ZENITH rising chevrons and a falling pillar, WILDCARD cards and coins; any other core
+  // gets arrowheads and a starburst in its colour. While the blades are locked each side
+  // pushes with its own element, sized by its share of the clash bar so the art never
+  // leans before the bar does; at the Guard Break the winner's signature takes over.
+
+  const clashAltCache = new Map();
+  function clashAltColor(f) {
+    let c = clashAltCache.get(f.id);
+    if (!c) {
+      const kit = ARCHETYPES.find((k) => k.id === f.id);
+      c = (kit && kit.secondary) || "#ffffff";
+      clashAltCache.set(f.id, c);
+    }
+    return c;
+  }
+
+  function clashPoly(g, x, y, r, n, rot) {
+    g.beginPath();
+    for (let i = 0; i < n; i++) {
+      const a = rot + (i / n) * TWO_PI;
+      if (i === 0) g.moveTo(x + Math.cos(a) * r, y + Math.sin(a) * r);
+      else g.lineTo(x + Math.cos(a) * r, y + Math.sin(a) * r);
+    }
+    g.closePath();
+  }
+
+  // A tapered crescent facing `ang`: both arcs meet at the tips, thickest in the middle.
+  function clashCrescent(g, x, y, r, ang, span, back) {
+    const r2 = Math.sqrt(r * r + back * back + 2 * r * back * Math.cos(span));
+    const inner = Math.atan2(r * Math.sin(span), r * Math.cos(span) + back);
+    g.beginPath();
+    g.arc(x, y, r, ang - span, ang + span);
+    g.arc(x - Math.cos(ang) * back, y - Math.sin(ang) * back, r2, ang + inner, ang - inner, true);
+    g.closePath();
+  }
+
+  // A thin diamond from (x1, y1) to (x2, y2), half width w at `mid` (0..1) of its length.
+  function clashBlade(g, x1, y1, x2, y2, w, mid = 0.5) {
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const len = Math.hypot(dx, dy) || 1;
+    const nx = (-dy / len) * w;
+    const ny = (dx / len) * w;
+    const mx = x1 + dx * mid;
+    const my = y1 + dy * mid;
+    g.beginPath();
+    g.moveTo(x1, y1);
+    g.lineTo(mx + nx, my + ny);
+    g.lineTo(x2, y2);
+    g.lineTo(mx - nx, my - ny);
+    g.closePath();
+  }
+
+  // An open arrowhead centred on (x, y), pointing along `ang`.
+  function clashChevron(g, x, y, size, ang) {
+    const ca = Math.cos(ang);
+    const sa = Math.sin(ang);
+    g.beginPath();
+    g.moveTo(x - ca * size * 0.5 - sa * size * 0.8, y - sa * size * 0.5 + ca * size * 0.8);
+    g.lineTo(x + ca * size * 0.5, y + sa * size * 0.5);
+    g.lineTo(x - ca * size * 0.5 + sa * size * 0.8, y - sa * size * 0.5 - ca * size * 0.8);
+  }
+
+  // Push elements, drawn under the cores while the blades are locked. o.x/o.y: the core,
+  // o.ang: from the core toward the seam, o.share: its share of the clash bar (0..1),
+  // o.amp: size (tier x share), o.k: line weight (tier), o.hi: highlight colour.
+  const CLASH_PUSH = {
+    aether(g, o) {
+      // Repel barrier: arcs ripple out toward the seam while the polarity orbs circle.
+      for (let i = 0; i < 3; i++) {
+        const ph = (o.now * 0.0032 + i / 3) % 1;
+        g.globalAlpha = (1 - ph) * (0.4 + 0.55 * o.share);
+        g.strokeStyle = o.col;
+        g.lineWidth = (5 - 3 * ph) * o.k;
+        g.beginPath();
+        g.arc(o.x, o.y, (46 + ph * 56) * o.amp, o.ang - 1.15, o.ang + 1.15);
+        g.stroke();
+      }
+      g.globalAlpha = 0.6;
+      g.strokeStyle = o.hi;
+      g.lineWidth = 1.8 * o.k;
+      g.beginPath();
+      g.arc(o.x, o.y, 46 * o.amp, o.ang - 1.15, o.ang + 1.15);
+      g.stroke();
+      for (let i = 0; i < 2; i++) {
+        const a = o.rot + o.now * 0.0065 * o.spin + i * Math.PI;
+        const ox = o.x + Math.cos(a) * 64 * o.amp;
+        const oy = o.y + Math.sin(a) * 64 * o.amp;
+        g.globalAlpha = 0.95;
+        g.fillStyle = i ? o.alt : o.col;
+        g.beginPath();
+        g.arc(ox, oy, 7.5 * o.k, 0, TWO_PI);
+        g.fill();
+        g.fillStyle = o.hi;
+        g.beginPath();
+        g.arc(ox, oy, 3 * o.k, 0, TWO_PI);
+        g.fill();
+      }
+    },
+    crimson(g, o) {
+      // Rending crescents: cuts flick off both flanks of the core, one after another,
+      // curling toward the seam (straight ahead the rival core would hide them).
+      for (let i = 0; i < 4; i++) {
+        const ph = (o.now * 0.0042 + i / 4) % 1;
+        const a = o.ang + (i % 2 ? 1 : -1) * (i < 2 ? 0.85 : 1.55) * o.spin;
+        const d = (22 + ph * 46) * o.amp;
+        g.globalAlpha = Math.sin(ph * Math.PI) * (0.55 + 0.45 * o.share);
+        g.fillStyle = i === 0 ? o.hi : o.col;
+        clashCrescent(g, o.x + Math.cos(a) * d, o.y + Math.sin(a) * d, (40 + 10 * o.share) * o.amp, a + (i % 2 ? -0.35 : 0.35) * o.spin, 0.95, 16 * o.amp);
+        g.fill();
+      }
+    },
+    tempest(g, o) {
+      // Gale spiral: wind arms whirl round the core and streaks stream toward the seam.
+      g.lineCap = "round";
+      for (let i = 0; i < 3; i++) {
+        const base = o.rot + o.now * 0.0105 * o.spin + (i / 3) * TWO_PI;
+        g.globalAlpha = 0.45 + 0.5 * o.share;
+        g.strokeStyle = i === 0 ? o.alt : o.col;
+        g.lineWidth = 3.6 * o.k;
+        g.beginPath();
+        for (let s = 0; s <= 8; s++) {
+          const t = s / 8;
+          const a = base + t * 2.0 * o.spin;
+          const r = (36 + t * 58) * o.amp;
+          if (s === 0) g.moveTo(o.x + Math.cos(a) * r, o.y + Math.sin(a) * r);
+          else g.lineTo(o.x + Math.cos(a) * r, o.y + Math.sin(a) * r);
+        }
+        g.stroke();
+      }
+      const ca = Math.cos(o.ang);
+      const sa = Math.sin(o.ang);
+      g.strokeStyle = o.hi;
+      g.lineWidth = 2.2 * o.k;
+      for (let i = 0; i < 4; i++) {
+        const ph = (o.now * 0.0055 + i * 0.29) % 1;
+        const lat = (i < 2 ? i - 2.2 : i - 0.8) * 26 * o.amp;
+        const d = (10 + ph * 70) * o.amp;
+        const sx = o.x + ca * d - sa * lat;
+        const sy = o.y + sa * d + ca * lat;
+        g.globalAlpha = Math.sin(ph * Math.PI) * 0.8;
+        g.beginPath();
+        g.moveTo(sx - ca * 26 * o.amp, sy - sa * 26 * o.amp);
+        g.lineTo(sx, sy);
+        g.stroke();
+      }
+    },
+    abyss(g, o) {
+      // Gravity well: a dark eye under the core, dashed rings and streaks fall inward.
+      const op = g.globalCompositeOperation;
+      g.globalCompositeOperation = "source-over";
+      g.globalAlpha = 0.4 + 0.3 * o.share;
+      g.fillStyle = "#0b0418";
+      g.beginPath();
+      g.arc(o.x, o.y, 62 * o.amp, 0, TWO_PI);
+      g.fill();
+      g.globalCompositeOperation = op;
+      g.setLineDash([10 * o.amp, 7 * o.amp]);
+      for (let i = 0; i < 3; i++) {
+        const ph = (o.now * 0.0024 + i / 3) % 1; // 0 far out, 1 at the core
+        g.globalAlpha = Math.sin(ph * Math.PI) * (0.5 + 0.5 * o.share);
+        g.strokeStyle = i % 2 ? o.alt : o.col;
+        g.lineWidth = (1.8 + 3 * ph) * o.k;
+        g.lineDashOffset = o.now * 0.03 * o.spin;
+        g.beginPath();
+        g.arc(o.x, o.y, (108 - 66 * ph) * o.amp, 0, TWO_PI);
+        g.stroke();
+      }
+      g.setLineDash([]);
+      g.strokeStyle = o.alt;
+      g.lineWidth = 2.2 * o.k;
+      for (let i = 0; i < 8; i++) {
+        const a = o.rot + (i / 8) * TWO_PI + o.now * 0.0011 * o.spin;
+        const ph = (o.now * 0.0038 + i * 0.37) % 1;
+        const r0 = (116 - 54 * ph) * o.amp;
+        const r1 = r0 - 20 * o.amp;
+        g.globalAlpha = Math.sin(ph * Math.PI) * 0.75;
+        g.beginPath();
+        g.moveTo(o.x + Math.cos(a) * r0, o.y + Math.sin(a) * r0);
+        g.lineTo(o.x + Math.cos(a + 0.14 * o.spin) * r1, o.y + Math.sin(a + 0.14 * o.spin) * r1);
+        g.stroke();
+      }
+    },
+    solar(g, o) {
+      // Corona: flickering rays all round, longest toward the seam, on a hot ring.
+      const n = 12;
+      const r0 = 40 * o.amp;
+      for (let i = 0; i < n; i++) {
+        const a = o.rot + (i / n) * TWO_PI + o.now * 0.0008 * o.spin;
+        const front = Math.max(0, Math.cos(a - o.ang));
+        const len = (18 + 54 * front * front) * o.amp * (0.78 + 0.22 * Math.sin(o.now * 0.028 + i * 2.1)) * (0.7 + 0.5 * o.share);
+        const w = (5.5 + 4 * front) * o.k;
+        const ca = Math.cos(a);
+        const sa = Math.sin(a);
+        g.globalAlpha = 0.55 + 0.4 * o.share;
+        g.fillStyle = i % 2 ? o.alt : o.col;
+        g.beginPath();
+        g.moveTo(o.x + ca * r0 - sa * w, o.y + sa * r0 + ca * w);
+        g.lineTo(o.x + ca * (r0 + len), o.y + sa * (r0 + len));
+        g.lineTo(o.x + ca * r0 + sa * w, o.y + sa * r0 - ca * w);
+        g.closePath();
+        g.fill();
+      }
+      g.globalAlpha = 0.65;
+      g.strokeStyle = o.hi;
+      g.lineWidth = 2.6 * o.k;
+      g.beginPath();
+      g.arc(o.x, o.y, r0, 0, TWO_PI);
+      g.stroke();
+    },
+    aegis(g, o) {
+      // Bastion wall: hex plates braced in an arc toward the seam, inside a hex frame.
+      const plates = o.tier >= 2 ? 5 : 3;
+      const R = (60 + 16 * o.share) * o.amp;
+      const s = 15 * o.amp;
+      const lit = Math.floor(o.now / 110) % plates;
+      for (let i = 0; i < plates; i++) {
+        const a = o.ang + (i - (plates - 1) / 2) * (plates > 3 ? 0.5 : 0.62);
+        const hx = o.x + Math.cos(a) * R;
+        const hy = o.y + Math.sin(a) * R;
+        clashPoly(g, hx, hy, s, 6, a + Math.PI / 6);
+        g.globalAlpha = (i === lit ? 0.5 : 0.22) + 0.3 * o.share;
+        g.fillStyle = o.col;
+        g.fill();
+        g.globalAlpha = 0.95;
+        g.strokeStyle = i === lit ? o.hi : o.alt;
+        g.lineWidth = 2.4 * o.k;
+        g.stroke();
+      }
+      clashPoly(g, o.x, o.y, 48 * o.amp, 6, o.ang + Math.PI / 6);
+      g.globalAlpha = 0.45 + 0.35 * o.share;
+      g.strokeStyle = o.col;
+      g.lineWidth = 2.6 * o.k;
+      g.stroke();
+    },
+    zenith(g, o) {
+      // Ascension: chevrons climb the screen over the core, two spear tips lean in.
+      g.lineCap = "round";
+      g.lineJoin = "round";
+      for (let i = 0; i < 4; i++) {
+        const ph = (o.now * 0.0026 + i / 4) % 1;
+        const cy = o.y + (30 - ph * 128) * o.amp;
+        const w = (26 - 8 * ph) * o.amp;
+        g.globalAlpha = Math.sin(ph * Math.PI) * (0.5 + 0.5 * o.share);
+        g.strokeStyle = i % 2 ? o.alt : o.col;
+        g.lineWidth = 3.8 * o.k;
+        g.beginPath();
+        g.moveTo(o.x - w, cy + w * 0.6);
+        g.lineTo(o.x, cy);
+        g.lineTo(o.x + w, cy + w * 0.6);
+        g.stroke();
+      }
+      for (const side of [-1, 1]) {
+        const a = o.ang + side * 0.8;
+        const r1 = 34 * o.amp;
+        const r2 = (84 + 18 * o.share) * o.amp;
+        clashBlade(g, o.x + Math.cos(a) * r1, o.y + Math.sin(a) * r1, o.x + Math.cos(a) * r2, o.y + Math.sin(a) * r2, 6.5 * o.amp, 0.3);
+        g.globalAlpha = 0.55 + 0.4 * o.share;
+        g.fillStyle = o.col;
+        g.fill();
+        g.globalAlpha = 0.85;
+        g.strokeStyle = o.alt;
+        g.lineWidth = 1.6 * o.k;
+        g.stroke();
+      }
+    },
+    wildcard(g, o) {
+      // Card fan: a hand of cards spreads toward the seam while coins circle the core.
+      const cards = o.tier >= 2 ? 5 : 4;
+      const R = (62 + 12 * o.share) * o.amp;
+      const cw = 16 * o.amp;
+      const chh = 23 * o.amp;
+      for (let i = 0; i < cards; i++) {
+        const a = o.ang + (i - (cards - 1) / 2) * 0.52 + Math.sin(o.now * 0.005 + i * 1.3) * 0.05;
+        g.save();
+        g.translate(o.x + Math.cos(a) * R, o.y + Math.sin(a) * R);
+        g.rotate(a + Math.PI / 2);
+        g.globalAlpha = 0.35 + 0.4 * o.share;
+        g.fillStyle = o.col;
+        g.fillRect(-cw / 2, -chh / 2, cw, chh);
+        g.globalAlpha = 0.95;
+        g.strokeStyle = o.alt;
+        g.lineWidth = 2.2 * o.k;
+        g.strokeRect(-cw / 2, -chh / 2, cw, chh);
+        g.fillStyle = o.hi;
+        g.beginPath();
+        g.arc(0, 0, 2.8 * o.k, 0, TWO_PI);
+        g.fill();
+        g.restore();
+      }
+      g.strokeStyle = o.hi;
+      g.lineWidth = 1.4 * o.k;
+      for (let i = 0; i < 3; i++) {
+        const a = o.rot + o.now * 0.005 * o.spin + (i / 3) * TWO_PI;
+        const cx = o.x + Math.cos(a) * 48 * o.amp;
+        const cy = o.y + Math.sin(a) * 48 * o.amp;
+        g.globalAlpha = 0.95;
+        g.fillStyle = o.alt;
+        g.beginPath();
+        g.arc(cx, cy, 5.5 * o.k, 0, TWO_PI);
+        g.fill();
+        g.beginPath();
+        g.moveTo(cx - 2.2 * o.k, cy - 2.2 * o.k);
+        g.lineTo(cx + 2.2 * o.k, cy + 2.2 * o.k);
+        g.stroke();
+      }
+    },
+    generic(g, o) {
+      // Any other core: arrowheads in its colour march toward the seam on both flanks.
+      g.lineJoin = "round";
+      g.lineCap = "round";
+      g.strokeStyle = o.col;
+      g.lineWidth = 3.6 * o.k;
+      for (let i = 0; i < 3; i++) {
+        const ph = (o.now * 0.004 + i / 3) % 1;
+        g.globalAlpha = Math.sin(ph * Math.PI) * (0.5 + 0.5 * o.share);
+        for (const side of [-1, 1]) {
+          const a = o.ang + side * 0.85;
+          const d = (44 + ph * 44) * o.amp;
+          clashChevron(g, o.x + Math.cos(a) * d, o.y + Math.sin(a) * d, 17 * o.amp, a);
+          g.stroke();
+        }
+      }
+    },
+  };
+
+  // Guard Break signatures, drawn over the cores for CLASH_TIER[].sig seconds of play.
+  // b: the record from startClashSignature (b.x/b.y break point, b.ang launch line toward
+  // the loser, b.lx/b.ly where the loser was struck). o.a: progress 0..1, o.sc: tier size.
+  const CLASH_SIG = {
+    aether(g, b, o) {
+      // Polar collapse: the blue and red orbs spiral into the break point and fuse into
+      // a void ring that blows outward, with a repel wave rolling after the loser.
+      const inP = clamp(o.a / 0.24, 0, 1);
+      if (inP < 1) {
+        for (let i = 0; i < 2; i++) {
+          const a = b.ang + Math.PI / 2 + i * Math.PI + inP * 2.4 * o.spin;
+          const r = (1 - inP * inP) * 100 * o.sc;
+          const x = b.x + Math.cos(a) * r;
+          const y = b.y + Math.sin(a) * r;
+          g.globalAlpha = 1;
+          g.fillStyle = i ? o.alt : o.col;
+          g.beginPath();
+          g.arc(x, y, 10 * o.sc, 0, TWO_PI);
+          g.fill();
+          g.fillStyle = o.hi;
+          g.beginPath();
+          g.arc(x, y, 4 * o.sc, 0, TWO_PI);
+          g.fill();
+        }
+      }
+      const p = clamp((o.a - 0.2) / 0.8, 0, 1);
+      if (p <= 0) return;
+      const e = easeOutCubic(p);
+      const rings = [["#c084fc", 1, 14], [o.col, 0.7, 7], [o.alt, 0.48, 6]];
+      if (o.tier >= 3) rings.push([o.hi, 1.3, 4]);
+      for (const [col, k, w] of rings) {
+        g.globalAlpha = (1 - p) * 0.95;
+        g.strokeStyle = col;
+        g.lineWidth = w * o.sc * (1 - p) + 1;
+        g.beginPath();
+        g.arc(b.x, b.y, 14 + e * 200 * o.sc * k, 0, TWO_PI);
+        g.stroke();
+      }
+      g.strokeStyle = o.hi;
+      g.lineWidth = 2.4 * o.sc;
+      g.globalAlpha = (1 - p) * 0.85;
+      for (let i = 0; i < 8; i++) {
+        const a = o.rot + (i * Math.PI) / 4;
+        g.beginPath();
+        g.moveTo(b.x + Math.cos(a) * e * 60 * o.sc, b.y + Math.sin(a) * e * 60 * o.sc);
+        g.lineTo(b.x + Math.cos(a) * e * 165 * o.sc, b.y + Math.sin(a) * e * 165 * o.sc);
+        g.stroke();
+      }
+      g.strokeStyle = o.col;
+      g.lineWidth = (10 * (1 - p) + 1) * o.sc;
+      g.beginPath();
+      g.arc(b.x, b.y, 30 + e * 300 * o.sc, b.ang - 0.75, b.ang + 0.75);
+      g.stroke();
+    },
+    crimson(g, b, o) {
+      // Cross rend: two long cuts cross where the loser was struck (a third across the
+      // launch line from tier 2); each wipes in, hangs, and fades.
+      const L = 260 * o.sc;
+      const fade = 1 - clamp((o.a - 0.5) / 0.5, 0, 1);
+      const tilt = o.spin * 0.14;
+      const cuts = [b.ang + Math.PI / 4 + tilt, b.ang - Math.PI / 4 + tilt];
+      if (o.tier >= 2) cuts.push(b.ang + Math.PI / 2 - tilt * 0.5);
+      for (let i = 0; i < cuts.length; i++) {
+        const t = clamp((o.a - i * 0.08) / 0.14, 0, 1);
+        if (t <= 0) continue;
+        const ux = Math.cos(cuts[i]);
+        const uy = Math.sin(cuts[i]);
+        const len = (i === 2 ? 0.75 : 1) * L;
+        const x1 = b.lx - (ux * len) / 2;
+        const y1 = b.ly - (uy * len) / 2;
+        const x2 = x1 + ux * len * easeOutCubic(t);
+        const y2 = y1 + uy * len * easeOutCubic(t);
+        g.globalAlpha = fade;
+        g.fillStyle = o.col;
+        clashBlade(g, x1, y1, x2, y2, 12 * o.sc * (0.45 + 0.55 * fade), 0.55);
+        g.fill();
+        g.fillStyle = o.hi;
+        clashBlade(g, x1, y1, x2, y2, 3.6 * o.sc, 0.55);
+        g.fill();
+      }
+      // Sparks shed off the cross.
+      g.fillStyle = o.alt;
+      for (let i = 0; i < 6; i++) {
+        const s = b.seeds[i];
+        const a = b.ang + (s - 0.5) * 2.4;
+        const d = (20 + o.a * (120 + s * 120)) * o.sc;
+        g.globalAlpha = fade * 0.9;
+        clashBlade(g, b.lx + Math.cos(a) * d, b.ly + Math.sin(a) * d, b.lx + Math.cos(a) * (d + 18 * o.sc), b.ly + Math.sin(a) * (d + 18 * o.sc), 3 * o.sc);
+        g.fill();
+      }
+    },
+    tempest(g, b, o) {
+      // Cyclone burst: spiral blade arms unwind from the break point while wind
+      // crescents chase the loser down the launch line.
+      const e = easeOutCubic(clamp(o.a / 0.7, 0, 1));
+      const fade = 1 - clamp((o.a - 0.45) / 0.55, 0, 1);
+      const arms = o.tier >= 2 ? 4 : 3;
+      g.lineCap = "round";
+      for (let i = 0; i < arms; i++) {
+        const base = o.rot + (i / arms) * TWO_PI + o.a * 5 * o.spin;
+        g.strokeStyle = i % 2 ? o.alt : o.col;
+        g.globalAlpha = fade * 0.85;
+        g.lineWidth = (9 - 6 * o.a) * o.sc;
+        g.beginPath();
+        for (let s = 0; s <= 10; s++) {
+          const t = s / 10;
+          const a = base + t * 2.6 * o.spin;
+          const r = 10 + t * 200 * e * o.sc;
+          if (s === 0) g.moveTo(b.x + Math.cos(a) * r, b.y + Math.sin(a) * r);
+          else g.lineTo(b.x + Math.cos(a) * r, b.y + Math.sin(a) * r);
+        }
+        g.stroke();
+      }
+      const ca = Math.cos(b.ang);
+      const sa = Math.sin(b.ang);
+      for (let i = 0; i < 3; i++) {
+        const d = 40 + clamp(o.a * 1.5 - i * 0.12, 0, 1) * 400 * o.sc;
+        const lat = (i - 1) * 30 * o.sc;
+        g.globalAlpha = fade * 0.95;
+        g.fillStyle = i === 1 ? o.hi : o.col;
+        clashCrescent(g, b.x + ca * d - sa * lat, b.y + sa * d + ca * lat, 34 * o.sc, b.ang, 1.0, 14 * o.sc);
+        g.fill();
+      }
+    },
+    abyss(g, b, o) {
+      // Event horizon: a black well opens where the loser was struck, an accretion ring
+      // spins round it and streaks fall in, then it snaps shut with a flash.
+      const grow = easeOutCubic(clamp(o.a / 0.22, 0, 1));
+      const shut = clamp((o.a - 0.7) / 0.2, 0, 1);
+      const R = 58 * o.sc * grow * (1 - shut * shut);
+      if (R > 0.5) {
+        const op = g.globalCompositeOperation;
+        g.globalCompositeOperation = "source-over";
+        g.globalAlpha = 0.9;
+        g.fillStyle = "#05010d";
+        g.beginPath();
+        g.arc(b.lx, b.ly, R, 0, TWO_PI);
+        g.fill();
+        g.globalCompositeOperation = op;
+        g.globalAlpha = 0.95;
+        g.strokeStyle = o.col;
+        g.lineWidth = 4.5 * o.sc;
+        g.stroke();
+        g.strokeStyle = o.alt;
+        g.lineWidth = 3 * o.sc;
+        g.beginPath();
+        g.ellipse(b.lx, b.ly, R * 1.9, R * 0.5, o.rot + o.a * 3.2 * o.spin, 0, TWO_PI);
+        g.stroke();
+        g.strokeStyle = o.hi;
+        g.lineWidth = 2 * o.sc;
+        for (let i = 0; i < 10; i++) {
+          const a = o.rot + i * (TWO_PI / 10) + o.a * 1.6 * o.spin;
+          const ph = (o.a * 2.6 + b.seeds[i]) % 1;
+          const r0 = R * (3.6 - 2.3 * ph);
+          g.globalAlpha = Math.sin(ph * Math.PI) * 0.85;
+          g.beginPath();
+          g.moveTo(b.lx + Math.cos(a) * r0, b.ly + Math.sin(a) * r0);
+          g.lineTo(b.lx + Math.cos(a + 0.2 * o.spin) * (r0 - 26 * o.sc), b.ly + Math.sin(a + 0.2 * o.spin) * (r0 - 26 * o.sc));
+          g.stroke();
+        }
+      }
+      if (shut > 0) {
+        const p = clamp((o.a - 0.7) / 0.3, 0, 1);
+        g.globalAlpha = 1 - p;
+        g.strokeStyle = o.alt;
+        g.lineWidth = (8 * (1 - p) + 1) * o.sc;
+        g.beginPath();
+        g.arc(b.lx, b.ly, 8 + easeOutCubic(p) * 150 * o.sc, 0, TWO_PI);
+        g.stroke();
+      }
+    },
+    solar(g, b, o) {
+      // Solar lance: a wide beam fires down the launch line from the break point, a
+      // sunburst at its root and flares skipping off to the sides.
+      const ext = easeOutCubic(clamp(o.a / 0.14, 0, 1));
+      const fade = 1 - clamp((o.a - 0.35) / 0.65, 0, 1);
+      const beams = o.tier >= 2 ? [[0, 1, 1], [0.3, 0.7, 0.45], [-0.3, 0.7, 0.45]] : [[0, 1, 1]];
+      g.lineCap = "round";
+      for (const [off, lenK, wK] of beams) {
+        const a = b.ang + off;
+        const len = 430 * o.sc * ext * lenK;
+        const W = (32 * fade + 2) * o.sc * wK;
+        const x2 = b.x + Math.cos(a) * len;
+        const y2 = b.y + Math.sin(a) * len;
+        for (const [col, wk, al] of [[o.alt, 1, 0.55], [o.col, 0.6, 0.9], [o.hi, 0.24, 1]]) {
+          g.globalAlpha = fade * al;
+          g.strokeStyle = col;
+          g.lineWidth = W * wk;
+          g.beginPath();
+          g.moveTo(b.x, b.y);
+          g.lineTo(x2, y2);
+          g.stroke();
+        }
+      }
+      const rays = 12;
+      const r0 = 16 * o.sc;
+      for (let i = 0; i < rays; i++) {
+        const a = o.rot + (i / rays) * TWO_PI;
+        const len = (40 + 90 * (1 - o.a)) * o.sc * (i % 2 ? 0.6 : 1);
+        const w = 6 * o.sc;
+        const rc = Math.cos(a);
+        const rs = Math.sin(a);
+        g.globalAlpha = fade * 0.9;
+        g.fillStyle = i % 2 ? o.alt : o.col;
+        g.beginPath();
+        g.moveTo(b.x + rc * r0 - rs * w, b.y + rs * r0 + rc * w);
+        g.lineTo(b.x + rc * (r0 + len), b.y + rs * (r0 + len));
+        g.lineTo(b.x + rc * r0 + rs * w, b.y + rs * r0 - rc * w);
+        g.closePath();
+        g.fill();
+      }
+      g.fillStyle = o.hi;
+      for (let i = 0; i < 4; i++) {
+        const s = b.seeds[i];
+        const a = b.ang + (i % 2 ? 1 : -1) * (0.45 + s * 0.5);
+        const d = (30 + o.a * (260 + s * 160)) * o.sc;
+        g.globalAlpha = fade;
+        g.beginPath();
+        g.arc(b.x + Math.cos(a) * d, b.y + Math.sin(a) * d, 5 * o.sc, 0, TWO_PI);
+        g.fill();
+      }
+    },
+    aegis(g, b, o) {
+      // Bastion nova: hexagonal shock waves roll out of the break point, flat face to the
+      // loser, while a wall of hex plates slams after it.
+      const waves = o.tier >= 2 ? 3 : 2;
+      for (let k = 0; k < waves; k++) {
+        const p = clamp((o.a - k * 0.13) / 0.7, 0, 1);
+        if (p <= 0 || p >= 1) continue;
+        clashPoly(g, b.x, b.y, 20 + easeOutCubic(p) * 210 * o.sc, 6, b.ang + Math.PI / 6);
+        g.globalAlpha = (1 - p) * 0.95;
+        g.strokeStyle = k === 0 ? o.col : k === 1 ? o.alt : o.hi;
+        g.lineWidth = (11 - 8 * p) * o.sc;
+        g.stroke();
+      }
+      const ca = Math.cos(b.ang);
+      const sa = Math.sin(b.ang);
+      const d = 30 + easeOutCubic(clamp(o.a / 0.3, 0, 1)) * 120 * o.sc;
+      const fade = 1 - clamp((o.a - 0.45) / 0.55, 0, 1);
+      for (let i = -1; i <= 1; i++) {
+        const px = b.x + ca * (d - Math.abs(i) * 10 * o.sc) - sa * i * 32 * o.sc;
+        const py = b.y + sa * (d - Math.abs(i) * 10 * o.sc) + ca * i * 32 * o.sc;
+        clashPoly(g, px, py, 17 * o.sc, 6, b.ang + Math.PI / 6);
+        g.globalAlpha = 0.55 * fade;
+        g.fillStyle = o.col;
+        g.fill();
+        g.globalAlpha = fade;
+        g.strokeStyle = o.hi;
+        g.lineWidth = 2.6 * o.sc;
+        g.stroke();
+      }
+    },
+    zenith(g, b, o) {
+      // Summit lance: a pillar of light drops from the top of the arena onto the loser's
+      // spot, the impact rings out, and chevrons rise off the winner.
+      const drop = easeOutCubic(clamp(o.a / 0.12, 0, 1));
+      const fade = 1 - clamp((o.a - 0.4) / 0.6, 0, 1);
+      const top = WALL_PAD;
+      const pillars = o.tier >= 2 ? [[0, 1, 0], [-44, 0.45, 0.06], [44, 0.45, 0.06]] : [[0, 1, 0]];
+      g.lineCap = "butt";
+      for (const [dx, wK, delay] of pillars) {
+        const dd = easeOutCubic(clamp((o.a - delay) / 0.12, 0, 1));
+        if (dd <= 0) continue;
+        const x = b.lx + dx * o.sc;
+        const yEnd = top + (b.ly - top) * dd;
+        const W = (28 * fade + 3) * o.sc * wK;
+        for (const [col, wk, al] of [[o.alt, 1, 0.6], [o.col, 0.55, 0.95], [o.hi, 0.2, 1]]) {
+          g.globalAlpha = fade * al;
+          g.strokeStyle = col;
+          g.lineWidth = W * wk;
+          g.beginPath();
+          g.moveTo(x, top);
+          g.lineTo(x, yEnd);
+          g.stroke();
+        }
+      }
+      if (drop >= 1) {
+        const p = clamp((o.a - 0.12) / 0.6, 0, 1);
+        g.globalAlpha = 1 - p;
+        g.strokeStyle = o.col;
+        g.lineWidth = (8 * (1 - p) + 1) * o.sc;
+        g.beginPath();
+        g.arc(b.lx, b.ly, 10 + easeOutCubic(p) * 140 * o.sc, 0, TWO_PI);
+        g.stroke();
+      }
+      g.lineCap = "round";
+      g.lineJoin = "round";
+      for (let i = 0; i < 3; i++) {
+        const t = clamp(o.a * 1.4 - i * 0.15, 0, 1);
+        if (t <= 0) continue;
+        const cy = o.wy - (24 + t * 170) * o.sc;
+        const w = 24 * o.sc;
+        g.globalAlpha = fade * (1 - t * 0.5);
+        g.strokeStyle = i % 2 ? o.alt : o.col;
+        g.lineWidth = 5 * o.sc;
+        g.beginPath();
+        g.moveTo(o.wx - w, cy + w * 0.6);
+        g.lineTo(o.wx, cy);
+        g.lineTo(o.wx + w, cy + w * 0.6);
+        g.stroke();
+      }
+    },
+    wildcard(g, b, o) {
+      // Jackpot spray: cards fan out down the launch line and gold coins burst round them.
+      const cards = o.tier >= 2 ? 7 : 5;
+      const fade = 1 - clamp((o.a - 0.45) / 0.55, 0, 1);
+      const out = easeOutCubic(clamp(o.a * 1.6, 0, 1));
+      const cw = 23 * o.sc;
+      const chh = 32 * o.sc;
+      for (let i = 0; i < cards; i++) {
+        const s = b.seeds[i];
+        const a = b.ang + (i / (cards - 1) - 0.5) * 1.6 + (s - 0.5) * 0.2;
+        const d = 24 + out * (170 + s * 90) * o.sc;
+        g.save();
+        g.translate(b.x + Math.cos(a) * d, b.y + Math.sin(a) * d);
+        g.rotate(a + Math.PI / 2 + o.a * (4 + s * 4) * o.spin);
+        g.globalAlpha = 0.6 * fade;
+        g.fillStyle = o.col;
+        g.fillRect(-cw / 2, -chh / 2, cw, chh);
+        g.globalAlpha = fade;
+        g.strokeStyle = o.alt;
+        g.lineWidth = 2.6 * o.sc;
+        g.strokeRect(-cw / 2, -chh / 2, cw, chh);
+        g.fillStyle = o.hi;
+        g.beginPath();
+        g.arc(0, 0, 3.4 * o.sc, 0, TWO_PI);
+        g.fill();
+        g.restore();
+      }
+      g.strokeStyle = o.hi;
+      g.lineWidth = 1.6 * o.sc;
+      for (let i = 0; i < 10; i++) {
+        const s = b.seeds[(i + 3) % b.seeds.length];
+        const a = b.ang + (i / 9 - 0.5) * 2.6 + (s - 0.5) * 0.3;
+        const d = 18 + out * (110 + s * 170) * o.sc;
+        const cx = b.x + Math.cos(a) * d;
+        const cy = b.y + Math.sin(a) * d;
+        g.globalAlpha = fade;
+        g.fillStyle = o.alt;
+        g.beginPath();
+        g.arc(cx, cy, 8 * o.sc, 0, TWO_PI);
+        g.fill();
+        g.beginPath();
+        g.moveTo(cx - 3.2 * o.sc, cy - 3.2 * o.sc);
+        g.lineTo(cx + 3.2 * o.sc, cy + 3.2 * o.sc);
+        g.stroke();
+      }
+    },
+    generic(g, b, o) {
+      // Any other core: a starburst at the break point and arrowheads down the launch line.
+      const e = easeOutCubic(clamp(o.a / 0.5, 0, 1));
+      const fade = 1 - clamp((o.a - 0.4) / 0.6, 0, 1);
+      for (let i = 0; i < 12; i++) {
+        const a = o.rot + (i / 12) * TWO_PI;
+        const len = (30 + e * 130) * o.sc * (i % 2 ? 0.6 : 1);
+        g.globalAlpha = fade * 0.9;
+        g.fillStyle = i % 2 ? o.hi : o.col;
+        clashBlade(g, b.x, b.y, b.x + Math.cos(a) * len, b.y + Math.sin(a) * len, 6 * o.sc, 0.25);
+        g.fill();
+      }
+      g.strokeStyle = o.col;
+      g.lineWidth = 5 * o.sc;
+      g.lineJoin = "round";
+      g.lineCap = "round";
+      for (let i = 0; i < 3; i++) {
+        const d = 40 + clamp(o.a * 1.5 - i * 0.15, 0, 1) * 300 * o.sc;
+        g.globalAlpha = fade;
+        clashChevron(g, b.x + Math.cos(b.ang) * d, b.y + Math.sin(b.ang) * d, 26 * o.sc, b.ang);
+        g.stroke();
+      }
+    },
+  };
+
+  // One scratch object for the per-frame draw parameters (no allocation per frame).
+  const clashDrawOpts = { x: 0, y: 0, ang: 0, share: 0.5, u: 0, now: 0, amp: 1, k: 1, col: "#ffffff", alt: "#ffffff", hi: "#ffffff", spin: 1, rot: 0, tier: 0, a: 0, sc: 1, wx: 0, wy: 0 };
+
+  function drawClashPush(g, f, ang, share, u, now, hi) {
+    const look = clashFx;
+    const T = CLASH_TIER[look.tier];
+    const o = clashDrawOpts;
+    o.x = f.x;
+    o.y = f.y;
+    o.ang = ang;
+    o.share = share;
+    o.u = u;
+    o.now = now;
+    // Bigger for the side holding more of the bar, a little bigger as the push builds.
+    o.amp = T.size * (0.78 + 0.5 * share) * (0.86 + 0.14 * u);
+    o.k = T.size;
+    o.col = f.color;
+    o.alt = clashAltColor(f);
+    o.hi = hi;
+    o.spin = look.spin * (f.slot % 2 ? -1 : 1);
+    o.rot = look.rot + f.slot * 1.3;
+    o.tier = look.tier;
+    g.save();
+    (CLASH_PUSH[f.id] || CLASH_PUSH.generic)(g, o);
+    g.restore();
+  }
+
+  // Starts the winner's Guard Break signature. Called by fxMoment("guardBreak"), which
+  // stepClash fires right after it settles cl.resolvedWinner. Returns the winner.
+  function startClashSignature(x, y) {
+    const cl = state.clash;
+    if (cl.resolvedWinner !== 0 && cl.resolvedWinner !== 1) return null;
+    const w = state.fighters[cl.resolvedWinner === 0 ? cl.p1Idx : cl.p2Idx];
+    const l = state.fighters[cl.resolvedWinner === 0 ? cl.p2Idx : cl.p1Idx];
+    if (!w || !l) return null;
+    if (clashFx.order !== state.clashes) primeClashFx();
+    const dir = cl.resolvedWinner === 0 ? 1 : -1;
+    const seeds = [];
+    for (let i = 0; i < 12; i++) seeds.push(Math.random());
+    clashFx.brk = {
+      id: w.id,
+      col: w.color,
+      alt: clashAltColor(w),
+      x,
+      y,
+      ang: Math.atan2(dir * Math.sin(cl.axisAng), dir * Math.cos(cl.axisAng)),
+      lx: l.x, // where the loser was struck (it is launched from here)
+      ly: l.y,
+      wSlot: w.slot,
+      tier: clashFx.tier,
+      spin: clashFx.spin,
+      rot: clashFx.rot,
+      seeds,
+      age: 0,
+      dur: CLASH_TIER[clashFx.tier].sig,
+    };
+    return w;
+  }
+
+  function drawClashSignature(g, useGlow, isLight) {
+    const b = clashFx.brk;
+    if (!b) return;
+    const w = state.fighters[b.wSlot];
+    const o = clashDrawOpts;
+    o.a = clamp(b.age / b.dur, 0, 1);
+    o.sc = CLASH_TIER[b.tier].size;
+    o.col = b.col;
+    o.alt = b.alt;
+    o.hi = isLight && !useGlow ? "#0f172a" : "#ffffff";
+    o.spin = b.spin;
+    o.rot = b.rot;
+    o.tier = b.tier;
+    o.now = animNow();
+    o.wx = w ? w.x : b.x;
+    o.wy = w ? w.y : b.y;
+    g.save();
+    if (useGlow) g.globalCompositeOperation = "lighter";
+    (CLASH_SIG[b.id] || CLASH_SIG.generic)(g, b, o);
+    g.restore();
+  }
+
   function drawBladeStormClash(g, cl, p1, p2, now, useGlow, isLight) {
     if (!p1 || !p2) return;
     const lockX = (p1.x + p2.x) * 0.5;
     const lockY = (p1.y + p2.y) * 0.5;
     const perp = cl.axisAng + Math.PI * 0.5;
     const isAct1 = cl.timer < 0.35;
+    // The look of this clash (tier, variation); planned at clashStart, or here if missed.
+    if (clashFx.order !== state.clashes) primeClashFx();
+    const T = CLASH_TIER[clashFx.tier];
 
     g.save();
     if (useGlow) g.globalCompositeOperation = "lighter";
@@ -6631,7 +7561,7 @@
     if (isAct1) {
       // Act 1: Magnetic convergence tethers + contracting target lock ring
       const p = clamp(cl.timer / 0.35, 0, 1);
-      const pullR = lerp(115, 24, easeOutCubic(p));
+      const pullR = lerp(115, 24, easeOutCubic(p)) * T.size;
       g.strokeStyle = "#fde047";
       g.globalAlpha = 0.3 + 0.65 * p;
       g.lineWidth = 2 + 2.5 * p;
@@ -6662,29 +7592,11 @@
     const decisive = Math.abs(cl.balance) >= 0.08;
     const leadCol = decisive ? (p1Leads ? p1.color : p2.color) : "#fde047";
 
-    // Competing energy pressure domes pushing into the clash seam
-    const dome1R = 42 + balFrac * 46 + 10 * u;
-    const dome2R = 42 + (1 - balFrac) * 46 + 10 * u;
-    const drawDome = (fx, fy, r, col, dirSign, domShare) => {
-      const strong = domShare >= 0.52;
-      g.save();
-      g.globalAlpha = 0.08 + domShare * 0.28;
-      g.fillStyle = col;
-      g.beginPath();
-      g.arc(fx, fy, r, cl.axisAng + (dirSign > 0 ? -1.15 : Math.PI - 1.15), cl.axisAng + (dirSign > 0 ? 1.15 : Math.PI + 1.15));
-      g.closePath();
-      g.fill();
-
-      g.globalAlpha = strong ? (0.55 + domShare * 0.40) : (0.28 + domShare * 0.25);
-      g.strokeStyle = col;
-      g.lineWidth = strong ? 3.8 + domShare * 2.6 : 1.8 + domShare * 1.4;
-      g.beginPath();
-      g.arc(fx, fy, r, cl.axisAng + (dirSign > 0 ? -1.05 : Math.PI - 1.05), cl.axisAng + (dirSign > 0 ? 1.05 : Math.PI + 1.05));
-      g.stroke();
-      g.restore();
-    };
-    drawDome(p1.x, p1.y, dome1R, p1.color, 1, balFrac);
-    drawDome(p2.x, p2.y, dome2R, p2.color, -1, 1 - balFrac);
+    // Each side pushes into the seam with its own element (CLASH_PUSH), sized by its
+    // share of the bar, so the art leans exactly when and as far as the bar does.
+    const hi = isLight && !useGlow ? "#0f172a" : "#ffffff";
+    drawClashPush(g, p1, cl.axisAng, balFrac, u, now, hi);
+    drawClashPush(g, p2, cl.axisAng + Math.PI, 1 - balFrac, u, now, hi);
 
     // Split tug-of-war perimeter ring biased cleanly by winner share
     const splitAng = cl.axisAng + (balFrac - 0.5) * Math.PI * 1.5;
@@ -6700,8 +7612,8 @@
     g.arc(lockX, lockY, 66 + 10 * u, splitAng, cl.axisAng + Math.PI * 1.5);
     g.stroke();
 
-    // Multi-layered sweeping crescent blade-storm arcs
-    const bladeCount = 5;
+    // Multi-layered sweeping crescent blade-storm arcs (more of them in bigger clashes)
+    const bladeCount = 3 + clashFx.tier;
     for (let k = 0; k < bladeCount; k++) {
       const dir = k % 2 === 0 ? 1 : -1;
       const rad = 28 + k * 9.5 + Math.sin(now * 0.04 + k) * 4;
@@ -6749,7 +7661,7 @@
     }
 
     // Anime 4-point star flare core at lock midpoint (aura shifts to dominant fighter)
-    const flare = 15 + 11 * u + Math.sin(now * 0.075) * 5;
+    const flare = (15 + 11 * u + Math.sin(now * 0.075) * 5) * T.size;
     const starR = flare * (1.7 + 0.5 * u);
     g.save();
     g.translate(lockX, lockY);
@@ -6873,6 +7785,43 @@
     const curX = barX + splitW;
     g.fillStyle = "#ffffff";
     g.fillRect(curX - 1.5, barY - 2.5, 3, barH + 5);
+
+    // Cause chips (clashCauseChips): on each fighter's half of the panel, on the panel's
+    // far side from the cores. They pop in with the convergence and fade early in the push.
+    const chipFade = clamp((1.1 - cl.timer) / 0.25, 0, 1);
+    if (chipFade > 0 && clashFx.order === state.clashes) {
+      const chipH = 15;
+      const rows = Math.max(clashFx.chips[0].length, clashFx.chips[1].length);
+      const roomUp = tagY - 24 - rows * (chipH + 3) > WALL_PAD + 4;
+      const roomDown = tagY + 20 + rows * (chipH + 3) < H - WALL_PAD - 4;
+      const up = tagY < lockY ? roomUp || !roomDown : !roomDown && roomUp;
+      g.font = "900 10px 'Segoe UI', sans-serif";
+      g.textAlign = "center";
+      g.textBaseline = "middle";
+      for (let side = 0; side < 2; side++) {
+        const col = side === 0 ? cp1.color : cp2.color;
+        clashFx.chips[side].forEach((chip, i) => {
+          const pop = clamp((cl.timer - 0.03 - (i * 2 + side) * 0.05) / 0.1, 0, 1);
+          if (pop <= 0) return;
+          const cw = g.measureText(chip.text).width + 12;
+          const cx = side === 0 ? barX + cw / 2 : barX + barW - cw / 2;
+          const cy = up ? -24 - 3 - chipH / 2 - i * (chipH + 3) : 20 + 3 + chipH / 2 + i * (chipH + 3);
+          const s = 0.6 + 0.4 * easeOutBack(pop);
+          g.save();
+          g.translate(cx, cy);
+          g.scale(s, s);
+          g.globalAlpha = chipFade * Math.min(1, pop * 2);
+          g.fillStyle = "rgba(6, 10, 22, 0.94)";
+          g.fillRect(-cw / 2, -chipH / 2, cw, chipH);
+          g.strokeStyle = col;
+          g.lineWidth = 1.4;
+          g.strokeRect(-cw / 2, -chipH / 2, cw, chipH);
+          g.fillStyle = col;
+          g.fillText(chip.text, 0, 0.5);
+          g.restore();
+        });
+      }
+    }
 
     g.restore();
   }
@@ -7395,6 +8344,9 @@
     }
 
     drawImpactTop(ctx, isLight, useGlow);
+
+    // Guard Break signature of the clash winner: over the cores, under the numbers.
+    if (clashFx.brk && !state.finished) drawClashSignature(ctx, useGlow, isLight);
 
     // Clean Pop-In Combat Numbers
     for (const t of state.texts) {
@@ -12624,11 +13576,13 @@
   }
 
   // Plays `seed` to the KO off-screen and notes when the moments worth watching at
-  // real speed happen: phase breaks, the Final Showdown, Royale eliminations (clashes
-  // and domains are eased while they run, see reelTempoTarget). Called by resetMatch,
-  // which then rebuilds the live match from the same seed.
+  // real speed happen: phase breaks, the Final Showdown, Royale eliminations, and when
+  // each Blade Storm Clash starts (the first and last play at real speed, the rest are
+  // eased like domains, see reelTempoTarget). Called by resetMatch, which then rebuilds
+  // the live match from the same seed.
   function forecastMatch(seed) {
     const moments = [];
+    const clashAt = [];
     let lastBreak = null;
     let showdown = false;
     let alive = -1;
@@ -12643,9 +13597,10 @@
       for (const f of state.fighters) if (f.alive) n += 1;
       if (alive >= 0 && n < alive) moments.push(t);
       alive = n;
+      if (state.clashes > clashAt.length) clashAt.push(t);
     };
     const r = simulateDuel(seed, watch);
-    const fc = { seed, time: r.winner >= 0 ? r.time : null, winner: r.winner, moments, odds: null, live: true };
+    const fc = { seed, time: r.winner >= 0 ? r.time : null, winner: r.winner, moments, clashAt, odds: null, live: true };
     if (state.fighters.length === 2 && state.showOdds) fc.odds = matchOdds();
     return fc;
   }
@@ -12695,8 +13650,9 @@
   }
 
   // Auto tempo target for this frame: real speed for the hook, the face-off, slow-mo,
-  // each forecast moment (a beat before and after) and the last TEMPO.finale seconds;
-  // clashes and domains eased; TEMPO.fast for the stretches in between.
+  // each forecast moment (a beat before and after), the first and last clash and the last
+  // TEMPO.finale seconds; other clashes and domains at their own speeds; TEMPO.fast for the
+  // stretches in between.
   function reelTempoTarget() {
     if (!state.autoTempo || HEADLESS || state.simSpeed !== 1 || !(state.clipMode || recorderState.active)) return 1;
     if (state.preroll.active || state.intro.active || state.koPending) return 1;
@@ -12710,13 +13666,20 @@
     if (known) {
       if (t >= fc.time - TEMPO.finale) return 1;
       for (const m of fc.moments) if (t >= m - TEMPO.lead && t <= m + TEMPO.tail) return 1;
+      // The first and the last clash at real speed so their choreography reads.
+      const ca = fc.clashAt;
+      if (ca && ca.length) {
+        if (t >= ca[0] - TEMPO.clashLead && t <= ca[0] + TEMPO.clashTail) return 1;
+        const last = ca[ca.length - 1];
+        if (t >= last - TEMPO.clashLead && t <= last + TEMPO.clashTail) return 1;
+      }
     } else {
       // No forecast (tournament, director action, REC started mid-match): judge from
       // what is on screen and play the endgame at real speed.
       const alive = state.fighters.filter((f) => f.alive);
       if (state.finalShowdownTriggered || (alive.length <= 2 && alive.some((f) => f.phasesLeft === 1))) return 1;
     }
-    if (state.clash.active) return TEMPO.clash;
+    if (state.clash.active) return state.clashes === 1 ? 1 : TEMPO.clash; // no forecast: the first one still reads
     if (state.domain.active) return TEMPO.domain;
     return TEMPO.fast;
   }
