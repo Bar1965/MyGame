@@ -8518,6 +8518,29 @@
   const PROMPT_FOR = 3;
   const PROMPT_TEXT = "CALL IT BEFORE THE KO";
 
+  // Duel HUD band above the arena, top to bottom: the series strip (a lead callout
+  // takes its place for a moment), the momentum bar, names and HP, the phase segments
+  // with "VS" between them, the clash meters, then the phase tags with the clock and
+  // its pills (Sudden Overdrive DMG multiplier on the left, fast-forward on the right).
+  const REEL_BAND = { momentumY: 253, nameY: 292, barY: 316, barH: 28, meterY: 350, meterH: 11, tagY: 381, pillY: 366, pillH: 30 };
+  // Lead callouts. The lead flips on the same 4% hysteresis as simulateDuel's flip count,
+  // but a callout also needs the new lead to hold for a beat, a minimum margin, a gap
+  // since the last one and a free label slot, so jitter around even never repeats it.
+  // On 105 live duels (S1 and S2 rules): 0-3 callouts per match, 1.2 on average,
+  // against 1.6 raw flips.
+  const LEAD_CALL = {
+    sample: 0.25, // s of match time between lead samples
+    hyst: 0.04, // HP-share lead that counts as leading
+    hold: 0.25, // s the new lead must hold...
+    minLead: 0.045, // ...and at least this margin
+    cooldown: 4, // s of match time between two callouts
+    max: 3, // callouts per match at most
+    comeback: 0.2, // deficit (share of all HP) the new leader climbed out of: COMEBACK
+    waitMs: 2600, // how long a callout may wait for the label slot before it is dropped
+    showMs: 1800, // on screen this long
+  };
+  const OD_COUNTDOWN = 3; // s of "OVERDRIVE IN 3..2..1" before Sudden Overdrive
+
   const lerp = (a, b, t) => a + (b - a) * t;
   const easeOutCubic = (x) => 1 - Math.pow(1 - x, 3);
   const easeOutBack = (x) => 1 + 2.4 * Math.pow(x - 1, 3) + 1.4 * Math.pow(x - 1, 2);
@@ -9062,8 +9085,8 @@
   function drawReelFighterHud(g, f, slot) {
     const left = slot === 0;
     const barW = 380;
-    const barH = 28;
-    const barY = 332;
+    const barH = REEL_BAND.barH;
+    const barY = REEL_BAND.barY;
     const outerX = left ? REEL_MARGIN_X : REEL_W - REEL_MARGIN_X;
     const innerX = left ? REEL_MARGIN_X + barW : REEL_W - REEL_MARGIN_X - barW;
 
@@ -9090,14 +9113,14 @@
     const hitFlash = hitAge < 90 ? 1 - hitAge / 90 : 0;
 
     const nameSize = reelFitSize(g, f.name, 260, 44);
-    reelText(g, f.name, outerX, 300, nameSize, f.color, left ? "left" : "right");
+    reelText(g, f.name, outerX, REEL_BAND.nameY, nameSize, f.color, left ? "left" : "right");
     g.save();
     if (shakeMag > 0) g.translate((Math.random() - 0.5) * 2 * shakeMag, (Math.random() - 0.5) * shakeMag);
     const hpTxt = f.alive ? String(Math.ceil(Math.max(0, f.hp))) : "KO";
     // On the last legs the HP number and the last segment throb red with the heartbeat.
     const heart = f.alive ? dangerBeat(f) : 0;
     const hpCol = !f.alive ? "#f43f5e" : hitFlash > 0 ? "#fecaca" : heart > 0.35 ? "#f87171" : "#ffffff";
-    reelText(g, hpTxt, innerX, 300, 40 + Math.round(4 * heart), hpCol, left ? "right" : "left");
+    reelText(g, hpTxt, innerX, REEL_BAND.nameY, 40 + Math.round(4 * heart), hpCol, left ? "right" : "left");
 
     // One segment per phase, sized by that phase's HP, anchored at the centre:
     // damage eats the outer segment first and the last phase sits next to "VS".
@@ -9158,6 +9181,7 @@
       g.stroke();
     }
     g.restore();
+    const ready = drawClashMeter(g, f, left, outerX, barW);
 
     // Row under the bars: phase tag only (the timer sits under "VS"). The skill rule
     // and pips moved to the ribbon below the arena, where they can be read.
@@ -9175,7 +9199,79 @@
       tagColor = Math.floor((state.elapsed - pb.at) / 0.15) % 2 === 0 ? "#ffffff" : f.color;
     }
     if (currentLeagueEpisode()) tag = `${leagueRecord(ARCHETYPES.indexOf(f.kit))} • ${tag}`;
-    reelText(g, tag, outerX, 380, reelFitSize(g, tag, 225, 30, 800), tagColor, left ? "left" : "right", 800);
+    // An overcharged core waits for the other one to fill up: the tag announces it
+    // until the clash starts (usually about a second, sometimes several).
+    if (ready) {
+      tag = "CLASH READY!";
+      tagColor = Math.sin(animNow() / 95) > 0 ? "#ffffff" : "#fde047"; // in step with the meter
+    }
+    reelText(g, tag, outerX, REEL_BAND.tagY, reelFitSize(g, tag, 225, 30, 800), tagColor, left ? "left" : "right", 800);
+  }
+
+  // Clash meter under the HP bar: the tension that starts a Blade Storm Clash once both
+  // cores reach 100. It fills from the outer edge toward "VS", so the two meters race
+  // to the middle and the ~6 s between clashes reads as a countdown. Gold for both
+  // cores: it is clash energy, not health. Returns true while the core is overcharged.
+  function drawClashMeter(g, f, left, outerX, barW) {
+    const now = animNow();
+    const y = REEL_BAND.meterY;
+    const h = REEL_BAND.meterH;
+    const x0 = left ? outerX : outerX - barW;
+    const target = clamp(f.tension || 0, 0, 100);
+    // Render-only memo: the fill eases toward the tension, and the clash start (both
+    // meters spent at once) flashes the spent bar white as it drains.
+    const m = f.hudMeter || (f.hudMeter = { v: target, lastT: now, spentAt: -1e9 });
+    const dt = clamp((now - m.lastT) / 1000, 0, 0.1);
+    m.lastT = now;
+    if (target < m.v - 40) m.spentAt = now;
+    m.v += (target - m.v) * Math.min(1, dt * (target < m.v ? 9 : 14));
+    if (introClock() !== null || Math.abs(target - m.v) < 0.05) m.v = target;
+    const live = f.alive && state.running && !state.finished && !state.koPending && !state.clash.active;
+    const ready = live && Boolean(f.overcharged);
+    const pulse = ready ? 0.5 + 0.5 * Math.sin(now / 95) : 0;
+
+    reelRoundRect(g, x0, y, barW, h, h / 2);
+    if (ready) {
+      // Soft halo from two wide translucent strokes (no shadowBlur on the HUD).
+      g.save();
+      g.strokeStyle = "#fde047";
+      g.globalAlpha *= 0.14 + 0.16 * pulse;
+      g.lineWidth = 16;
+      g.stroke();
+      g.globalAlpha *= 1.8;
+      g.lineWidth = 8;
+      g.stroke();
+      g.restore();
+    }
+    g.fillStyle = "rgba(15, 23, 42, 0.9)";
+    g.fill();
+    const frac = clamp(m.v / 100, 0, 1);
+    if (frac > 0.004) {
+      const fw = Math.max(h, barW * frac);
+      reelRoundRect(g, left ? x0 : x0 + barW - fw, y, fw, h, h / 2);
+      g.fillStyle = ready ? (pulse > 0.5 ? "#ffffff" : "#fde047") : frac >= 0.75 ? "#fde047" : "#f59e0b";
+      g.fill();
+      // Bright leading edge, so even a slow passive fill visibly moves.
+      if (!ready && frac < 0.995) {
+        const ex = left ? x0 + fw - 5 : x0 + barW - fw + 1;
+        g.fillStyle = "rgba(255, 251, 235, 0.95)";
+        g.fillRect(ex, y + 2, 4, h - 4);
+      }
+    }
+    // Quarter notches: progress toward the clash can be read at a glance.
+    g.fillStyle = "rgba(2, 6, 23, 0.75)";
+    for (let k = 1; k < 4; k++) g.fillRect(x0 + (barW * k) / 4 - 1, y + 1, 2, h - 2);
+    const spent = now - m.spentAt;
+    if (spent < 260) {
+      reelRoundRect(g, x0, y, barW, h, h / 2);
+      g.fillStyle = `rgba(255, 255, 255, ${(0.85 * (1 - spent / 260)).toFixed(3)})`;
+      g.fill();
+    }
+    reelRoundRect(g, x0, y, barW, h, h / 2);
+    g.lineWidth = 2;
+    g.strokeStyle = ready ? "#ffffff" : frac >= 0.75 ? "rgba(253, 224, 71, 0.85)" : "rgba(148, 163, 184, 0.45)";
+    g.stroke();
+    return ready;
   }
 
   // A skill card: the face-off card and the ribbon slot are one component, so what
@@ -10181,6 +10277,286 @@
 
   // One transient prompt line under the arena, once per match (seconds 4-7),
   // pushed back while a big callout is on screen.
+  // --- Duel band: momentum, lead callouts, Sudden Overdrive ------------------------
+  // Render-only memo for the duel band, keyed on the fighter objects (resetMatch builds
+  // new ones, so every match starts clean). The simulation never reads it. Leads are
+  // sampled on the match clock, so tempo and frame rate never change when a callout
+  // fires; callouts are shown on the render clock, so they stay readable at any tempo.
+  const bandHud = { a: null, b: null };
+
+  function bandHudFor(a, b) {
+    if (bandHud.a !== a || bandHud.b !== b) {
+      Object.assign(bandHud, {
+        a, b, nextSample: 0, sign: 0, called: 0, pend: null, deficit: [0, 0], lastCallAt: -1e9, calls: 0,
+        queued: null, label: null, shown: 0.5, lastT: animNow(), flashAt: -1e9, odTick: null, odMul: null, odAt: -1e9, log: [],
+      });
+    }
+    return bandHud;
+  }
+
+  // HP-share lead of the left core: the "who leads" measure of simulateDuel.
+  function leadShare(a, b) {
+    return remainingHp(a) / totalHpFor(a) - remainingHp(b) / totalHpFor(b);
+  }
+
+  // One lead sample per LEAD_CALL.sample s of match time. A flip uses simulateDuel's 4%
+  // hysteresis; it becomes a callout once the new lead has held and grown enough, the
+  // last callout is far enough back and the match has callouts left. COMEBACK when the
+  // new leader had been behind by LEAD_CALL.comeback of all its HP since it last led.
+  function sampleLead(m, a, b, now) {
+    const t = state.elapsed;
+    if (t < m.nextSample) return;
+    m.nextSample = t + LEAD_CALL.sample;
+    const lead = leadShare(a, b);
+    if (lead < 0) m.deficit[0] = Math.max(m.deficit[0], -lead);
+    if (lead > 0) m.deficit[1] = Math.max(m.deficit[1], lead);
+    const sg = lead > LEAD_CALL.hyst ? 1 : lead < -LEAD_CALL.hyst ? -1 : m.sign;
+    if (m.sign === 0 && sg !== 0) {
+      // First lead of the match: nothing changed hands yet.
+      m.called = sg;
+      m.deficit[sg > 0 ? 0 : 1] = 0;
+    } else if (sg !== m.sign) {
+      m.pend = sg !== m.called ? { sign: sg, since: t } : null;
+    }
+    m.sign = sg;
+    const p = m.pend;
+    if (!p || t - p.since < LEAD_CALL.hold || Math.abs(lead) < LEAD_CALL.minLead) return;
+    const slot = sg > 0 ? 0 : 1;
+    if (t - m.lastCallAt >= LEAD_CALL.cooldown && m.calls < LEAD_CALL.max) {
+      m.queued = { kind: m.deficit[slot] >= LEAD_CALL.comeback ? "comeback" : "lead", slot, at: now, t };
+      m.lastCallAt = t;
+    }
+    m.called = sg;
+    m.deficit[slot] = 0;
+    m.pend = null;
+  }
+
+  // The one transient label slot is taken: story hook, secret or alert banner (the
+  // order renderReel draws them in), the "call it" prompt or the overdrive countdown.
+  function reelLabelBusy() {
+    if (state.preroll.active || introClock() !== null || (!state.running && !state.finished)) return true;
+    if (state.finished) return false;
+    if (state.secretBanner || (state.duelAlertTimer > 0 && ui.duelAlertBanner)) return true;
+    if (overdriveCountdownLeft() !== null) return true;
+    return state.promptAt !== null && state.elapsed - state.promptAt <= PROMPT_FOR;
+  }
+
+  // Per Reels frame (duels): lead samples, the label queue and the overdrive ticks.
+  // Returns the memo, or null outside a live duel.
+  function stepBandHud(now) {
+    const [a, b] = state.fighters;
+    if (state.fighters.length !== 2 || !a || !b) return null;
+    const m = bandHudFor(a, b);
+    const dt = clamp((now - m.lastT) / 1000, 0, 0.1);
+    m.lastT = now;
+    const live = state.running && !state.finished && !state.koPending && !state.preroll.active && !state.intro.active;
+    if (live) sampleLead(m, a, b, now);
+    // Momentum bar target: the lead through a soft gain, so a 4% lead already moves the
+    // split visibly and a big one does not pin it to the edge.
+    const target = 0.5 + 0.5 * Math.tanh(2.4 * leadShare(a, b));
+    m.shown += (target - m.shown) * Math.min(1, dt * 6);
+    if (introClock() !== null || !state.running) m.shown = target;
+
+    // Label queue: one callout at a time, never over another label.
+    const busy = reelLabelBusy();
+    const over = state.finished || state.koPending;
+    if (m.label && (busy || over)) m.label.endAt = Math.min(m.label.endAt, now + 150);
+    if (m.label && now >= m.label.endAt) m.label = null;
+    if (m.queued && (over || now - m.queued.at > LEAD_CALL.waitMs)) m.queued = null;
+    if (!m.label && m.queued && !busy && live) {
+      const q = m.queued;
+      m.queued = null;
+      m.label = { kind: q.kind, slot: q.slot, at: now, endAt: now + LEAD_CALL.showMs };
+      m.calls += 1;
+      m.flashAt = now;
+      m.log.push({ t: +state.elapsed.toFixed(2), detectedAt: q.t, kind: q.kind, slot: q.slot });
+      if (!HEADLESS) sound.playLeadChange(q.kind === "comeback", q.slot === 0 ? -0.35 : 0.35);
+    }
+
+    // Sudden Overdrive: a tick per countdown second.
+    const left = overdriveCountdownLeft();
+    const tick = left === null ? null : Math.ceil(left);
+    if (tick !== null && tick !== m.odTick && !HEADLESS) sound.playIntroCue("tick", 0);
+    m.odTick = tick;
+    return m;
+  }
+
+  // Momentum bar under the series strip: the two cores' colours split where the HP
+  // lead puts it, a notch marks even, and a lead callout flashes it.
+  function drawMomentumBar(g, a, b, m) {
+    const now = animNow();
+    const w = 520;
+    const h = 10;
+    const x = REEL_W / 2 - w / 2;
+    const y = REEL_BAND.momentumY - h / 2;
+    const split = x + w * clamp(m.shown, 0.03, 0.97);
+    g.save();
+    reelRoundRect(g, x - 3, y - 3, w + 6, h + 6, (h + 6) / 2);
+    g.fillStyle = "rgba(2, 6, 23, 0.92)";
+    g.fill();
+    g.save();
+    reelRoundRect(g, x, y, w, h, h / 2);
+    g.clip();
+    g.fillStyle = a.color;
+    g.fillRect(x, y, split - x, h);
+    g.fillStyle = b.color;
+    g.fillRect(split, y, x + w - split, h);
+    const fl = now - m.flashAt;
+    if (fl < 450) {
+      g.fillStyle = `rgba(255, 255, 255, ${(0.7 * (1 - fl / 450)).toFixed(3)})`;
+      g.fillRect(x, y, w, h);
+    }
+    g.fillStyle = "rgba(2, 6, 23, 0.7)";
+    g.fillRect(x + w / 2 - 1, y, 2, h);
+    g.restore();
+    // Split marker: grows for a moment when the lead changes hands.
+    const pop = fl < 450 ? 1 + 0.6 * (1 - fl / 450) : 1;
+    const mh = (h + 12) * pop;
+    reelRoundRect(g, split - 3.5, REEL_BAND.momentumY - mh / 2, 7, mh, 3.5);
+    g.fillStyle = "#ffffff";
+    g.fill();
+    g.lineWidth = 2;
+    g.strokeStyle = "rgba(2, 6, 23, 0.92)";
+    g.stroke();
+    g.restore();
+  }
+
+  // Opacity of the lead callout now (0 when none): it takes the series strip's place.
+  function bandLabelAlpha(m) {
+    if (!m || !m.label) return 0;
+    const now = animNow();
+    return clamp((now - m.label.at) / 140, 0, 1) * clamp((m.label.endAt - now) / 220, 0, 1);
+  }
+
+  // LEAD CHANGE / COMEBACK in the strip row, in the new leader's colour, with a chevron
+  // pointing at its side of the HUD.
+  function drawBandLabel(g, m) {
+    const alpha = bandLabelAlpha(m);
+    if (alpha <= 0) return;
+    const L = m.label;
+    const f = state.fighters[L.slot];
+    if (!f) return;
+    const comeback = L.kind === "comeback";
+    const text = comeback ? "COMEBACK!" : "LEAD CHANGE!";
+    const age = animNow() - L.at;
+    const scale = 1 + (comeback ? 0.35 : 0.22) * (1 - easeOutCubic(clamp(age / 220, 0, 1)));
+    const size = comeback ? 38 : 36;
+    g.save();
+    g.globalAlpha *= alpha;
+    g.font = `900 ${size}px ${REEL_FONT}`;
+    const tw = g.measureText(text).width;
+    const chev = 24;
+    const w = tw + chev + 64;
+    const h = size + 14;
+    // A little above the strip's own line, so the pill clears the momentum bar.
+    const cy = REEL_STRIP_Y - 6;
+    g.translate(REEL_W / 2, cy);
+    g.scale(scale, scale);
+    reelRoundRect(g, -w / 2, -h / 2, w, h, h / 2);
+    g.fillStyle = "rgba(2, 6, 23, 0.92)";
+    g.fill();
+    g.lineWidth = 4;
+    g.strokeStyle = comeback ? "#fde047" : f.color;
+    g.stroke();
+    // Text and chevron side by side; the chevron sits toward (and points at) the leader.
+    const toLeft = L.slot === 0;
+    const textX = toLeft ? (chev + 10) / 2 : -(chev + 10) / 2;
+    reelText(g, text, textX, 1, size, comeback ? "#fde047" : f.color);
+    const cx = toLeft ? textX - tw / 2 - 14 - chev / 2 : textX + tw / 2 + 14 + chev / 2;
+    const dir = toLeft ? -1 : 1;
+    g.beginPath();
+    g.moveTo(cx - dir * chev * 0.35, -chev * 0.5);
+    g.lineTo(cx + dir * chev * 0.45, 0);
+    g.lineTo(cx - dir * chev * 0.35, chev * 0.5);
+    g.closePath();
+    g.fillStyle = f.color;
+    g.fill();
+    g.lineWidth = 3;
+    g.strokeStyle = "rgba(2, 6, 23, 0.92)";
+    g.stroke();
+    g.restore();
+  }
+
+  // Seconds left before Sudden Overdrive while its countdown shows, else null. Match
+  // state and the director's forecast only, so the director can play it at real speed:
+  // no countdown when this seed's KO comes first.
+  function overdriveCountdownLeft() {
+    if (state.fighters.length !== 2 || !state.running || state.finished || state.koPending) return null;
+    const left = TUNE.overdriveStart - state.elapsed;
+    if (left <= 0 || left > OD_COUNTDOWN) return null;
+    const fc = state.forecast;
+    if (fc && fc.live && fc.seed === state.seed && fc.time !== null && fc.time < TUNE.overdriveStart) return null;
+    return left;
+  }
+
+  // Sudden Overdrive damage multiplier now: the ramp applyDamage uses (it restarts from
+  // x1 when the Final Showdown begins after it). Read-only copy; keep the two in step.
+  function overdriveDmgMul() {
+    let rampClock = state.elapsed;
+    if (state.finalShowdownAt !== null) rampClock = Math.min(rampClock, TUNE.overdriveStart + (state.elapsed - state.finalShowdownAt));
+    return rampClock >= TUNE.overdriveStart ? 1 + (rampClock - TUNE.overdriveStart) * TUNE.overdriveRamp : 1;
+  }
+
+  // Clock under "VS". It turns into "OVERDRIVE IN 3..2..1" before Sudden Overdrive, then
+  // runs orange with the DMG multiplier in a pill on its left (the fast-forward pill
+  // sits on its right).
+  function drawReelClock(g, m) {
+    const y = REEL_BAND.tagY;
+    const left = overdriveCountdownLeft();
+    if (left !== null) {
+      const n = Math.ceil(left);
+      const into = n - left; // 0..1 into this second
+      const pop = 1 + 0.45 * (1 - easeOutCubic(clamp(into / 0.25, 0, 1)));
+      g.save();
+      g.font = `900 26px ${REEL_FONT}`;
+      const tw = g.measureText("OVERDRIVE IN").width;
+      const total = tw + 14 + 24;
+      const w = total + 56;
+      const h = REEL_BAND.pillH + 4;
+      const x0 = REEL_W / 2 - total / 2;
+      reelRoundRect(g, REEL_W / 2 - w / 2, y - h / 2, w, h, h / 2);
+      g.fillStyle = "rgba(69, 10, 10, 0.92)";
+      g.fill();
+      g.lineWidth = 3;
+      g.strokeStyle = into < 0.2 ? "#ffffff" : "#f97316";
+      g.stroke();
+      reelText(g, "OVERDRIVE IN", x0, y + 1, 26, "#fed7aa", "left", 900);
+      g.translate(x0 + tw + 14 + 12, y + 1);
+      g.scale(pop, pop);
+      reelText(g, String(n), 0, 0, 34, "#fb923c", "center", 900);
+      g.restore();
+      return;
+    }
+    const od = state.fighters.length === 2 && state.elapsed >= TUNE.overdriveStart && !state.finished;
+    reelText(g, formatTime(state.elapsed), REEL_W / 2, y, 30, od ? "#fb923c" : "#e2e8f0", "center", 800);
+    if (!od || state.koPending || !m) return;
+    const mul = Math.floor(overdriveDmgMul() * 10) / 10;
+    const now = animNow();
+    if (m.odMul !== mul) {
+      if (m.odMul !== null) m.odAt = now;
+      m.odMul = mul;
+    }
+    const w = 128;
+    const h = REEL_BAND.pillH;
+    const x = REEL_W / 2 - 64 - w;
+    const py = REEL_BAND.pillY;
+    const hot = clamp(1 - (now - m.odAt) / 350, 0, 1);
+    g.save();
+    reelRoundRect(g, x, py, w, h, 12);
+    g.fillStyle = "rgba(2, 6, 23, 0.85)";
+    g.fill();
+    if (hot > 0) {
+      g.fillStyle = `rgba(249, 115, 22, ${(0.45 * hot).toFixed(3)})`;
+      g.fill();
+    }
+    g.lineWidth = 2.5;
+    g.strokeStyle = "#f97316";
+    g.stroke();
+    reelText(g, "DMG", x + 11, py + h / 2 + 1, 20, "#fdba74", "left", 900);
+    reelText(g, `×${mul.toFixed(1)}`, x + w - 10, py + h / 2 + 1, 25 + Math.round(4 * hot), "#ffffff", "right", 900);
+    g.restore();
+  }
+
   function drawReelPrompt(g, calloutActive) {
     if (!state.running || state.finished || state.koPending) return;
     if (state.promptAt === null) {
@@ -10236,12 +10612,12 @@
   function drawTempoBadge(g) {
     const m = state.tempo.mul;
     const a = clamp((m - 1.05) / 0.35, 0, 1);
-    if (a <= 0 || state.finished || state.koPending) return;
+    if (a <= 0 || state.finished || state.koPending || overdriveCountdownLeft() !== null) return;
     const w = 112;
-    const h = 40;
     const duel = state.fighters.length <= 2;
+    const h = duel ? REEL_BAND.pillH : 40;
     const x = duel ? REEL_W / 2 + 64 : REEL_ARENA.x + REEL_ARENA.size - w - 16;
-    const y = duel ? 360 : REEL_ARENA.y + 16;
+    const y = duel ? REEL_BAND.pillY : REEL_ARENA.y + 16;
     const cy = y + h / 2;
     g.save();
     g.globalAlpha = a;
@@ -10435,6 +10811,7 @@
     const pre = state.preroll.active;
     const t = introClock();
     const hudAlpha = pre ? 0 : state.preroll.used && t !== null ? clamp(t / 0.25, 0, 1) : 1;
+    const band = stepBandHud(now);
     if (hudAlpha > 0) {
       g.save();
       g.globalAlpha = hudAlpha;
@@ -10444,19 +10821,24 @@
         if (p1 && p2) {
           drawReelFighterHud(g, p1, 0);
           drawReelFighterHud(g, p2, 1);
+          if (band) drawMomentumBar(g, p1, p2, band);
         }
         // Timer sits under "VS" so it never collides with the HP numbers above the bars.
-        reelText(g, "VS", REEL_W / 2, 346, 30, "#fde047");
-        reelText(g, formatTime(state.elapsed), REEL_W / 2, 380, 30, "#e2e8f0", "center", 800);
+        reelText(g, "VS", REEL_W / 2, REEL_BAND.barY + REEL_BAND.barH / 2, 30, "#fde047");
+        drawReelClock(g, band);
       }
       g.restore();
     }
     drawTempoBadge(g);
     const strip = reelSeriesLabel();
-    g.save();
-    g.globalAlpha = 0.85;
-    reelText(g, strip, REEL_W / 2, REEL_STRIP_Y, reelFitSize(g, strip, 760, 34, 800), nova ? "#a5b4fc" : "#94a3b8", "center", 800);
-    g.restore();
+    const labelA = bandLabelAlpha(band);
+    if (labelA < 1) {
+      g.save();
+      g.globalAlpha = 0.85 * (1 - labelA);
+      reelText(g, strip, REEL_W / 2, REEL_STRIP_Y, reelFitSize(g, strip, 760, 34, 800), nova ? "#a5b4fc" : "#94a3b8", "center", 800);
+      g.restore();
+    }
+    drawBandLabel(g, band);
     if (pre) drawSkillIntro(g);
     else if (state.preroll.used && t !== null) drawSkillIntro(g, t);
 
@@ -10487,7 +10869,7 @@
 
     drawSkillLinks(g);
     drawSkillRibbon(g);
-    drawReelPrompt(g, calloutActive);
+    drawReelPrompt(g, calloutActive || labelA > 0);
     drawFxRings(g, reelFx, now);
     drawConfetti(g);
     if (state.finished) drawReelResultCard(g);
@@ -12705,6 +13087,8 @@
     const duel = state.fighters.length <= 2;
     const pb = state.lastPhaseBreak;
     if (duel && pb && t - pb.at < TEMPO.tail) return 1;
+    // The Sudden Overdrive countdown in the HUD band counts real seconds.
+    if (overdriveCountdownLeft() !== null) return 1;
     const fc = state.forecast;
     const known = fc && fc.live && fc.seed === state.seed && fc.time !== null;
     if (known) {
@@ -13526,6 +13910,15 @@
       });
       return rngState !== before;
     },
+    // Duel HUD band (QA): lead callouts shown this match, the momentum split and the
+    // Sudden Overdrive readouts. hudTick(ms) runs the band's per-frame step on a given
+    // render clock without drawing (callout counts over many seeds).
+    hudBand: () => {
+      const m = bandHud;
+      if (!m.a || m.a !== state.fighters[0]) return null;
+      return { calls: m.calls, log: m.log.map((x) => ({ ...x })), shown: m.shown, sign: m.sign, label: m.label ? m.label.kind : null, queued: m.queued ? m.queued.kind : null, odLeft: overdriveCountdownLeft(), dmgMul: overdriveDmgMul() };
+    },
+    hudTick: (ms) => Boolean(stepBandHud(ms)),
     // Reels frame effects currently alive (QA of the presentation layer).
     fx: () => ({
       stamp: reelFx.stamp ? reelFx.stamp.text : null,
