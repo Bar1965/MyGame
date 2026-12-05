@@ -18,6 +18,24 @@
     // total HP), so the Final Showdown lasts ~8s instead of evaporating in ~4s.
     earlyPhaseHpMul: 0.8,
     finalPhaseHpMul: 1.4,
+    // Season 3 mechanics (ruleset 3). Every one is off here, so rulesets 1-2 never reach
+    // their code and replay exactly; the numbers only matter while a flag is on.
+    deflect: false, // a facing blade bats an enemy projectile back at its shooter
+    deflectArc: 0.5, // cos of the widest blade-to-path angle that still deflects
+    deflectRally: 3, // returns before the next blade bursts the projectile
+    deflectSpeed: 1.12, // speed gained per return
+    deflectCooldown: 0, // s before a blade can win another fresh projectile
+    deflectDamage: 1, // damage multiplier of a returned projectile
+    wallSkillAegis: 0, // wall bounces without a skill that fire AEGIS's skill (0 = off)
+    wallSkillCrimson: 0, // same for CRIMSON
+    wallSkillPower: 1, // damage (and AEGIS heal) multiplier of a wall-fired skill
+    wallStep: 0, // px the arena wall closes at each Phase Break (0 = off)
+    crackStagger: false, // a wall slam while "cracked" (just lost a phase) staggers
+    crackedTime: 4, // s a core stays cracked after losing a phase
+    staggerTime: 1.4, // s a stagger lasts at most (the first hit taken ends it)
+    earnedCounter: false, // a parry-streak finisher gives a READ: the next dash in is countered
+    readTime: 2.5, // s a READ lasts
+    counterDamage: 12, // damage of the counter strike
   };
 
   // Rulesets ("patches"). A balance patch changes the result of every seed, so each
@@ -66,9 +84,36 @@
       // big, a title and one line. Presentation only; it never changes a match.
       teaser: { core: "wildcard", title: "NEW CHALLENGER", line: "EPISODE 1 • RELEGATION MATCH" },
     },
-    // Season 3 patch: mechanics for the middle of a fight, each behind its own TUNE flag.
+    // Season 3 patch: mechanics for the middle of a fight, each behind its own TUNE flag
+    // (deflect, wall-bounce skills, wall step, cracked stagger, earned counter), tuned with
+    // off-screen duels of the league cores. Deflect costs AETHER most of all (its orbs meet
+    // the rival's blade head-on), so its Reverse Pulse comes one block sooner; the closing
+    // wall and wall-fired Novas favour AEGIS, so its blade hits a little lighter.
     // No patch notes yet, so the Patch Notes video keeps showing Season 2's.
-    { id: 3, fromSeason: 3, name: "S3 Patch", kits: {}, tune: {} },
+    {
+      id: 3,
+      fromSeason: 3,
+      name: "S3 Patch",
+      kits: {
+        aether: {
+          threshold: 3,
+          skillShort: "3 Blocks: 10% Heal + Repel Orbs",
+          skillDesc: "Every 3 Repel Barrier blocks: heals 10% HP (max 2x/phase) & fires Convergence + Divergence Orbs.",
+        },
+        aegis: {
+          damage: 12.5,
+          skillDesc: "Heavy non-reversing core. After blocking 38 DMG: erupts Bastion Nova + heals 12% HP (max 2x/phase). Every 10 wall bounces: a half-power Nova.",
+        },
+        crimson: {
+          skillDesc: "Every 3 hits (even blocked): slashes Cross Cleave & permanently gains +8% Barrier Pierce (max 64%). Every 8 wall bounces: a half-power Cleave.",
+        },
+      },
+      tune: {
+        deflect: true, deflectCooldown: 3, deflectDamage: 0.6,
+        wallSkillAegis: 10, wallSkillCrimson: 8, wallSkillPower: 0.5,
+        wallStep: 12, crackStagger: true, earnedCounter: true, counterDamage: 16,
+      },
+    },
   ];
   const LATEST_RULES = RULESETS[RULESETS.length - 1].id;
   // The league is the six launch cores; a core added later (ZENITH concept) plays every
@@ -585,6 +630,8 @@
     forecast: null, // { seed, time, winner, moments, odds, live } for the current Clip/REC match
     preroll: { active: false, t: 0, dur: PREROLL_DUR, used: false },
     wallInset: WALL_PAD,
+    wallTarget: WALL_PAD,
+    wallStepAt: -1,
     wallFlash: 0,
     parries: 0,
     parryStreak: 0,
@@ -790,6 +837,150 @@
       g.lineTo(Math.cos(a) * (R + 8), Math.sin(a) * (R + 8));
       g.stroke();
     }
+    g.restore();
+  }
+
+  // Season 3 looks (ruleset 3), one per mechanic, drawn in the arena so they show on the
+  // desktop and in the Reels frame alike. They only read the match state.
+  // Cracks: [angle, bend at the middle, bend at the rim] of each crack across a core.
+  const S3_CRACKS = [[-0.5, 0.35, -0.3], [1.6, -0.3, 0.4], [3.5, 0.4, -0.25]];
+  function drawSeason3Marks(g, f, now) {
+    if (!f.alive || !(f.crackedTimer > 0 || f.staggerTimer > 0 || f.readTimer > 0)) return;
+    const x = f.x + (f.renderOffsetX || 0);
+    const y = f.y + (f.renderOffsetY || 0);
+    const R = f.radius;
+    g.save();
+    g.lineCap = "round";
+    g.lineJoin = "round";
+    if (f.staggerTimer > 0) {
+      // Stagger: the core goes grey and three stars circle over it.
+      g.globalAlpha = 0.62;
+      g.fillStyle = "#475569";
+      g.beginPath();
+      g.arc(x, y, R + 1.5, 0, TWO_PI);
+      g.fill();
+      g.globalAlpha = 1;
+      const spin = now * 0.007;
+      for (let k = 0; k < 3; k++) {
+        const a = spin + (k * TWO_PI) / 3;
+        const sx = x + Math.cos(a) * R * 0.85;
+        const sy = y - R - 14 + Math.sin(a) * 5;
+        const s = 8.5 + 1.5 * Math.sin(a);
+        g.beginPath();
+        for (let p = 0; p < 8; p++) {
+          const rr = p % 2 === 0 ? s : s * 0.38;
+          const pa = (p * Math.PI) / 4 + spin * 1.6;
+          if (p === 0) g.moveTo(sx + Math.cos(pa) * rr, sy + Math.sin(pa) * rr);
+          else g.lineTo(sx + Math.cos(pa) * rr, sy + Math.sin(pa) * rr);
+        }
+        g.closePath();
+        g.lineWidth = 3;
+        g.strokeStyle = "rgba(2, 6, 23, 0.9)";
+        g.stroke();
+        g.fillStyle = "#fde047";
+        g.fill();
+      }
+    } else if (f.crackedTimer > 0) {
+      // Cracked: cracks run across the core while they spread (CRACK_ARM s), then flash
+      // white while a wall slam would stagger it.
+      const age = TUNE.crackedTime - f.crackedTimer;
+      const grow = clamp(age / CRACK_ARM, 0, 1);
+      const armed = age >= CRACK_ARM;
+      const fade = clamp(f.crackedTimer / 0.5, 0, 1);
+      const base = f.slot * 0.9;
+      g.beginPath();
+      for (const [a0, b1, b2] of S3_CRACKS) {
+        const a = a0 + base;
+        g.moveTo(x + Math.cos(a) * R * 0.12, y + Math.sin(a) * R * 0.12);
+        g.lineTo(x + Math.cos(a + b1) * R * 0.55 * grow, y + Math.sin(a + b1) * R * 0.55 * grow);
+        g.lineTo(x + Math.cos(a + b2) * R * 1.02 * grow, y + Math.sin(a + b2) * R * 1.02 * grow);
+      }
+      g.globalAlpha = fade * 0.85;
+      g.lineWidth = 5;
+      g.strokeStyle = "rgba(2, 6, 23, 0.9)";
+      g.stroke();
+      g.globalAlpha = fade * (armed ? 0.7 + 0.3 * Math.sin(now * 0.025) : 0.9);
+      g.lineWidth = armed ? 2.6 : 2;
+      g.strokeStyle = armed ? "#ffffff" : "#cbd5e1";
+      g.stroke();
+    }
+    if (f.readTimer > 0 && !(f.staggerTimer > 0)) {
+      // READ: a ring in the core's colour; the bright arc is the time left on it.
+      const left = clamp(f.readTimer / Math.max(0.01, TUNE.readTime), 0, 1);
+      const RR = R + 11 + 2 * Math.sin(now * 0.018);
+      g.globalAlpha = 1;
+      g.lineWidth = 7;
+      g.strokeStyle = "rgba(2, 6, 23, 0.85)";
+      g.beginPath();
+      g.arc(x, y, RR, 0, TWO_PI);
+      g.stroke();
+      g.lineWidth = 2;
+      g.strokeStyle = f.color;
+      g.stroke();
+      g.lineWidth = 4.5;
+      g.strokeStyle = "#ffffff";
+      g.beginPath();
+      g.arc(x, y, RR, -Math.PI / 2, -Math.PI / 2 + TWO_PI * left);
+      g.stroke();
+    }
+    g.restore();
+  }
+
+  // A returned projectile wears its new side's colour (set on deflect) plus white rings,
+  // one per return, so a rally reads as it builds.
+  function drawRallyMark(g, pr) {
+    if (!pr.rally) return;
+    g.save();
+    g.strokeStyle = "#ffffff";
+    g.lineWidth = 2.6;
+    for (let k = 0; k < Math.min(3, pr.rally); k++) {
+      g.globalAlpha = 0.95 - k * 0.2;
+      g.beginPath();
+      g.arc(pr.x, pr.y, pr.r + 4 + k * 4.5, 0, TWO_PI);
+      g.stroke();
+    }
+    g.restore();
+  }
+
+  // Wall step: while the wall closes after a Phase Break, and for a moment after, the strip
+  // it took is shaded red and arrows on each side point inward.
+  function drawWallStepBand(g, W, H) {
+    if (!(state.wallStepAt >= 0)) return;
+    const age = state.elapsed - state.wallStepAt;
+    if (age < 0 || age > 1.6) return;
+    const t = 1 - age / 1.6;
+    const pad = state.wallInset;
+    if (pad <= WALL_PAD + 1) return;
+    g.save();
+    g.globalAlpha = 0.3 * t;
+    g.fillStyle = "#ef4444";
+    g.beginPath();
+    g.rect(WALL_PAD, WALL_PAD, W - WALL_PAD * 2, H - WALL_PAD * 2);
+    g.rect(pad, pad, W - pad * 2, H - pad * 2);
+    g.fill("evenodd");
+    g.globalAlpha = t;
+    g.strokeStyle = "#ef4444";
+    g.lineWidth = 2 + 4 * t;
+    g.strokeRect(pad, pad, W - pad * 2, H - pad * 2);
+    const push = 10 * (1 - t);
+    const tri = (cx, cy, dx, dy) => {
+      const px = -dy;
+      const py = dx;
+      g.moveTo(cx + dx * (22 + push), cy + dy * (22 + push));
+      g.lineTo(cx + dx * push + px * 15, cy + dy * push + py * 15);
+      g.lineTo(cx + dx * push - px * 15, cy + dy * push - py * 15);
+      g.closePath();
+    };
+    g.beginPath();
+    tri(W / 2, pad + 6, 0, 1);
+    tri(W / 2, H - pad - 6, 0, -1);
+    tri(pad + 6, H / 2, 1, 0);
+    tri(W - pad - 6, H / 2, -1, 0);
+    g.fillStyle = "#fca5a5";
+    g.fill();
+    g.lineWidth = 2.5;
+    g.strokeStyle = "rgba(2, 6, 23, 0.9)";
+    g.stroke();
     g.restore();
   }
 
@@ -2415,6 +2606,104 @@
         }
         break;
       }
+      // Season 3 mechanics (ruleset 3). Each already has its one word label (spawnText) and
+      // its look on the cores (drawSeason3Marks); these only add the camera and sound beat.
+      case "deflect": {
+        // A first return is a small tick; a rally builds, each return a little louder.
+        const big = (d.rally || 1) >= 2;
+        if (reel) {
+          const [rx, ry] = arenaToReel(ax, ay);
+          fxRing(reelFx, rx, ry, d.f ? d.f.color : "#ffffff", 14, big ? 260 : 170, 0.24, big ? 7 : 5);
+          fxShake(big ? 6 : 3, 0.1);
+          if (big) fxPunch(0.02, 0.14, ax, ay);
+        } else if (desktop) {
+          fxRing(arenaFx, ax, ay, d.f ? d.f.color : "#ffffff", 10, big ? 150 : 100, 0.24, big ? 5 : 4);
+        }
+        break;
+      }
+      case "deflectBurst":
+        queueThumbPeak("RALLY BURST", 3);
+        triggerCamFocus(ax, ay, 0.12, 0.3, 0.018);
+        if (reel) {
+          const [rx, ry] = arenaToReel(ax, ay);
+          fxFlash("#ffffff", 0.3, 0.16);
+          fxRing(reelFx, rx, ry, "#ffffff", 20, 420, 0.32, 9);
+          fxShake(10, 0.2);
+        } else if (desktop) {
+          fxFlash("#ffffff", 0.22, 0.14, "full", arenaFx);
+          fxRing(arenaFx, ax, ay, "#ffffff", 16, 240, 0.3, 6);
+        }
+        break;
+      case "wallSkill": {
+        // The rim already flashes in the core's colour (state.wallFlash); the edge glow
+        // ties that flash to the skill that fires with it.
+        const f = d.f;
+        if (!f) break;
+        if (reel) {
+          fxFlash(f.color, 0.36, 0.3, "edge");
+          fxShake(6, 0.16);
+        } else if (desktop) {
+          fxFlash(f.color, 0.3, 0.28, "edge", arenaFx);
+        }
+        break;
+      }
+      case "wallStep":
+        // The wall closing in: a red edge pulse and a low thud while the band slides in.
+        sound.playWallSlam();
+        if (reel) {
+          fxFlash("#ef4444", 0.3, 0.5, "edge");
+          fxShake(5, 0.3);
+        } else if (desktop) {
+          fxFlash("#ef4444", 0.26, 0.45, "edge", arenaFx);
+        }
+        break;
+      case "stagger": {
+        const f = d.f;
+        if (!f) break;
+        queueThumbPeak("STAGGER", 3);
+        triggerCamFocus(f.x, f.y, 0.14, 0.4, (f.slot === 0 ? -1 : 1) * 0.02);
+        sound.playCrystalBreak();
+        if (reel) {
+          const [rx, ry] = arenaToReel(f.x, f.y);
+          fxRing(reelFx, rx, ry, "#cbd5e1", 30, 360, 0.34, 8);
+          fxShake(10, 0.24);
+          fxPunch(0.035, 0.2, f.x, f.y);
+        } else if (desktop) {
+          fxRing(arenaFx, f.x, f.y, "#cbd5e1", f.radius, 220, 0.32, 6);
+          pushPunch(arenaFx, 0.03, 0.2, f.x, f.y);
+        }
+        break;
+      }
+      case "read": {
+        const f = d.f;
+        if (!f) break;
+        sound.playLockOn(f.slot === 0 ? -0.5 : 0.5);
+        if (reel) {
+          const [rx, ry] = arenaToReel(f.x, f.y);
+          fxRing(reelFx, rx, ry, f.color, 120, 40, 0.3, 6);
+        } else if (desktop) {
+          fxRing(arenaFx, f.x, f.y, f.color, 80, f.radius + 6, 0.3, 4);
+        }
+        break;
+      }
+      case "counter":
+        queueThumbPeak("COUNTER", 4);
+        triggerCamFocus(ax, ay, 0.18, 0.4, (d.f && d.f.slot === 0 ? -1 : 1) * 0.03);
+        triggerDramaSlow(0.3, 0.3);
+        sound.playBlackFlash();
+        if (reel) {
+          const [rx, ry] = arenaToReel(ax, ay);
+          fxFlash("#ffffff", 0.36, 0.16);
+          fxRing(reelFx, rx, ry, d.f ? d.f.color : "#ffffff", 30, 520, 0.34, 10);
+          fxSpeedBurst(reelFx, d.f ? d.f.color : "#ffffff", 0.26, rx, ry);
+          fxShake(13, 0.26);
+          fxPunch(0.05, 0.22, ax, ay);
+        } else if (desktop) {
+          fxFlash("#ffffff", 0.24, 0.14, "full", arenaFx);
+          fxRing(arenaFx, ax, ay, d.f ? d.f.color : "#ffffff", 20, 300, 0.32, 7);
+          pushPunch(arenaFx, 0.045, 0.22, ax, ay);
+        }
+        break;
       case "result":
         sound.playBell(3);
         break;
@@ -2963,6 +3252,17 @@
       kills: 0,
       eliminatedOrder: 0,
       alive: true,
+
+      // Season 3 mechanics (ruleset 3 TUNE flags; nothing reads these while those are off).
+      wallCharge: 0, // wall bounces since this core's skill last fired (AEGIS, CRIMSON)
+      crackedTimer: 0, // s left of "cracked" after losing a phase
+      staggerTimer: 0, // s left of a stagger; the first hit taken ends it
+      readTimer: 0, // s left of a READ on the rival (earned counter)
+      deflectReadyAt: 0, // sim time this core's blade can win a fresh projectile again
+      deflects: 0,
+      wallSkills: 0,
+      staggers: 0,
+      counters: 0,
     };
   }
 
@@ -3179,6 +3479,8 @@
     state.wonSplash = null;
     state.elapsed = 0;
     state.wallInset = WALL_PAD;
+    state.wallTarget = WALL_PAD; // ruleset 3: where the wall is closing to after a Phase Break
+    state.wallStepAt = -1; // sim time of the last wall step (only the drawing reads it)
     state.wallFlash = 0;
     state.wallFlashCol = "#38bdf8";
     state.parries = 0;
@@ -3415,6 +3717,8 @@
       cleave: "DRAMATIC FINISH // CROSS CLEAVE",
       lance: "DRAMATIC FINISH // ZENITH LANCE",
       jackpot: "DRAMATIC FINISH // JACKPOT",
+      deflect: "DRAMATIC FINISH // DEFLECT",
+      counter: "DRAMATIC FINISH // COUNTER",
     };
     return MAP[src] || "DRAMATIC FINISH // FINAL BLOW";
   }
@@ -3445,7 +3749,7 @@
     if (!f || !f.alive || amount <= 0) return 0;
     if (!bypassCap && f.phaseHealsUsed >= 2) return 0;
     if (state.elapsed >= 55) return 0; // Endgame anti-stall heal lock
-    const mult = state.elapsed >= 45 ? 0.5 : 1.0; // Sudden Overdrive weakens sustain after 45s
+    const mult = state.elapsed >= TUNE.overdriveStart ? 0.5 : 1.0; // Sudden Overdrive weakens sustain
     const finalHeal = Math.max(1, Math.round(amount * mult));
     const before = f.hp;
     f.hp = Math.min(f.maxHp, f.hp + finalHeal);
@@ -3492,28 +3796,7 @@
       f.condCount += 1;
       if (f.condCount >= f.kit.threshold) {
         f.condCount = 0;
-        f.pierceBonus = Math.min(0.64, f.pierceBonus + 0.08);
-        const a = Math.atan2(opp.y - f.y, opp.x - f.x);
-        const cx1 = opp.x - Math.cos(a + 0.65) * 70, cy1 = opp.y - Math.sin(a + 0.65) * 70;
-        const cx2 = opp.x + Math.cos(a + 0.65) * 70, cy2 = opp.y + Math.sin(a + 0.65) * 70;
-        const dx1 = opp.x - Math.cos(a - 0.65) * 70, dy1 = opp.y - Math.sin(a - 0.65) * 70;
-        const dx2 = opp.x + Math.cos(a - 0.65) * 70, dy2 = opp.y + Math.sin(a - 0.65) * 70;
-        if (!HEADLESS) {
-          state.beams.push({ kind: "cleave", x1: cx1, y1: cy1, x2: cx2, y2: cy2, color: "#f43f5e", width: 8, life: 0.26, maxLife: 0.26 });
-          state.beams.push({ kind: "cleave", x1: dx1, y1: dy1, x2: dx2, y2: dy2, color: "#fda4af", width: 8, life: 0.26, maxLife: 0.26 });
-          spawnImpact(opp.x, opp.y, "#f43f5e", 46, 8);
-        }
-        stampScar("line", cx1, cy1, cx2, cy2, "#f43f5e", 22);
-        stampScar("line", dx1, dy1, dx2, dy2, "#fda4af", 18);
-        sound.playBeam();
-        const cleaveDmg = isAwake ? 22 : 17;
-        applyDamage(f, opp, cleaveDmg, opp.x, opp.y, opp.x - f.x, opp.y - f.y, false, isAwake ? 1.0 : f.pierceBonus, "cleave");
-        if (isAwake && opp.alive) {
-          opp.bleedTimer = 3.0;
-          opp.bleedBySlot = f.slot;
-        }
-        noteSkillFired(f);
-        spawnText(opp.x, opp.y - opp.radius - 16, `${skillTitle(f.kit)}!`, "#f43f5e", 1.05);
+        fireCrossCleave(f, opp);
       }
     } else if (f.id === "tempest" && triggerType === "parry") {
       // Balance (sim-tested): uncapped Gale Tempo on every streak parry gave
@@ -3592,14 +3875,7 @@
       // condCount increments by blocked amount externally
       if (f.condCount >= f.kit.threshold) {
         f.condCount -= f.kit.threshold;
-        state.shockwaves.push({ x: f.x, y: f.y, r: f.radius, maxR: f.radius + 125, color: "#f97316", life: 0.3, maxLife: 0.3 });
-        spawnImpact(f.x, f.y, "#f97316", 46, 10);
-        applyHeal(f, Math.round(f.maxHp * 0.12), false);
-        if (Math.hypot(opp.x - f.x, opp.y - f.y) <= f.radius + 135) {
-          applyDamage(f, opp, 17, opp.x, opp.y, opp.x - f.x, opp.y - f.y, false, 0.35, "skill");
-        }
-        noteSkillFired(f);
-        spawnText(f.x, f.y - f.radius - 18, `${skillTitle(f.kit)}!`, "#f97316", 1.04);
+        fireBastionNova(f, opp);
       }
     } else if (f.id === "zenith" && triggerType === "attack") {
       // Ascend: every `threshold` hits the spear levels up; at Lv MAX the same count fires a
@@ -3665,6 +3941,206 @@
         fxMoment("wcRoll", { f, big });
       }
     }
+  }
+
+  // CRIMSON Cross Cleave: two beams across the rival wherever it is, plus +8% permanent
+  // shield pierce. Awakened it ignores every shield and bleeds.
+  // `power` scales the strike and its pierce gain: 1 for the usual trigger, TUNE.wallSkillPower
+  // for a wall-fired one.
+  function fireCrossCleave(f, opp, power = 1) {
+    const isAwake = f.phaseStage >= 3;
+    f.pierceBonus = Math.min(0.64, f.pierceBonus + 0.08 * power);
+    const a = Math.atan2(opp.y - f.y, opp.x - f.x);
+    const cx1 = opp.x - Math.cos(a + 0.65) * 70, cy1 = opp.y - Math.sin(a + 0.65) * 70;
+    const cx2 = opp.x + Math.cos(a + 0.65) * 70, cy2 = opp.y + Math.sin(a + 0.65) * 70;
+    const dx1 = opp.x - Math.cos(a - 0.65) * 70, dy1 = opp.y - Math.sin(a - 0.65) * 70;
+    const dx2 = opp.x + Math.cos(a - 0.65) * 70, dy2 = opp.y + Math.sin(a - 0.65) * 70;
+    if (!HEADLESS) {
+      state.beams.push({ kind: "cleave", x1: cx1, y1: cy1, x2: cx2, y2: cy2, color: "#f43f5e", width: 8, life: 0.26, maxLife: 0.26 });
+      state.beams.push({ kind: "cleave", x1: dx1, y1: dy1, x2: dx2, y2: dy2, color: "#fda4af", width: 8, life: 0.26, maxLife: 0.26 });
+      spawnImpact(opp.x, opp.y, "#f43f5e", 46, 8);
+    }
+    stampScar("line", cx1, cy1, cx2, cy2, "#f43f5e", 22);
+    stampScar("line", dx1, dy1, dx2, dy2, "#fda4af", 18);
+    sound.playBeam();
+    const cleaveDmg = (isAwake ? 22 : 17) * power;
+    applyDamage(f, opp, cleaveDmg, opp.x, opp.y, opp.x - f.x, opp.y - f.y, false, isAwake ? 1.0 : f.pierceBonus, "cleave");
+    if (isAwake && opp.alive) {
+      opp.bleedTimer = 3.0;
+      opp.bleedBySlot = f.slot;
+    }
+    noteSkillFired(f);
+    spawnText(opp.x, opp.y - opp.radius - 16, `${skillTitle(f.kit)}!`, "#f43f5e", 1.05);
+  }
+
+  // AEGIS Bastion Nova: a ring blast that hits a rival within ~160 px, plus a 12% heal
+  // (both scaled by `power`, as for fireCrossCleave).
+  function fireBastionNova(f, opp, power = 1) {
+    state.shockwaves.push({ x: f.x, y: f.y, r: f.radius, maxR: f.radius + 125, color: "#f97316", life: 0.3, maxLife: 0.3 });
+    spawnImpact(f.x, f.y, "#f97316", 46, 10);
+    applyHeal(f, Math.round(f.maxHp * 0.12 * power), false);
+    if (Math.hypot(opp.x - f.x, opp.y - f.y) <= f.radius + 135) {
+      applyDamage(f, opp, 17 * power, opp.x, opp.y, opp.x - f.x, opp.y - f.y, false, 0.35, "skill");
+    }
+    noteSkillFired(f);
+    spawnText(f.x, f.y - f.radius - 18, `${skillTitle(f.kit)}!`, "#f97316", 1.04);
+  }
+
+  // ---------------------------------------------------------------------------
+  // SEASON 3 MECHANICS (ruleset 3). Each one runs only while its TUNE flag is on, so with
+  // the flags off (rulesets 1-2) none of this is reached and every seed replays as before.
+  // All of it is geometry and timers: none of it calls rng(). Effects use the usual
+  // HEADLESS-gated helpers (Math.random only) and fxMoment.
+  // ---------------------------------------------------------------------------
+
+  // Wall-bounce skill: AEGIS and CRIMSON fire their own skill after TUNE.wallSkillAegis /
+  // wallSkillCrimson wall bounces with no skill in between (noteSkillFired resets the
+  // count). Like WILDCARD's dice, the skill then also lands while the cores are far apart.
+  // The whole rim flashes in the core's colour on the bounce that fires it.
+  function wallSkillBounce(f, opp, wx, wy) {
+    const need = f.id === "aegis" ? TUNE.wallSkillAegis : f.id === "crimson" ? TUNE.wallSkillCrimson : 0;
+    if (!(need > 0) || !f.alive || !opp || !opp.alive || state.koPending || state.finished) return;
+    f.wallCharge += 1;
+    if (f.wallCharge < need) return;
+    f.wallSkills += 1;
+    state.wallFlash = 0.5; // longer than a plain bounce flash (0.22): this one fires a skill
+    state.wallFlashCol = f.color;
+    fxMoment("wallSkill", { f, x: wx, y: wy });
+    if (f.id === "aegis") fireBastionNova(f, opp, TUNE.wallSkillPower);
+    else fireCrossCleave(f, opp, TUNE.wallSkillPower);
+  }
+
+  // Deflect: a blade pointing into an incoming enemy projectile (within TUNE.deflectArc of
+  // straight back along its path) bats it back at whoever fired it. The projectile changes
+  // side and colour, flies TUNE.deflectSpeed faster and counts the returns: hit-stop grows
+  // with each one, and the blade it meets after TUNE.deflectRally returns makes it burst.
+  // Returns true when the projectile burst (the caller removes it).
+  function tryDeflect(pr) {
+    const spd = Math.hypot(pr.vx, pr.vy);
+    if (spd < 1) return false;
+    for (const t of state.fighters) {
+      if (!t.alive || t === pr.owner || t.staggerTimer > 0) continue;
+      const dx = pr.x - t.x;
+      const dy = pr.y - t.y;
+      if (pr.vx * dx + pr.vy * dy >= 0) continue; // not flying at this core
+      if (Math.hypot(dx, dy) > t.radius + t.weaponReach * 1.45 + pr.r + 4) continue;
+      for (const s of getWeaponPoints(t)) {
+        if (distPointToSeg(pr.x, pr.y, s.x1, s.y1, s.x2, s.y2) > pr.r + 3) continue;
+        const facing = -(Math.cos(s.ang) * pr.vx + Math.sin(s.ang) * pr.vy) / spd;
+        if (facing < TUNE.deflectArc) continue;
+        // A blade wins a fresh projectile at most once per TUNE.deflectCooldown (a spinning
+        // blade faces every way within a few ticks, so without it a ranged core would lose
+        // most of its shots); returns in a rally are always in play.
+        if (!pr.rally && state.elapsed < t.deflectReadyAt) break;
+        const rally = (pr.rally || 0) + 1;
+        if (rally > TUNE.deflectRally) {
+          state.hitStop = Math.max(state.hitStop, 0.06);
+          spawnImpact(pr.x, pr.y, "#ffffff", 52, 12);
+          spawnParticles(pr.x, pr.y, pr.color, 14, 360, true);
+          spawnText(pr.x, pr.y - 16, "BURST!", "#ffffff", 1.12);
+          sound.playBlackFlash();
+          fxMoment("deflectBurst", { f: t, x: pr.x, y: pr.y });
+          return true;
+        }
+        const shooter = pr.owner;
+        if (rally === 1) {
+          t.deflectReadyAt = state.elapsed + TUNE.deflectCooldown;
+          pr.damage *= TUNE.deflectDamage;
+        }
+        pr.owner = t;
+        pr.rally = rally;
+        pr.color = t.color;
+        pr.bounces = 0;
+        const back = Math.atan2(shooter.y - pr.y, shooter.x - pr.x);
+        const ns = Math.min(700, spd * TUNE.deflectSpeed);
+        pr.vx = Math.cos(back) * ns;
+        pr.vy = Math.sin(back) * ns;
+        pr.life = Math.max(pr.life, 1.5);
+        t.deflects += 1;
+        state.hitStop = Math.max(state.hitStop, 0.02 + 0.02 * rally);
+        spawnImpact(pr.x, pr.y, t.color, 30 + rally * 8, 8);
+        spawnParticles(pr.x, pr.y, "#ffffff", 6 + rally * 3, 300, true, back, 0.8);
+        spawnText(pr.x, pr.y - 16, rally > 1 ? `RALLY x${rally}!` : "DEFLECT!", rally > 1 ? "#fde047" : t.color, 1 + rally * 0.06);
+        sound.playParry(1 + rally);
+        fxMoment("deflect", { f: t, x: pr.x, y: pr.y, rally });
+        return false;
+      }
+    }
+    return false;
+  }
+
+  // Cracked + stagger: after losing a phase a core is "cracked" for TUNE.crackedTime (its
+  // cracks spread for the first CRACK_ARM s, then glow). A wall slam while it is cracked
+  // staggers it: grey and dizzy, it drifts and cannot dash, parry, strike or deflect until
+  // the first hit it takes, or TUNE.staggerTime at most. One stagger per crack.
+  const CRACK_ARM = 0.6;
+  // The wall step (TUNE.wallStep per Phase Break) closes at this speed, up to the same inset
+  // the Sudden Overdrive shrink stops at.
+  const WALL_STEP_SPEED = 48;
+  const WALL_STEP_MAX = 95;
+  function crackedArmed(f) {
+    return f.crackedTimer > 0 && f.crackedTimer <= TUNE.crackedTime - CRACK_ARM;
+  }
+
+  function startStagger(f) {
+    f.crackedTimer = 0;
+    f.staggerTimer = TUNE.staggerTime;
+    f.readTimer = 0;
+    f.moveState = "recover";
+    f.moveTimer = TUNE.staggerTime;
+    f.staggers += 1;
+    spawnText(f.x, f.y - f.radius - 22, "STAGGER!", "#cbd5e1", 1.1);
+    fxMoment("stagger", { f });
+  }
+
+  function endStagger(f) {
+    f.staggerTimer = 0;
+    f.moveTimer = Math.min(f.moveTimer, 0.22);
+  }
+
+  // Earned counter: the finisher parry of a streak (the 3rd in a row) gives a READ to the
+  // core that is behind on HP (on a tie, the longer personal parry streak: parries since
+  // its own last hit). For TUNE.readTime it glows, and the rival's next dash into its blade
+  // range is countered: a heavy strike that stops the dash and knocks the rival back.
+  // Going to the trailing core makes it a comeback tool (measured: more lead changes than
+  // giving it to the longer streak).
+  function grantRead(p1, p2) {
+    const s1 = remainingHp(p1) / Math.max(1, totalHpFor(p1));
+    const s2 = remainingHp(p2) / Math.max(1, totalHpFor(p2));
+    let r;
+    if (s1 !== s2) r = s1 < s2 ? p1 : p2;
+    else r = p1.parryLocalStreak >= p2.parryLocalStreak ? p1 : p2;
+    if (r.staggerTimer > 0) return;
+    r.readTimer = TUNE.readTime;
+    spawnText(r.x, r.y - r.radius - 22, "READ!", r.color, 1.04);
+    fxMoment("read", { f: r });
+  }
+
+  // Called for every pair before the parry check; true when a counter landed this tick.
+  function tryCounter(a, b) {
+    const reader = a.readTimer > 0 && b.moveState === "dash" ? a : b.readTimer > 0 && a.moveState === "dash" ? b : null;
+    if (!reader || reader.staggerTimer > 0) return false;
+    const att = reader === a ? b : a;
+    const dx = att.x - reader.x;
+    const dy = att.y - reader.y;
+    const d = Math.hypot(dx, dy) || 1;
+    if (d > reader.radius + reader.weaponReach + att.radius) return false;
+    if (att.vx * dx + att.vy * dy >= 0) return false; // the dash is not coming at the reader
+    reader.readTimer = 0;
+    reader.counters += 1;
+    reader.hitCooldown = Math.max(reader.hitCooldown, 0.2);
+    reader.parryCooldown = Math.max(reader.parryCooldown, 0.2);
+    att.parryCooldown = Math.max(att.parryCooldown, 0.2);
+    att.moveState = "recover";
+    att.moveTimer = 0.3;
+    state.parryStreak = 0;
+    const hx = att.x - (dx / d) * att.radius;
+    const hy = att.y - (dy / d) * att.radius;
+    state.hitStop = Math.max(state.hitStop, 0.07);
+    spawnText(hx, hy - 24, "COUNTER!", reader.color, 1.2);
+    fxMoment("counter", { f: reader, target: att, x: hx, y: hy });
+    applyDamage(reader, att, TUNE.counterDamage, hx, hy, dx, dy, true, 0.5, "counter");
+    return true;
   }
 
   const WC_DRUM = [0.84, 0.7, 0.58, 0.47, 0.38, 0.3, 0.23, 0.17, 0.12, 0.08, 0.05];
@@ -3851,7 +4327,9 @@
         fxMoment("finalShowdown");
       }
 
-      state.projectiles = state.projectiles.filter((p) => p.owner === target); // clean hostile projectiles on phase shatter
+      // Clean hostile projectiles on phase shatter, and any rally in flight (ruleset 3): a
+      // returned shot belongs to the deflector, but the Phase Break ends the exchange.
+      state.projectiles = state.projectiles.filter((p) => p.owner === target && !p.rally);
       sound.playPhaseBreak();
       fxMoment("phaseBreak", { target });
       spawnShatter(target, 10, 260, 0.8);
@@ -3875,6 +4353,18 @@
         if (state.fighters.length > 2 && d > 210) continue;
         foe.vx = (dx / d) * 420;
         foe.vy = (dy / d) * 420;
+      }
+
+      // Ruleset 3: the core that lost the phase is cracked (a wall slam now staggers it),
+      // and in a duel the arena wall closes one step (stepPhysics moves it in).
+      if (TUNE.crackStagger) {
+        if (target.staggerTimer > 0) endStagger(target); // a DoT tick can break a phase mid-stagger
+        target.crackedTimer = TUNE.crackedTime;
+      }
+      if (TUNE.wallStep > 0 && state.mods.shrink && state.fighters.length === 2) {
+        const from = Math.max(state.wallTarget, state.wallInset);
+        const to = Math.min(WALL_STEP_MAX, from + TUNE.wallStep);
+        if (to > from) state.wallTarget = to;
       }
       state.hudDirty = true;
       return;
@@ -3972,7 +4462,7 @@
     let consumedWarp = false;
     let consumedLoaded = false;
 
-    const isOffensiveSkill = isMelee || sourceKind === "proj" || sourceKind === "skill" || sourceKind === "cleave" || sourceKind === "beam" || sourceKind === "lance" || sourceKind === "jackpot" || sourceKind === "singularity";
+    const isOffensiveSkill = isMelee || sourceKind === "proj" || sourceKind === "skill" || sourceKind === "cleave" || sourceKind === "beam" || sourceKind === "lance" || sourceKind === "jackpot" || sourceKind === "singularity" || sourceKind === "deflect";
     if (attacker && attacker !== target && isOffensiveSkill) {
       const overdriveMul = attacker.overdriveTimer > 0 ? 1.35 : 1.0;
       const stageMul = attacker.phaseStage === 3 ? 1.16 : attacker.phaseStage === 2 ? 1.08 : 1.0;
@@ -4037,6 +4527,8 @@
     // A block can fire a counter (AEGIS Bastion Nova) that knocks out the attacker
     // mid-hit; the rest of this hit must not land, or both cores would shatter.
     if (state.koPending || state.finished) return;
+    // Ruleset 3: the first hit a staggered core takes (even a blocked one) snaps it out.
+    if (target.staggerTimer > 0 && sourceKind !== "dot" && sourceKind !== "domain") endStagger(target);
 
     // ABYSS Warp Strike 40% Lifesteal (bonus +60% damage applied above)
     if (consumedWarp) {
@@ -4128,7 +4620,7 @@
     // Knockback
     const len = Math.hypot(kbDirX, kbDirY) || 1;
     const kbAng = Math.atan2(kbDirY, kbDirX);
-    const heavyHit = isCrit || hpDmg >= 14 || sourceKind === "clash" || sourceKind === "skill" || sourceKind === "cleave" || sourceKind === "beam" || sourceKind === "lance" || sourceKind === "jackpot" || sourceKind === "singularity";
+    const heavyHit = isCrit || hpDmg >= 14 || sourceKind === "clash" || sourceKind === "skill" || sourceKind === "cleave" || sourceKind === "beam" || sourceKind === "lance" || sourceKind === "jackpot" || sourceKind === "singularity" || sourceKind === "counter";
     const baseKb = attacker ? attacker.knockback : 140;
     let kbAmt = baseKb * (heavyHit ? 1.45 : 1.0) * (target.id === "aegis" && target.phaseStage >= 3 ? 0.45 : 1.0);
     if (target.knockbackResistTimer > 0 && !heavyHit) kbAmt *= 0.45;
@@ -4141,7 +4633,7 @@
     // VFX + Sakurai Hitstop (Domain cleave & Thorns avoid heavy hitstop spam)
     const hitFinishTag = consumedWarp
       ? "warp"
-      : sourceKind === "clash" || sourceKind === "wall" || sourceKind === "singularity" || sourceKind === "beam" || sourceKind === "cleave" || sourceKind === "lance" || sourceKind === "jackpot"
+      : sourceKind === "clash" || sourceKind === "wall" || sourceKind === "singularity" || sourceKind === "beam" || sourceKind === "cleave" || sourceKind === "lance" || sourceKind === "jackpot" || sourceKind === "deflect" || sourceKind === "counter"
         ? sourceKind
         : attacker && attacker.overdriveTimer > 0
           ? "overdrive"
@@ -4169,7 +4661,7 @@
           if (isMelee && hpDmg >= 14) {
             state.hitStop = Math.max(state.hitStop, 0.03);
             triggerShake(6.5, 0.13);
-          } else if (sourceKind === "proj") {
+          } else if (sourceKind === "proj" || sourceKind === "deflect") {
             state.hitStop = Math.max(state.hitStop, 0.015);
           }
         }
@@ -4233,6 +4725,8 @@
 
     p1.tension = 0; p2.tension = 0;
     p1.overcharged = false; p2.overcharged = false;
+    p1.staggerTimer = 0; p2.staggerTimer = 0; // ruleset 3: the clash resets stagger and READ
+    p1.readTimer = 0; p2.readTimer = 0;
     p1.vx = 0; p1.vy = 0;
     p2.vx = 0; p2.vy = 0;
     p1.moveState = "recover"; p1.moveTimer = 0.22;
@@ -4548,17 +5042,32 @@
       }
     }
 
-    // 45s+ Sudden Overdrive Escalation (Prevents infinite stalls!)
-    if (state.elapsed >= 45) {
+    // Sudden Overdrive Escalation (prevents infinite stalls). TUNE.overdriveStart is the one
+    // source for its start: the damage ramp in applyDamage and the HUD countdown read it too.
+    if (state.elapsed >= TUNE.overdriveStart) {
       if (!state.overdriveZoneShown) {
         state.overdriveZoneShown = true;
         if (ui.zoneBanner) ui.zoneBanner.classList.remove("hidden");
         triggerAlertBanner("SUDDEN OVERDRIVE — HEAL -50%!");
-        pushKillFeed("🔥 45s SUDDEN OVERDRIVE ACTIVE!");
+        pushKillFeed(`🔥 ${TUNE.overdriveStart}s SUDDEN OVERDRIVE ACTIVE!`);
         fxMoment("suddenDeath");
       }
       if (state.mods.shrink) {
         state.wallInset = Math.min(95, state.wallInset + 7.5 * dt);
+      }
+    }
+    // Ruleset 3 wall step: after a Phase Break the wall slides in to wallTarget (a clash that
+    // the break sets off runs first: this point is not reached while it lasts). The flash and
+    // thud play on the first tick it moves; wallStepAt keeps the red band lit while it closes.
+    if (state.wallTarget > state.wallInset) {
+      if (!(state.wallStepAt >= 0) || state.elapsed - state.wallStepAt > 0.1) fxMoment("wallStep", { inset: state.wallTarget });
+      state.wallStepAt = state.elapsed;
+      state.wallInset = Math.min(state.wallTarget, state.wallInset + WALL_STEP_SPEED * dt);
+      // Orbs and the relic the wall passes over are pushed inside with it.
+      const lo = state.wallInset + 30;
+      for (const o of state.orbs) {
+        o.x = clamp(o.x, lo, ARENA_SIZE - lo);
+        o.y = clamp(o.y, lo, ARENA_SIZE - lo);
       }
     }
 
@@ -4678,6 +5187,9 @@
       if (f.spinBoostTimer > 0) f.spinBoostTimer -= dt;
       if (f.knockedTimer > 0) f.knockedTimer -= dt;
       if (f.knockbackResistTimer > 0) f.knockbackResistTimer -= dt;
+      if (f.crackedTimer > 0) f.crackedTimer -= dt;
+      if (f.readTimer > 0) f.readTimer -= dt;
+      if (f.staggerTimer > 0 && (f.staggerTimer -= dt) <= 0) endStagger(f);
       if (f.wcDie) {
         if (f.wcDie.pending > 0) {
           f.wcDie.pending -= dt;
@@ -4742,9 +5254,10 @@
 
       const opp = nearestEnemy(f);
       f.moveTimer -= dt;
-      const tempoPace = (f.overdriveTimer > 0 || state.elapsed >= 45) ? 0.74 : 1.0;
+      const tempoPace = (f.overdriveTimer > 0 || state.elapsed >= TUNE.overdriveStart) ? 0.74 : 1.0;
 
-      if (opp) {
+      // A staggered core (ruleset 3) does not steer, telegraph or dash: it only drifts.
+      if (opp && !(f.staggerTimer > 0)) {
         const dx = opp.x - f.x;
         const dy = opp.y - f.y;
         const d = Math.hypot(dx, dy) || 1;
@@ -4841,7 +5354,7 @@
       const berserkTraitMul = f.trait === "berserker" ? 1 + 0.40 * clamp(1 - f.hp / f.maxHp, 0, 1) : 1.0;
       const domainTempestMul = state.domain.active && domainOwnerAt(f.x, "tempest") ? 1.15 : 1.0;
       const moveMul = f.moveState === "dash" ? 2.15 : f.moveState === "telegraph" ? 0.35 : f.moveState === "recover" ? 0.76 : 1.0;
-      const targetSpd = f.baseSpeed * moveMul * f.comebackMul * tempestMul * warpMul * berserkTraitMul * domainTempestMul * (f.overcharged ? 1.10 : 1.0) * (f.overdriveTimer > 0 ? 1.18 : 1.0);
+      const targetSpd = f.baseSpeed * moveMul * f.comebackMul * tempestMul * warpMul * berserkTraitMul * domainTempestMul * (f.overcharged ? 1.10 : 1.0) * (f.overdriveTimer > 0 ? 1.18 : 1.0) * (f.staggerTimer > 0 ? 0.45 : 1.0);
       const curSpd = Math.hypot(f.vx, f.vy) || 1;
       const blendRate = f.moveState === "dash" ? 9.0 : f.moveState === "telegraph" ? 12.0 : 5.0;
       const blended = f.knockedTimer > 0 ? Math.min(720, curSpd) : curSpd + (targetSpd - curSpd) * Math.min(1, dt * blendRate);
@@ -4869,6 +5382,8 @@
         const slamImmune = f.trait === "juggernaut" || isAegisDomain;
         const wasWallSlam = f.knockedTimer > 0 && curSpd > f.baseSpeed * 1.32 && !slamImmune;
         const phasesBeforeSlam = f.phasesLeft;
+        // Ruleset 3: a slam into the wall while cracked staggers the core.
+        const crackSlam = wasWallSlam && TUNE.crackStagger && crackedArmed(f);
         if (wasWallSlam) {
           f.knockedTimer = 0;
           // The floor scar cracks open into the arena (it pointed into the wall and got clipped).
@@ -4880,6 +5395,7 @@
           spawnWallImpact(f, wx, wy, inX, inY, true, curSpd);
           if (opp) applyDamage(opp, f, 8, wx, wy, inX, inY, false, 0.5, "wall");
           if (!f.alive || state.koPending) continue;
+          if (crackSlam && f.phasesLeft === phasesBeforeSlam) startStagger(f);
         }
         if (isAegisDomain && state.elapsed < 50) {
           f.shield = Math.min(26, f.shield + 6);
@@ -4916,13 +5432,14 @@
           // Release; only hits, parries and body clashes do.
           if (f.id === "aether" && state.elapsed < 50) f.shield = Math.min(20, f.shield + 2.5);
           if (f.id === "wildcard") triggerConditionalSkill(f, opp, "wall");
+          if (f.id === "aegis" || f.id === "crimson") wallSkillBounce(f, opp, wx, wy);
         }
       }
 
       // Spin Energy Weapons & Aura (+70% Dash, +25% Parry Boost, 1.6x Berserk Magnet, Berserker scaling)
       const dashSpinMul = f.moveState === "dash" ? 1.7 : f.spinBoostTimer > 0 ? 1.25 : 1.0;
       const magSpinMul = f.relic && f.relic.kind === "berserk_magnet" ? 1.6 : 1.0;
-      const spinRate = f.weaponSpin * f.spinDir * dashSpinMul * magSpinMul * berserkTraitMul * (f.overdriveTimer > 0 ? 1.25 : 1.0) * f.comebackMul;
+      const spinRate = f.weaponSpin * f.spinDir * dashSpinMul * magSpinMul * berserkTraitMul * (f.overdriveTimer > 0 ? 1.25 : 1.0) * f.comebackMul * (f.staggerTimer > 0 ? 0.35 : 1.0);
       for (let w = 0; w < f.weaponAngles.length; w++) {
         f.weaponAngles[w] += spinRate * dt;
       }
@@ -5088,9 +5605,17 @@
         // 2. Weapon vs Weapon PARRY Check (a SOLAR body-clash skill above can eliminate either)
         if (!p1.alive) break;
         if (!p2.alive) continue;
+        // Ruleset 3 earned counter: a READ core meets the rival's dash before any parry.
+        if (TUNE.earnedCounter && (p1.readTimer > 0 || p2.readTimer > 0) && tryCounter(p1, p2)) {
+          if (!p1.alive) break;
+          continue;
+        }
         const pts1 = allPts[iF];
         const pts2 = allPts[jF];
-        if (p1.parryCooldown <= 0 && p2.parryCooldown <= 0) {
+        // A staggered core (ruleset 3) can neither parry nor strike.
+        const dizzy1 = p1.staggerTimer > 0;
+        const dizzy2 = p2.staggerTimer > 0;
+        if (p1.parryCooldown <= 0 && p2.parryCooldown <= 0 && !dizzy1 && !dizzy2) {
           let parried = false;
           for (const s1 of pts1) {
             for (const s2 of pts2) {
@@ -5157,6 +5682,7 @@
                   const score1 = Math.hypot(p1.vx, p1.vy) + (p1.phasesLeft < p2.phasesLeft ? 85 : 0) + (p1.hp < p2.hp ? 45 : 0);
                   const score2 = Math.hypot(p2.vx, p2.vy) + (p2.phasesLeft < p1.phasesLeft ? 85 : 0) + (p2.hp < p1.hp ? 45 : 0);
                   triggerBlackFlash(px, py, score1 >= score2 ? p1 : p2);
+                  if (TUNE.earnedCounter && p1.alive && p2.alive) grantRead(p1, p2);
                 }
                 if (ui.parryPill) ui.parryPill.textContent = formatParryPill();
                 state.hudDirty = true;
@@ -5168,7 +5694,7 @@
         }
 
         // 3. Weapon vs Enemy Body Strike
-        if (p1.alive && p2.alive && p1.hitCooldown <= 0) {
+        if (p1.alive && p2.alive && p1.hitCooldown <= 0 && !dizzy1) {
           for (const s1 of pts1) {
             if (distPointToSeg(p2.x, p2.y, s1.x1, s1.y1, s1.x2, s1.y2) <= p2.radius + 7) {
               p1.hitCooldown = 0.20;
@@ -5179,7 +5705,7 @@
             }
           }
         }
-        if (p2.alive && p1.alive && p2.hitCooldown <= 0) {
+        if (p2.alive && p1.alive && p2.hitCooldown <= 0 && !dizzy2) {
           for (const s2 of pts2) {
             if (distPointToSeg(p1.x, p1.y, s2.x1, s2.y1, s2.x2, s2.y2) <= p1.radius + 7) {
               p2.hitCooldown = 0.20;
@@ -5217,10 +5743,11 @@
       }
 
       // Check AETHER Phase 3 Blue + Red Singularity mutual attraction & fusion!
-      if (!remove && pr.kind === "blue_orb" && pr.owner.phaseStage >= 3) {
+      // (A deflected orb has changed sides: it never fuses.)
+      if (!remove && pr.kind === "blue_orb" && pr.owner.phaseStage >= 3 && !pr.rally) {
         const curI = state.projectiles.indexOf(pr);
         const red = state.projectiles.find(
-          (o) => o !== pr && o.owner === pr.owner && o.kind === "red_orb"
+          (o) => o !== pr && o.owner === pr.owner && o.kind === "red_orb" && !o.rally
         );
         if (red && curI !== -1) {
           const ddx = red.x - pr.x;
@@ -5252,13 +5779,18 @@
         }
       }
 
+      // Ruleset 3: a facing blade bats the projectile back (or bursts it after a long rally).
+      if (!remove && TUNE.deflect && tryDeflect(pr)) remove = true;
+
       if (!remove) {
         for (const t of state.fighters) {
           if (!t.alive || t === pr.owner) continue;
           if (Math.hypot(t.x - pr.x, t.y - pr.y) <= t.radius + pr.r) {
             const pIdxBefore = state.projectiles.indexOf(pr);
             if (pIdxBefore !== -1) state.projectiles.splice(pIdxBefore, 1);
-            applyDamage(pr.owner, t, pr.damage, pr.x, pr.y, pr.vx, pr.vy, false, 0.25, "proj");
+            // A returned projectile is credited to its deflector as "deflect" damage (so it
+            // never counts toward WILDCARD's dice stats).
+            applyDamage(pr.owner, t, pr.damage, pr.x, pr.y, pr.vx, pr.vy, false, 0.25, pr.rally ? "deflect" : "proj");
             remove = false;
             i = Math.min(i, state.projectiles.length);
             break;
@@ -7228,6 +7760,7 @@
       drawCoreFighter(ctx, f, isLight && !isImpactFrame);
       drawSkillPips(ctx, f);
       drawLethalLock(ctx, f, state.fighters.indexOf(f), isLight && !isImpactFrame);
+      drawSeason3Marks(ctx, f, now);
 
       // Fighter Name + HP Label cleanly outlined beneath Core
       ctx.save();
@@ -7278,6 +7811,7 @@
     // Projectiles (Wind Slash Crescents, Polarity Orbs, Solar Flares)
     for (const pr of state.projectiles) {
       drawProjectile(ctx, pr, isLight, isImpactFrame);
+      drawRallyMark(ctx, pr);
     }
 
     // Angled Razor Slashes
@@ -7436,6 +7970,7 @@
       ctx.strokeRect(pad, pad, W - pad * 2, H - pad * 2);
       ctx.restore();
     }
+    drawWallStepBand(ctx, W, H);
 
     ctx.restore();
 
@@ -7715,6 +8250,7 @@
   function noteSkillFired(f) {
     f.skillFiredAt = state.elapsed;
     f.skillCount += 1;
+    f.wallCharge = 0; // ruleset 3 wall-bounce skill counts from the last skill
     fxMoment("skill", { f });
   }
 
@@ -13660,13 +14196,13 @@
     const anyHighTension = aliveFs.some((f) => f.tension >= 75);
     const anyCritPhase = aliveFs.some((f) => f.phasesLeft === 1);
     const pulseIntensity = (state.running && !state.paused && !state.finished && !state.koPending && !state.intro.active)
-      ? (state.finalShowdownTriggered || state.elapsed >= 45 || state.domain.active || anyCritPhase ? 2 : (anyPhase2Plus || anyHighTension ? 1 : 0))
+      ? (state.finalShowdownTriggered || state.elapsed >= TUNE.overdriveStart || state.domain.active || anyCritPhase ? 2 : (anyPhase2Plus || anyHighTension ? 1 : 0))
       : 0;
     stepTension(rawDt);
     // Phonk BGM plays across intro (filtered build-up), main duel, and phase 2+/showdown climax;
     // drops dead on KO, yields to pause/mute, and replaces the simpler stepPulse beat when active.
     const bgmStage = (!HEADLESS && state.running && !state.paused && !state.finished && !state.koPending && sound.enabled && sound.bgmEnabled)
-      ? ((state.preroll.active || state.intro.active) ? 1 : (anyPhase2Plus || state.domain.active || state.finalShowdownTriggered || state.elapsed >= 45 || tensionFx.heart > 0) ? 3 : 2)
+      ? ((state.preroll.active || state.intro.active) ? 1 : (anyPhase2Plus || state.domain.active || state.finalShowdownTriggered || state.elapsed >= TUNE.overdriveStart || tensionFx.heart > 0) ? 3 : 2)
       : 0;
     if (sound.stepBgm) sound.stepBgm(bgmStage);
     // On the last legs the heartbeat replaces the Pulse rhythm.
