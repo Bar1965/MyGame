@@ -1566,9 +1566,11 @@
             ? "4-CORE BRACKET"
             : ({ standard: "DUEL 3P", boss: "BOSS 5P", hyper: "HYPER", custom: "CUSTOM" }[state.mode] || "AURA CLASH");
     const finishTag = state.lastHitSource ? formatFinishTag(state.lastHitSource).split("//").pop().trim() : "";
+    const story = leagueEp ? episodeStory(leagueEp) : null;
     return {
       mode: state.mode,
       modeLabel,
+      story: story && story.kind !== "plain" ? story.hook : "",
       seed: state.seed,
       fighters: state.fighters,
       clashes: state.clashes,
@@ -1660,6 +1662,10 @@
       const k2 = ARCHETYPES[ep.b] || ARCHETYPES[1];
       const afterEp = epIdx >= 0 ? league.episodes[epIdx + 1] : null;
       const rival = findRivalry(k1.id, k2.id);
+      // The episode's pre-match story (never its result): leads title 1 and the captions.
+      const story = episodeStory(ep);
+      const storyHook = story && story.kind !== "plain" ? story.hook : "";
+      const storyLine = story ? story.line : "";
 
       const res = ep.result || (state.finished ? {
         w: ARCHETYPES.indexOf((state.fighters.find((f) => f.alive) || state.fighters[0]).kit),
@@ -1725,7 +1731,9 @@
       const titles = [
         showWinner
           ? `${winnerName} Wins?! ${k1.name} vs ${k2.name} | Aura League S${s} — ${stage} 🏆 #shorts`
-          : `${k1.name} vs ${k2.name} | Aura League S${s} — ${stage} ⚡ #shorts`,
+          : storyHook
+            ? `${storyHook}${/[?!]$/.test(storyHook) ? "" : " —"} ${k1.name} vs ${k2.name} | Aura League S${s} — ${stage} ⚡ #shorts`
+            : `${k1.name} vs ${k2.name} | Aura League S${s} — ${stage} ⚡ #shorts`,
         `Aura League Season ${s} ${titleOpener} ${k1.name} vs ${k2.name}${showWinner ? ` (${winnerName} 🏆)` : ""} ⚡ #shorts`,
         `${stage}: ${k1.title} vs ${k2.title} ⚡ #shorts`,
       ];
@@ -1735,6 +1743,7 @@
         : "";
       const ytDesc = [
         heroLine,
+        ...(storyLine ? [`🔥 ${storyLine}`] : []),
         `${relegationEpisode(league) ? "Episode 1: last season's last place vs a new challenger for the last league spot. Then 6" : "6"} Aura Cores battle in a 15-match round-robin league. Top 4 advance to the Semifinals (1v4, 2v3) and Grand Final — ${leagueEpisodeTotal(league)} episodes total, fixed seed, first result only.`,
         "",
         `${stage}: ${k1.name} (${k1.title}) vs ${k2.name} (${k2.title})${rival ? ` • ${rival.tag}` : ""}${winnerYtLine}`,
@@ -1762,7 +1771,7 @@
       const igCaption = [
         `Aura League • Season ${s} — ${stage} 🏆⚡`,
         "",
-        `${igLead}${winnerIgLine}`,
+        `${storyLine ? `${storyLine} ` : ""}${igLead}${winnerIgLine}`,
         "6 Cores. 15 round-robin matches. Top 4 make Playoffs.",
         "",
         `Who are you backing to win Season ${s}? 👇`,
@@ -1773,7 +1782,7 @@
       ].join("\n");
 
       const winnerTtBit = showWinner ? ` (${winnerName} wins${finishLabel ? ` via ${finishLabel}` : ""}!)` : "";
-      const ttCaption = `Aura League S${s} (${stage}) 🏆⚡ ${k1.name} vs ${k2.name}!${winnerTtBit} 6 Cores fight for Top 4 Playoffs — who's your pick to win it all? ${upNextTt} ${ICON_CREDIT}. #battlesimulation #physicsgame #weaponball #tournament #indiegame`;
+      const ttCaption = `Aura League S${s} (${stage}) 🏆⚡ ${storyLine ? `${storyLine} ` : ""}${k1.name} vs ${k2.name}!${winnerTtBit} 6 Cores fight for Top 4 Playoffs — who's your pick to win it all? ${upNextTt} ${ICON_CREDIT}. #battlesimulation #physicsgame #weaponball #tournament #indiegame`;
 
       const pinPrefix = showWinner ? `${stage}: ${winnerName} takes it! 🏆` : `${stage} is live! 🏆`;
       const pinComment = `${pinPrefix} Who's your pick to win Aura League Season ${s} — ${rosterComma}? Drop your pick below! (${upNextPin})`;
@@ -8712,7 +8721,8 @@
   function getCachedIntroCard(f, slot, bodyless, rankLabel, champLabel = "") {
     // The name is drawn into the card, so it is part of the key: a custom fighter renamed
     // without changing kit or colour used to keep showing its old name.
-    const key = `${slot}:${bodyless ? 1 : 0}:${f.id}:${f.color}:${f.name}:${rankLabel}:${champLabel}`;
+    // The skill sentence carries ruleset numbers (S1 and S2 differ), so it is keyed too.
+    const key = `${slot}:${bodyless ? 1 : 0}:${f.id}:${f.color}:${f.name}:${rankLabel}:${champLabel}:${skillBlurb(f.kit)}`;
     const cached = prerollCardCache.get(key);
     if (cached) return cached;
     const { x, w, h } = PREROLL_CARD;
@@ -9293,7 +9303,8 @@
   const statsPanelCache = new Map();
 
   function getCachedStatsBackdrop(f, w, h, grey, isAwake) {
-    const key = `${f.id}:${f.color}:${w}x${h}:${grey ? 1 : 0}:${isAwake ? 1 : 0}`;
+    // Keyed on the skill sentence too: its numbers follow the ruleset (S1 vs S2).
+    const key = `${f.id}:${f.color}:${w}x${h}:${grey ? 1 : 0}:${isAwake ? 1 : 0}:${skillBlurb(f.kit)}`;
     const hit = statsPanelCache.get(key);
     if (hit) return hit;
     const off = document.createElement("canvas");
@@ -9948,10 +9959,211 @@
     });
   }
 
-  // The opening hook: a relegation match asks who keeps the league spot.
+  // ---- Episode story: one pre-match angle per league episode for the opening hook, the
+  // "call it" prompt, the captions, the cover and the League panel. It reads only the
+  // results of the episodes before it and past seasons, so it never gives its own
+  // episode away and reads the same before and after the episode is played.
+  // Presentation only: no rng(), nothing here touches the duel.
+  const STORY_PROMPTS = ["CALL IT BEFORE THE KO", "PICK A SIDE BEFORE THE KO", "LOCK IN YOUR PICK", "WHO TAKES THIS ONE?"];
+  const STORY_HOOKS = ["WHO WINS?", "WHO TAKES IT?", "PICK A SIDE!"];
+  const storyCache = new Map();
+
+  // Stories for every episode of a season, cached on everything they read.
+  function leagueStories(lg = league) {
+    const key = JSON.stringify([
+      lg.season,
+      (lg.archive || []).map((x) => [x.season, x.complete, x.champion, x.eps.length]),
+      lg.episodes.map((e) => [e.stage, e.a, e.b, e.result ? e.result.w : -1]),
+    ]);
+    let list = storyCache.get(key);
+    if (!list) {
+      list = [];
+      let prev = "";
+      lg.episodes.forEach((e, i) => {
+        const story = buildEpisodeStory(lg, i, prev);
+        list.push(story);
+        prev = story.kind;
+      });
+      if (storyCache.size > 32) storyCache.clear();
+      storyCache.set(key, list);
+    }
+    return list;
+  }
+
+  function episodeStory(ep = currentLeagueEpisode()) {
+    if (!ep) return null;
+    const i = league.episodes.indexOf(ep);
+    return i < 0 ? null : leagueStories(league)[i] || null;
+  }
+
+  // Top-4 stakes of a round-robin episode for its two cores, from wins alone, over every
+  // outcome of the other unplayed round-robin episodes. Ties count against each claim,
+  // so a claim holds whatever the tiebreak says:
+  //   must   - after a loss here, 4 cores are strictly ahead in every outcome, while a
+  //            win still leaves a way in;
+  //   clinch - after a win here, at most 3 cores are level or ahead in every outcome,
+  //            while a loss would not already be enough.
+  function playoffStakes(roster, wins, ep, rest) {
+    if (rest.length > 10 || roster.length < 5) return null;
+    const at = new Map(roster.map((k, i) => [k, i]));
+    const ia = at.get(ep.a);
+    const ib = at.get(ep.b);
+    const pairs = rest.map((e) => [at.get(e.a), at.get(e.b)]);
+    if (ia === undefined || ib === undefined || pairs.some(([p, q]) => p === undefined || q === undefined)) return null;
+    const out = [0, 1].map(() => ({ outOnLoss: true, outOnWin: true, inOnWin: true, inOnLoss: true }));
+    const w = new Array(roster.length);
+    for (let mask = 0; mask < 1 << pairs.length; mask++) {
+      for (let i = 0; i < w.length; i++) w[i] = wins[i];
+      pairs.forEach(([p, q], j) => { w[mask & (1 << j) ? p : q] += 1; });
+      [[ia, ib], [ib, ia]].forEach(([x, y], side) => {
+        const o = out[side];
+        for (const xWins of [true, false]) {
+          w[xWins ? x : y] += 1;
+          let ahead = 0;
+          let level = 0;
+          for (let k = 0; k < w.length; k++) {
+            if (k === x) continue;
+            if (w[k] > w[x]) ahead += 1;
+            if (w[k] >= w[x]) level += 1;
+          }
+          if (xWins) {
+            if (level > 3) o.inOnWin = false;
+            if (ahead < 4) o.outOnWin = false;
+          } else {
+            if (ahead < 4) o.outOnLoss = false;
+            if (level > 3) o.inOnLoss = false;
+          }
+          w[xWins ? x : y] -= 1;
+        }
+      });
+    }
+    return out.map((o) => ({ must: o.outOnLoss && !o.outOnWin, clinch: o.inOnWin && !o.inOnLoss }));
+  }
+
+  // The episode's story: the first angle that holds, skipping the angle the episode
+  // before used (playoff stakes always win). { kind, hook, line, prompt }.
+  function buildEpisodeStory(lg, idx, prevKind) {
+    const ep = lg.episodes[idx];
+    const s = lg.season;
+    const nm = (k) => (ARCHETYPES[k] ? ARCHETYPES[k].name : "?");
+    const A = nm(ep.a);
+    const B = nm(ep.b);
+    const same = (a, b, p, q) => (a === p && b === q) || (a === q && b === p);
+    const base = STORY_PROMPTS[(ep.ep - 1) % STORY_PROMPTS.length];
+    const cands = [];
+    const add = (kind, hook, line, prompt = base, force = false) => cands.push({ kind, hook, line, prompt, force });
+    const prevSeason = (lg.archive || []).find((x) => x.season === s - 1) || null;
+    const prevPlayoff = (stage) => (prevSeason ? prevSeason.eps.find((x) => x[0] === stage && same(x[1], x[2], ep.a, ep.b)) : null);
+    const champ = prevSeason && prevSeason.complete ? prevSeason.champion : null;
+    const rrPrior = lg.episodes.slice(0, idx).filter((e) => e.stage === "RR" && e.result);
+
+    if (ep.stage === "REL") {
+      add("rel", "WHO STAYS?", "", "IN OR OUT? CALL IT");
+    } else if (ep.stage !== "RR") {
+      const isFinal = ep.stage === "FINAL";
+      const prompt = isFinal ? "WHO'S THE CHAMP? CALL IT" : "LOSER GOES HOME. CALL IT";
+      const met = rrPrior.find((e) => same(e.a, e.b, ep.a, ep.b));
+      if (isFinal && prevPlayoff("FINAL")) add("rematch", `S${s - 1} FINAL REMATCH`, `A rematch of the Season ${s - 1} Grand Final.`, prompt);
+      if (isFinal && champ !== null && (ep.a === champ || ep.b === champ)) add("repeat", `${nm(champ)}: BACK TO BACK?`, `Season ${s - 1} champion ${nm(champ)} goes for back-to-back titles.`, prompt);
+      if (met) add("revenge", `REVENGE FOR ${nm(met.result.l)}?`, `${nm(met.result.l)} lost the round-robin meeting.`, prompt);
+      if (isFinal) add("crown", "WHO TAKES THE CROWN?", `One match for the Season ${s} crown.`, prompt);
+      else add("semi", "WINNER TO THE FINAL", "Winner goes to the Grand Final, loser goes home.", prompt);
+    } else {
+      const roster = leagueRoster(lg);
+      const st = new Map(roster.map((k) => [k, { w: 0, l: 0, run: 0 }]));
+      for (const e of rrPrior) {
+        const win = st.get(e.result.w);
+        const loss = st.get(e.result.l);
+        if (!win || !loss) continue;
+        win.w += 1;
+        loss.l += 1;
+        win.run = win.run > 0 ? win.run + 1 : 1;
+        loss.run = loss.run < 0 ? loss.run - 1 : -1;
+      }
+      const sa = st.get(ep.a) || { w: 0, l: 0, run: 0 };
+      const sb = st.get(ep.b) || { w: 0, l: 0, run: 0 };
+      const both = [[A, sa], [B, sb]];
+      // Every other round-robin episode without a result from before this one.
+      const rest = lg.episodes.filter((e, i) => e.stage === "RR" && i !== idx && !(i < idx && e.result));
+
+      const stakes = playoffStakes(roster, roster.map((k) => st.get(k).w), ep, rest);
+      if (stakes) {
+        const [pa, pb] = stakes;
+        if (pa.must && pb.must) add("stakes", "WIN OR GO HOME", "Win or go home: the loser is out of the playoff race.", "WHO SURVIVES? CALL IT", true);
+        else if (pa.must || pb.must) {
+          const x = pa.must ? A : B;
+          add("stakes", `${x} MUST WIN`, `${x} must win to stay in the playoff race.`, "WHO SURVIVES? CALL IT", true);
+        } else if (pa.clinch && pb.clinch) add("stakes", "WINNER CLINCHES TOP 4", "The winner clinches a top-4 playoff spot.", base, true);
+        else if (pa.clinch || pb.clinch) {
+          const x = pa.clinch ? A : B;
+          add("stakes", `${x} CAN CLINCH TOP 4`, `A win clinches ${x} a top-4 playoff spot.`, base, true);
+        }
+      }
+      if (prevPlayoff("FINAL")) add("rematch", `S${s - 1} FINAL REMATCH`, `A rematch of the Season ${s - 1} Grand Final.`);
+      else if (prevPlayoff("SF1") || prevPlayoff("SF2")) add("rematch", `S${s - 1} SEMIFINAL REMATCH`, `A rematch of a Season ${s - 1} semifinal.`);
+      if (champ !== null && (ep.a === champ || ep.b === champ) && !rrPrior.some((e) => e.a === champ || e.b === champ)) {
+        add("champ", `THE S${s - 1} CHAMP RETURNS`, `Season ${s - 1} champion ${nm(champ)} opens its title defense.`);
+      }
+      if (!rrPrior.length) {
+        if (relegationEpisode(lg)) add("opener", "THE ROUND ROBIN BEGINS", `The Season ${s} round robin kicks off.`);
+        else add("opener", `SEASON ${s} BEGINS`, `Season ${s} kicks off.`);
+      }
+      const others = roster.filter((k) => k !== ep.a && k !== ep.b).map((k) => st.get(k).w);
+      const third = others.length ? Math.max(...others) : 0;
+      if (sa.w + sa.l >= 2 && sb.w + sb.l >= 2 && sa.w > third && sb.w > third) {
+        add("top", "#1 vs #2", "#1 vs #2 at the top of the table.", "WHO TAKES TOP SPOT? CALL IT");
+      }
+      const unbeaten = (x) => x.w >= 2 && x.l === 0;
+      const winless = (x) => x.l >= 2 && x.w === 0;
+      const streakPrompt = "STREAK OR UPSET? CALL IT";
+      const u = both.find(([, x]) => unbeaten(x));
+      const z = both.find(([, x]) => winless(x));
+      if (u && z) add("mismatch", "UNBEATEN vs WINLESS", `${u[0]} is unbeaten (${u[1].w}-0), ${z[0]} is still winless (0-${z[1].l}).`, streakPrompt);
+      if (unbeaten(sa) && unbeaten(sb)) add("unbeaten2", "BATTLE OF THE UNBEATEN", `Both are unbeaten (${sa.w}-0 and ${sb.w}-0): one run ends here.`, streakPrompt);
+      const hot = both.filter(([, x]) => x.run >= 2).sort((p, q) => q[1].run - p[1].run)[0];
+      if (hot) add("hot", `${hot[0]} GOES FOR ${hot[1].run + 1} STRAIGHT`, `${hot[0]} has won ${hot[1].run} in a row.`, streakPrompt);
+      const cold = both.filter(([, x]) => x.run <= -2).sort((p, q) => p[1].run - q[1].run)[0];
+      if (cold) add("cold", `CAN ${cold[0]} END THE SLIDE?`, `${cold[0]} has lost ${-cold[1].run} in a row.`, "DOES THE SLIDE END? CALL IT");
+      if (winless(sa) && winless(sb)) add("winless2", "WHO GETS A FIRST WIN?", "Both are still looking for a first win.", "FIRST WIN FOR WHO? CALL IT");
+      if (u) add("unbeaten", `CAN ${u[0]} STAY UNBEATEN?`, `${u[0]} is unbeaten so far (${u[1].w}-0).`, streakPrompt);
+      if (z) add("winless", `FIRST WIN FOR ${z[0]}?`, `${z[0]} is still looking for a first win (0-${z[1].l}).`, "FIRST WIN OR NOT? CALL IT");
+      // Past seasons: a one-sided history of two or more meetings, or a first meeting.
+      let ha = 0;
+      let hb = 0;
+      for (const x of lg.archive || []) {
+        if (x.season >= s) continue;
+        for (const e of x.eps) {
+          if (!same(e[1], e[2], ep.a, ep.b)) continue;
+          if (e[3] === ep.a) ha += 1;
+          else hb += 1;
+        }
+      }
+      if (ha + hb >= 2 && (ha === 0 || hb === 0)) {
+        const x = ha === 0 ? A : B;
+        add("revenge", `REVENGE FOR ${x}?`, `${x} lost every past meeting (0-${ha + hb}).`, "PAYBACK OR REPEAT? CALL IT");
+      }
+      if (s > 1 && ha + hb === 0) add("first", "FIRST EVER MEETING", `${A} and ${B} have never met before.`);
+      const rival = findRivalry(ARCHETYPES[ep.a] && ARCHETYPES[ep.a].id, ARCHETYPES[ep.b] && ARCHETYPES[ep.b].id);
+      if (rival) {
+        const tag = rival.tag.split("//").pop().trim();
+        add("rivalry", tag, `Rivalry: ${tag}.`);
+      }
+      if (!rest.length) add("last", "LAST ROUND-ROBIN MATCH", "The last round-robin match before the playoffs.");
+      // Early-season angles: a core's first match, or a bounce-back after a loss.
+      const fresh = both.find(([, x]) => x.w + x.l === 0);
+      if (fresh && rrPrior.length) add("debut", `${fresh[0]}'S ${s === 1 ? "LEAGUE" : "SEASON"} DEBUT`, `${fresh[0]} plays its first match of Season ${s}.`);
+      const down = both.find(([, x]) => x.run < 0);
+      if (down) add("bounce", `CAN ${down[0]} BOUNCE BACK?`, `${down[0]} lost its last match.`, "BOUNCE BACK OR NOT? CALL IT");
+    }
+    const pick = cands.find((c) => c.force || c.kind !== prevKind)
+      || { kind: "plain", hook: STORY_HOOKS[(ep.ep - 1) % STORY_HOOKS.length], line: "", prompt: base };
+    return { kind: pick.kind, hook: pick.hook, line: pick.line, prompt: pick.prompt };
+  }
+
+  // The opening hook: the episode's story in the league, a plain question elsewhere.
   function reelHookText() {
-    const ep = currentLeagueEpisode();
-    return ep && ep.stage === "REL" ? "WHO STAYS?" : "WHO WINS?";
+    const story = episodeStory();
+    return story ? story.hook : "WHO WINS?";
   }
 
   // Top strip: which show this is (league episode, tournament round, rivalry, mode).
@@ -9979,7 +10191,9 @@
     if (age > PROMPT_FOR) return;
     g.save();
     g.globalAlpha = clamp(age / 0.2, 0, 1) * clamp((PROMPT_FOR - age) / 0.2, 0, 1);
-    reelText(g, PROMPT_TEXT, REEL_W / 2, REEL_PROMPT_Y, reelFitSize(g, PROMPT_TEXT, 780, 36), "#ffffff");
+    const story = episodeStory();
+    const text = story ? story.prompt : PROMPT_TEXT;
+    reelText(g, text, REEL_W / 2, REEL_PROMPT_Y, reelFitSize(g, text, 780, 36), "#ffffff");
     g.restore();
   }
 
@@ -10458,7 +10672,8 @@
     const nextIdx = nextLeagueIndex();
     const next = nextIdx >= 0 ? league.episodes[nextIdx] : null;
     if (!next) {
-      reelText(g, isFinal ? `FOLLOW FOR SEASON ${league.season + 1}` : "WHO WINS THE SEASON?", REEL_W / 2, top + 100, 40, "#ffffff");
+      // A plain announcement: "follow for part 2" style asks can cost For You reach.
+      reelText(g, isFinal ? `SEASON ${league.season + 1} COMING SOON` : "WHO WINS THE SEASON?", REEL_W / 2, top + 100, 40, "#ffffff");
       g.restore();
       return;
     }
@@ -13152,7 +13367,9 @@
       } else if (next) {
         const ka = ARCHETYPES[next.a];
         const kb = ARCHETYPES[next.b];
-        ui.leagueNext.innerHTML = `Next: <b>${leagueStageLabel(next)}</b> • <strong style="color:${ka.color}">${ka.name}</strong> vs <strong style="color:${kb.color}">${kb.name}</strong>`;
+        const story = episodeStory(next);
+        const hook = story && story.kind !== "plain" ? ` • <em>${escapeHtml(story.hook)}</em>` : "";
+        ui.leagueNext.innerHTML = `Next: <b>${leagueStageLabel(next)}</b> • <strong style="color:${ka.color}">${ka.name}</strong> vs <strong style="color:${kb.color}">${kb.name}</strong>${hook}`;
       } else {
         ui.leagueNext.textContent = "";
       }
@@ -13290,6 +13507,8 @@
     unlockSeed: () => unlockSeed(true),
     getSeed: () => ({ seed: state.seed, locked: state.lockedSeed, scan: state.scan ? state.scan.results.slice(0, 5) : null }),
     league: () => (league ? JSON.parse(JSON.stringify(league)) : null),
+    // Episode stories of the current season ({ kind, hook, line, prompt } per episode).
+    stories: () => (league ? leagueStories(league).map((x) => ({ ...x })) : null),
     // Rulesets: the newest id, the one the current setup plays on, and the list.
     rules: () => ({ latest: LATEST_RULES, active: activeRulesId(), applied: appliedRules, list: RULESETS.map((r) => ({ id: r.id, fromSeason: r.fromSeason, name: r.name })) }),
     // Starts league season `n` from scratch (tools/check-determinism.mjs replays saved seasons).

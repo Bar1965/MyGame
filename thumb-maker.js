@@ -129,6 +129,9 @@
       if (isRoyale) subhook = `${info.winnerName} CONQUERED ALL ${n}!`;
       else if (info.finishTag) subhook = `${info.winnerName} WINS BY ${info.finishTag}!`;
       else subhook = `${info.winnerName} CLAIMS VICTORY!`;
+    } else if (info.story) {
+      // League episode: its pre-match story ("WIN OR GO HOME", "#1 vs #2"...).
+      subhook = info.story;
     } else if (peak === "BLACK FLASH") {
       subhook = "BLACK FLASH IMPACT!!";
     } else if (peak === "GUARD BREAK") {
