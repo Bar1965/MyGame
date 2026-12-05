@@ -18,6 +18,18 @@
     // total HP), so the Final Showdown lasts ~8s instead of evaporating in ~4s.
     earlyPhaseHpMul: 0.8,
     finalPhaseHpMul: 1.4,
+    // Season 3 mechanics. Off here so rulesets 1-2 run the exact same code path (and the
+    // same rng() calls) as before; ruleset 3 switches them on.
+    ults: false, // per-core ultimates on their own ULT meter (see ULT_DEFS)
+    ultFill: null, // ULT meter at the start, per HP dealt, per HP taken (incl. blocked), per parry, per Phase Break taken
+    ultRate: null, // per-core meter multiplier, { coreId: x }
+    ultPower: null, // per-core ultimate damage multiplier, { coreId: x }
+    ultEvade: 0, // px/s^2 a free target steers out of a locked ultimate zone
+    clashV3: false, // clash push comes from the visible HP race + overdrive, small luck term
+    clashBehindW: 0, // push toward the core that is behind, per share of total HP
+    clashLuck: 0, // half-width of the luck term (rulesets 1-2: 0.425 plus the |bias| floor)
+    tensionPassiveMul: 1, // passive tension gain
+    tensionContactMul: 1, // tension from parries, hits dealt and hits taken
   };
 
   // Rulesets ("patches"). A balance patch changes the result of every seed, so each
@@ -65,6 +77,34 @@
       // Optional last beat of the Patch Notes video: a core id from duel-roster.js drawn
       // big, a title and one line. Presentation only; it never changes a match.
       teaser: { core: "wildcard", title: "NEW CHALLENGER", line: "EPISODE 1 • RELEGATION MATCH" },
+    },
+    // Season 3 patch: every core gets a signature ultimate on its own ULT meter, and the
+    // Blade Storm Clash comes about half as often, decided by the HP race the viewer sees.
+    {
+      id: 3,
+      fromSeason: 3,
+      name: "S3 Patch",
+      kits: {},
+      tune: {
+        ults: true,
+        // Meter: about one ultimate per core every ~25 s, the first ~22 s after FIGHT.
+        // A Phase Break taken fills a big chunk, so the core that is behind often answers
+        // with its ultimate (a comeback the viewer can see coming on the ULT gauge).
+        ultFill: { start: 30, dealt: 0.1, taken: 0.07, parry: 1.0, phaseBreak: 45 },
+        // ULT_DEFS give every ultimate the same expected damage; these two are the balance
+        // levers. AETHER usually leads at clash time and loses most comeback clashes, so its
+        // ultimate comes sooner and hits harder; AEGIS's rush is the hardest to punish.
+        ultRate: { aether: 1.3, crimson: 1.1, tempest: 0.9, aegis: 0.85 },
+        ultPower: { aether: 1.35, crimson: 1.2, tempest: 0.9, aegis: 0.8 },
+        ultEvade: 900,
+        // Clash: tension fills at ~0.38x (about 3 clashes a match instead of ~6), and the
+        // push follows the HP race (the core behind wins ~3 in 4) plus Crit Overdrive.
+        clashV3: true,
+        clashBehindW: 1.4,
+        clashLuck: 0.2,
+        tensionPassiveMul: 0.38,
+        tensionContactMul: 0.38,
+      },
     },
   ];
   const LATEST_RULES = RULESETS[RULESETS.length - 1].id;
@@ -651,6 +691,7 @@
       midY: ARENA_SIZE * 0.5,
       axisAng: 0,
     },
+    ult: newUltState(), // the one ultimate on screen (ruleset 3), see stepUlt
 
     fighters: [],
     hudNodes: [],
@@ -2950,6 +2991,15 @@
       skillFiredAt: -99,
       skillCount: 0,
 
+      // Season 3 ultimate (TUNE.ults): ULT meter 0-100, READY since when, casting, stats.
+      // The meter starts part-full so the first ultimate lands inside a short video.
+      ultCharge: TUNE.ultFill ? TUNE.ultFill.start || 0 : 0,
+      ultReady: false,
+      ultReadyAt: -1,
+      ultCasting: false,
+      ultCount: 0,
+      ultHits: 0,
+
       // Telemetry
       damageDealt: 0,
       healedTotal: 0,
@@ -3236,6 +3286,7 @@
       lockImpactDone: false, preBreakTriggered: false,
       midX: ARENA_SIZE * 0.5, midY: ARENA_SIZE * 0.5, axisAng: 0,
     };
+    state.ult = newUltState();
     clearScars();
 
     state.bumpers = state.map === "pinball"
@@ -3412,6 +3463,7 @@
       cleave: "DRAMATIC FINISH // CROSS CLEAVE",
       lance: "DRAMATIC FINISH // ZENITH LANCE",
       jackpot: "DRAMATIC FINISH // JACKPOT",
+      ult: "DRAMATIC FINISH // ULTIMATE",
     };
     return MAP[src] || "DRAMATIC FINISH // FINAL BLOW";
   }
@@ -3849,6 +3901,7 @@
       }
 
       state.projectiles = state.projectiles.filter((p) => p.owner === target); // clean hostile projectiles on phase shatter
+      if (TUNE.ults) ultOnPhaseBreak(target);
       sound.playPhaseBreak();
       fxMoment("phaseBreak", { target });
       spawnShatter(target, 10, 260, 0.8);
@@ -3925,6 +3978,7 @@
 
     state.projectiles = []; // strict cleanup of all projectiles on KO
     state.wells = [];
+    if (TUNE.ults) endUlt();
     state.koFocus = { x: target.x, y: target.y };
     sound.playKO();
     spawnShatter(target, 16, 360, 1.9);
@@ -4085,7 +4139,9 @@
     target.flashTimer = 0.11;
     target.scaleX = 0.80;
     target.scaleY = 1.22;
-    target.tension = Math.min(100, target.tension + 4.5 * target.ultMul * target.comebackMul);
+    target.tension = Math.min(100, target.tension + 4.5 * target.ultMul * target.comebackMul * TUNE.tensionContactMul);
+    // Divided by the overdrive ramp so the meter keeps the same pace late in the match.
+    if (TUNE.ults) gainUltDamage(attacker, target, (hpDmg + absorbed) / timeRamp, sourceKind);
 
     if (sourceKind !== "dot" && sourceKind !== "domain" && sourceKind !== "thorns") {
       if ((consumedWarp || sourceKind === "wall") && attacker && attacker !== target && target.comboCount >= 4) {
@@ -4102,7 +4158,7 @@
       attacker.damageDealt += hpDmg;
       attacker.scaleX = 1.24;
       attacker.scaleY = 0.80;
-      attacker.tension = Math.min(100, attacker.tension + (isMelee ? 6.5 : 4) * attacker.ultMul * attacker.comebackMul);
+      attacker.tension = Math.min(100, attacker.tension + (isMelee ? 6.5 : 4) * attacker.ultMul * attacker.comebackMul * TUNE.tensionContactMul);
       if (isMelee) {
         spawnAfterimage(attacker, 0.26);
         if (attacker.trait === "vampiric" && hpDmg > 0) {
@@ -4125,7 +4181,7 @@
     // Knockback
     const len = Math.hypot(kbDirX, kbDirY) || 1;
     const kbAng = Math.atan2(kbDirY, kbDirX);
-    const heavyHit = isCrit || hpDmg >= 14 || sourceKind === "clash" || sourceKind === "skill" || sourceKind === "cleave" || sourceKind === "beam" || sourceKind === "lance" || sourceKind === "jackpot" || sourceKind === "singularity";
+    const heavyHit = isCrit || hpDmg >= 14 || sourceKind === "clash" || sourceKind === "skill" || sourceKind === "cleave" || sourceKind === "beam" || sourceKind === "lance" || sourceKind === "jackpot" || sourceKind === "singularity" || sourceKind === "ult";
     const baseKb = attacker ? attacker.knockback : 140;
     let kbAmt = baseKb * (heavyHit ? 1.45 : 1.0) * (target.id === "aegis" && target.phaseStage >= 3 ? 0.45 : 1.0);
     if (target.knockbackResistTimer > 0 && !heavyHit) kbAmt *= 0.45;
@@ -4138,7 +4194,7 @@
     // VFX + Sakurai Hitstop (Domain cleave & Thorns avoid heavy hitstop spam)
     const hitFinishTag = consumedWarp
       ? "warp"
-      : sourceKind === "clash" || sourceKind === "wall" || sourceKind === "singularity" || sourceKind === "beam" || sourceKind === "cleave" || sourceKind === "lance" || sourceKind === "jackpot"
+      : sourceKind === "clash" || sourceKind === "wall" || sourceKind === "singularity" || sourceKind === "beam" || sourceKind === "cleave" || sourceKind === "lance" || sourceKind === "jackpot" || sourceKind === "ult"
         ? sourceKind
         : attacker && attacker.overdriveTimer > 0
           ? "overdrive"
@@ -4201,6 +4257,7 @@
     // Clear stale arena projectiles & wells during In-Place Blade Storm Clash
     state.projectiles = [];
     state.wells = [];
+    if (TUNE.ults) endUlt();
     state.clashes += 1;
 
     const cl = state.clash;
@@ -4215,9 +4272,22 @@
     const odEdge = (p1.overdriveTimer > 0 ? 0.36 : 0) - (p2.overdriveTimer > 0 ? 0.36 : 0);
     const comebackEdge = (p1.comebackMul - p2.comebackMul) * 0.42;
     const hpEdge = (p1.hp / Math.max(1, p1.maxHp) - p2.hp / Math.max(1, p2.maxHp)) * 0.14;
-    let rawBias = phaseEdge + odEdge + comebackEdge + hpEdge + (rng() - 0.5) * 0.85;
-    if (Math.abs(rawBias) < 0.52) rawBias = (rawBias >= 0 ? 1 : -1) * (0.54 + rng() * 0.28);
-    cl.bias = clamp(rawBias, -0.84, 0.84);
+    if (TUNE.clashV3) {
+      // Ruleset 3: the push comes from what the HUD shows. The core behind in the HP race
+      // (all phases) pushes harder, a Crit Overdrive aura adds its edge, and a small luck
+      // term settles an even race. cl.edges keeps the parts for the clash presentation.
+      const lead = remainingHp(p1) / totalHpFor(p1) - remainingHp(p2) / totalHpFor(p2);
+      const behind = -lead * TUNE.clashBehindW;
+      const luck = (rng() - 0.5) * 2 * TUNE.clashLuck;
+      const raw = behind + odEdge + luck;
+      cl.edges = { behind, overdrive: odEdge, luck };
+      cl.bias = clamp((raw >= 0 ? 1 : -1) * Math.max(0.3, Math.abs(raw)), -0.84, 0.84);
+    } else {
+      let rawBias = phaseEdge + odEdge + comebackEdge + hpEdge + (rng() - 0.5) * 0.85;
+      if (Math.abs(rawBias) < 0.52) rawBias = (rawBias >= 0 ? 1 : -1) * (0.54 + rng() * 0.28);
+      cl.bias = clamp(rawBias, -0.84, 0.84);
+      cl.edges = null;
+    }
     cl.resolvedWinner = null;
     cl.tickAudioTimer = 0;
     cl.lockImpactDone = false;
@@ -4278,13 +4348,24 @@
     } else if (cl.timer < 1.85) {
       // Act 2 (0.35-1.85s): Brief initial tug-of-war wiggle then unidirectional surge into Guard Break
       const u = (cl.timer - 0.35) / 1.50;
-      const liveAdv = (p1.phaseStage - p2.phaseStage) * 0.10 + (p1.overdriveTimer > 0 ? 0.18 : 0) - (p2.overdriveTimer > 0 ? 0.18 : 0);
-      const peak = clamp(cl.bias + liveAdv * 0.30, -0.88, 0.88);
-      const wave = u < 0.48 ? Math.sin(u * Math.PI * 4.0) * Math.pow(1 - u / 0.48, 1.5) * 0.26 : 0;
-      const ramp = u * u * (3 - 2 * u);
-      const surgeTarget = clamp(peak * (0.16 + 0.86 * ramp) + wave, -0.88, 0.88);
-      const jitter = (rng() - 0.5) * 0.24 * Math.max(0, 1 - u * 1.45);
-      cl.balance = clamp(cl.balance + (surgeTarget - cl.balance) * Math.min(1, dt * (7.0 + 7.5 * u)) + jitter * dt, -0.88, 0.88);
+      if (TUNE.clashV3) {
+        // Ruleset 3: no per-tick luck, the bar follows the state. A close race (small
+        // |bias|) see-saws longer and surges late; a clear one pushes from the lock.
+        const close = 1 - clamp((Math.abs(cl.bias) - 0.3) / 0.54, 0, 1);
+        const waveEnd = 0.48 + 0.24 * close;
+        const wave = u < waveEnd ? Math.sin(u * Math.PI * 4.0) * Math.pow(1 - u / waveEnd, 1.5) * (0.22 + 0.2 * close) : 0;
+        const ramp = u * u * (3 - 2 * u);
+        const surgeTarget = clamp(cl.bias * (0.16 + 0.86 * ramp) + wave, -0.88, 0.88);
+        cl.balance = clamp(cl.balance + (surgeTarget - cl.balance) * Math.min(1, dt * (7.0 + 7.5 * u)), -0.88, 0.88);
+      } else {
+        const liveAdv = (p1.phaseStage - p2.phaseStage) * 0.10 + (p1.overdriveTimer > 0 ? 0.18 : 0) - (p2.overdriveTimer > 0 ? 0.18 : 0);
+        const peak = clamp(cl.bias + liveAdv * 0.30, -0.88, 0.88);
+        const wave = u < 0.48 ? Math.sin(u * Math.PI * 4.0) * Math.pow(1 - u / 0.48, 1.5) * 0.26 : 0;
+        const ramp = u * u * (3 - 2 * u);
+        const surgeTarget = clamp(peak * (0.16 + 0.86 * ramp) + wave, -0.88, 0.88);
+        const jitter = (rng() - 0.5) * 0.24 * Math.max(0, 1 - u * 1.45);
+        cl.balance = clamp(cl.balance + (surgeTarget - cl.balance) * Math.min(1, dt * (7.0 + 7.5 * u)) + jitter * dt, -0.88, 0.88);
+      }
       const pushShift = cl.balance * (20 + u * 18);
       const lockX = clamp(cl.midX + ux * pushShift, pad, ARENA_SIZE - pad);
       const lockY = clamp(cl.midY + uy * pushShift, pad, ARENA_SIZE - pad);
@@ -4423,8 +4504,1095 @@
         }
       }
       applyHeal(winner, Math.round(winner.maxHp * 0.08), true);
+      // Ruleset 3: a beat of open play before the next ultimate can start.
+      if (TUNE.ults) state.ult.quietUntil = state.elapsed + ULT_QUIET;
       syncTransport();
     }
+  }
+
+  // ---------------------------------------------------------------------------
+  // SEASON 3 ULTIMATES (ruleset 3, TUNE.ults)
+  // Every core has a signature ultimate on its own ULT meter, filled by its own hits,
+  // the damage it takes (blocked damage too) and its parries. One grammar for all: the
+  // meter fills and shows READY, the core waits for a fair moment, winds up for
+  // ULT_WINDUP s with the ultimate's name on screen, then the ultimate resolves. Only the
+  // shape differs per core (ULT_DEFS). The aim follows the target for ULT_LOCK s, then
+  // the zone locks on the floor and a free target steers out of it; a knocked target or
+  // one committed to a dash cannot. Only one ultimate plays at a time: a second READY
+  // core waits for it (and for a short beat) to end, and a clash waits the same way.
+  // ---------------------------------------------------------------------------
+  const ULT_WINDUP = 0.5; // s from the name to the resolution
+  const ULT_LOCK = 0.36; // s into the wind-up when the zone stops following the target
+  const ULT_HOLD = 0.9; // s a full meter shows READY before the ultimate may start
+  const ULT_HOLD_MAX = 3.5; // s after which it starts even with the target out of range
+  const ULT_QUIET = 0.7; // s of open play after a clash or an ultimate before the next one
+  const ULT_CROSS = [0.8, -0.8, Math.PI / 2]; // SEVER CROSS cut angles around the aim line
+
+  // shape: line (beam from the caster), cross (cuts through the aim point), cyclone (a
+  // vortex travelling from the caster), well (pull, then collapse at the aim), chain
+  // (bursts stepping out from the caster), charge (the caster rams along the aim line,
+  // turning a little toward the target), rain (cards over the aim point), dive (the
+  // caster lands on the aim point).
+  // dmg is per hit (before TUNE.ultPower); hold = s the caster stays rooted after the
+  // wind-up; range = distance it waits for before starting; dur = s the resolution lasts;
+  // pull (well, cyclone) = px/s the target is dragged toward the centre.
+  // The numbers give every core about the same expected damage per ultimate once misses
+  // are counted (measured over random seeds): a big single hit that is easier to dodge
+  // and a spread of small hits that rarely all land come out even.
+  const ULT_DEFS = {
+    aether: { name: "PRISM LANCE", shape: "line", dmg: 24, pierce: 0.5, range: 420, dur: 0.45, hold: 0.2, halfW: 30, len: 640 },
+    crimson: { name: "SEVER CROSS", shape: "cross", dmg: 17, pierce: 0.6, range: 9999, dur: 0.5, hold: 0.3, halfLen: 150, halfW: 16, gap: 0.11 },
+    tempest: { name: "GALE CYCLONE", shape: "cyclone", dmg: 7, pierce: 0.4, range: 460, dur: 0.85, hold: 0.1, r: 64, speed: 560, tick: 0.1, pull: 240, pullR: 90 },
+    abyss: { name: "VOID COLLAPSE", shape: "well", dmg: 25, pierce: 0.5, range: 9999, dur: 0.45, hold: 0.1, r: 150, core: 116, pull: 300, drag: 6 },
+    solar: { name: "SUNCHAIN", shape: "chain", dmg: 20, pierce: 0.4, range: 420, dur: 0.5, hold: 0.36, r: 56, step: 82, count: 5, gap: 0.08, start: 72 },
+    aegis: { name: "BULWARK RUSH", shape: "charge", dmg: 28, pierce: 0.35, range: 380, dur: 0.45, hold: 0.42, speed: 950, reach: 22, shield: 20, turn: 1.8 },
+    wildcard: { name: "ALL IN", shape: "rain", dmg: 20, pierce: 0.5, range: 9999, dur: 0.62, hold: 0.1, r: 95, cardR: 42, spread: 0.7 },
+    zenith: { name: "APEX DIVE", shape: "dive", dmg: 25, pierce: 0.5, range: 420, dur: 0.32, hold: 0.32, r: 72 },
+  };
+
+  function ultDef(f) {
+    return ULT_DEFS[f.id] || ULT_DEFS.aether;
+  }
+
+  function newUltState() {
+    return {
+      active: false, stage: "", owner: null, target: null, def: null, t: 0, locked: false, spent: false,
+      ox: 0, oy: 0, ax: 0, ay: 0, ang: 0, cx: 0, cy: 0, step: 0, tickT: 0, die: 0, hits: 0, charging: false,
+      startedAt: -1, quietUntil: 0, count: 0,
+    };
+  }
+
+  function gainUlt(f, amt) {
+    if (!f || !f.alive || f.ultReady || f.ultCasting || !(amt > 0)) return;
+    const rate = (TUNE.ultRate && TUNE.ultRate[f.id]) || 1;
+    f.ultCharge = Math.min(100, f.ultCharge + amt * rate);
+    if (f.ultCharge >= 100) {
+      f.ultReady = true;
+      f.ultReadyAt = state.elapsed;
+      ultMoment("ultReady", { f });
+    }
+  }
+
+  function gainUltParry(a, b) {
+    const k = TUNE.ultFill ? TUNE.ultFill.parry : 0;
+    gainUlt(a, k);
+    gainUlt(b, k);
+  }
+
+  // Damage dealt (not by an ultimate: no chaining) and damage taken, blocked included.
+  function gainUltDamage(attacker, target, amt, sourceKind) {
+    const fill = TUNE.ultFill;
+    if (!fill) return;
+    if (attacker && attacker !== target && sourceKind !== "ult") gainUlt(attacker, amt * fill.dealt);
+    gainUlt(target, amt * fill.taken);
+  }
+
+  // A clash waits while an ultimate plays and for a beat after it.
+  function ultHoldsClash() {
+    return state.ult.active || state.elapsed < state.ult.quietUntil;
+  }
+
+  function stepUlt(dt) {
+    const u = state.ult;
+    if (u.active) {
+      if (!u.owner.alive || !u.target.alive || state.koPending || state.finished) {
+        endUlt();
+        return;
+      }
+      u.t += dt;
+      if (u.stage === "windup") {
+        if (!u.locked) aimUlt(u);
+        if (!u.locked && u.t >= ULT_LOCK) {
+          u.locked = true;
+          ultMoment("ultLock", { u });
+        }
+        if (u.t >= ULT_WINDUP) {
+          u.stage = "fire";
+          u.t = 0;
+          fireUlt(u);
+        }
+      } else {
+        resolveUlt(u, dt);
+      }
+      if (u.active && u.stage === "fire") {
+        if (u.t >= u.def.hold) releaseUltCaster(u.owner);
+        if (u.t >= u.def.dur) endUlt();
+      }
+      return;
+    }
+    if (state.elapsed < u.quietUntil) return;
+    // The core READY the longest goes first (lower slot on a tie); others keep waiting.
+    let pick = null;
+    for (const f of state.fighters) {
+      if (!f.alive || !f.ultReady || f.knockedTimer > 0) continue;
+      const waited = state.elapsed - f.ultReadyAt;
+      if (waited < ULT_HOLD) continue;
+      const opp = nearestEnemy(f);
+      if (!opp) continue;
+      if (Math.hypot(opp.x - f.x, opp.y - f.y) > ultDef(f).range && waited < ULT_HOLD_MAX) continue;
+      if (!pick || f.ultReadyAt < pick.ultReadyAt) pick = f;
+    }
+    if (pick) startUlt(pick, nearestEnemy(pick));
+  }
+
+  function aimUlt(u) {
+    const f = u.owner;
+    const t = u.target;
+    u.ox = f.x;
+    u.oy = f.y;
+    u.ax = t.x;
+    u.ay = t.y;
+    u.ang = Math.atan2(t.y - f.y, t.x - f.x);
+  }
+
+  function startUlt(f, opp) {
+    const u = state.ult;
+    const def = ultDef(f);
+    u.active = true;
+    u.stage = "windup";
+    u.owner = f;
+    u.target = opp;
+    u.def = def;
+    u.t = 0;
+    u.locked = false;
+    u.spent = false;
+    u.step = 0;
+    u.tickT = 0;
+    u.hits = 0;
+    u.charging = false;
+    // WILDCARD's die is rolled now and shown through the wind-up: 3 + face cards.
+    u.die = def.shape === "rain" ? 1 + Math.floor(rng() * 6) : 0;
+    u.startedAt = state.elapsed;
+    u.count += 1;
+    f.ultReady = false;
+    f.ultCharge = 0;
+    f.ultCasting = true;
+    f.ultCount += 1;
+    f.moveState = "ult";
+    aimUlt(u);
+    u.cx = u.ox;
+    u.cy = u.oy;
+    ultMoment("ultWindup", { u });
+    pushKillFeed(`★ ${f.name} ULTIMATE: ${def.name}`);
+  }
+
+  function fireUlt(u) {
+    const f = u.owner;
+    const t = u.target;
+    const d = u.def;
+    ultMoment("ultFire", { u });
+    if (d.shape === "line") {
+      const x2 = u.ox + Math.cos(u.ang) * d.len;
+      const y2 = u.oy + Math.sin(u.ang) * d.len;
+      stampScar("line", u.ox, u.oy, x2, y2, f.color, 30);
+      if (distPointToSeg(t.x, t.y, u.ox, u.oy, x2, y2) <= d.halfW + t.radius) {
+        applyUltHit(u, d.dmg, t.x, t.y, Math.cos(u.ang), Math.sin(u.ang));
+      }
+    } else if (d.shape === "cyclone") {
+      u.cx = u.ox;
+      u.cy = u.oy;
+    } else if (d.shape === "charge") {
+      u.charging = true;
+      f.shield = Math.max(f.shield, Math.min(36, f.shield + d.shield));
+    } else if (d.shape === "dive") {
+      const lo = state.wallInset + f.radius;
+      const hi = ARENA_SIZE - state.wallInset - f.radius;
+      f.x = clamp(u.ax, lo, hi);
+      f.y = clamp(u.ay, lo, hi);
+      f.vx = 0;
+      f.vy = 0;
+      f.trail.length = 0;
+      u.ax = f.x;
+      u.ay = f.y;
+      stampScar("crack", f.x, f.y, Math.random() * TWO_PI, 0, f.color, 46);
+      if (!HEADLESS) state.shockwaves.push({ x: f.x, y: f.y, r: 16, maxR: d.r + 24, color: f.color, life: 0.34, maxLife: 0.34 });
+      const dx = t.x - f.x;
+      const dy = t.y - f.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist <= d.r + t.radius) {
+        const k = dist > 1 ? 1 / dist : 0;
+        applyUltHit(u, d.dmg, t.x, t.y, k ? dx * k : Math.cos(u.ang), k ? dy * k : Math.sin(u.ang));
+      }
+    }
+    if (u.active) resolveUlt(u, 0);
+  }
+
+  // Timed parts of a resolution (cuts, ticks, bursts, cards, the collapse, the charge).
+  function resolveUlt(u, dt) {
+    const f = u.owner;
+    const t = u.target;
+    const d = u.def;
+    if (d.shape === "cross") {
+      while (u.active && u.step < ULT_CROSS.length && u.t >= u.step * d.gap) {
+        const a = u.ang + ULT_CROSS[u.step];
+        const ca = Math.cos(a) * d.halfLen;
+        const sa = Math.sin(a) * d.halfLen;
+        u.step += 1;
+        stampScar("line", u.ax - ca, u.ay - sa, u.ax + ca, u.ay + sa, f.color, 20);
+        if (!u.spent && distPointToSeg(t.x, t.y, u.ax - ca, u.ay - sa, u.ax + ca, u.ay + sa) <= d.halfW + t.radius) {
+          applyUltHit(u, d.dmg, t.x, t.y, -Math.sin(a), Math.cos(a));
+        }
+      }
+    } else if (d.shape === "cyclone") {
+      const lo = state.wallInset + d.r * 0.5;
+      const hi = ARENA_SIZE - state.wallInset - d.r * 0.5;
+      u.cx = clamp(u.cx + Math.cos(u.ang) * d.speed * dt, lo, hi);
+      u.cy = clamp(u.cy + Math.sin(u.ang) * d.speed * dt, lo, hi);
+      if (u.spent) return;
+      const dx = u.cx - t.x;
+      const dy = u.cy - t.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist > 1 && dist < d.r + t.radius + d.pullR) {
+        // Sucked toward the eye (moves the core itself, px/s) as the vortex passes.
+        const step = Math.min(dist, d.pull * dt);
+        t.x += (dx / dist) * step;
+        t.y += (dy / dist) * step;
+      }
+      u.tickT -= dt;
+      if (u.tickT <= 0) {
+        u.tickT = d.tick;
+        if (dist <= d.r + t.radius) applyUltHit(u, d.dmg, t.x, t.y, Math.cos(u.ang), Math.sin(u.ang));
+      }
+    } else if (d.shape === "well") {
+      if (u.spent) return;
+      const dx = u.ax - t.x;
+      const dy = u.ay - t.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist > 1 && dist < d.r + t.radius) {
+        // Dragged in: the pull moves the core itself (px/s, growing toward the collapse)
+        // and the drag slows its own run, so a caught core visibly struggles to get out.
+        // The movement code eases its speed back up between ticks.
+        const grow = 0.6 + 0.8 * clamp(u.t / d.dur, 0, 1);
+        const step = Math.min(dist, d.pull * grow * dt);
+        const drag = Math.max(0, 1 - d.drag * dt);
+        t.x += (dx / dist) * step;
+        t.y += (dy / dist) * step;
+        t.vx *= drag;
+        t.vy *= drag;
+      }
+      if (u.step === 0 && u.t >= d.dur) {
+        u.step = 1;
+        stampScar("scorch", u.ax, u.ay, 0, 0, f.color, d.core);
+        if (!HEADLESS) state.shockwaves.push({ x: u.ax, y: u.ay, r: d.r, maxR: 18, color: f.color, life: 0.22, maxLife: 0.22 });
+        if (dist <= d.core + t.radius) {
+          const k = dist > 1 ? 1 / dist : 0;
+          applyUltHit(u, d.dmg, t.x, t.y, k ? -dx * k : Math.cos(u.ang), k ? -dy * k : Math.sin(u.ang));
+        }
+      }
+    } else if (d.shape === "chain") {
+      while (u.active && u.step < d.count && u.t >= u.step * d.gap) {
+        const reach = d.start + u.step * d.step;
+        const lo = state.wallInset + 12;
+        const hi = ARENA_SIZE - state.wallInset - 12;
+        const bx = clamp(u.ox + Math.cos(u.ang) * reach, lo, hi);
+        const by = clamp(u.oy + Math.sin(u.ang) * reach, lo, hi);
+        u.step += 1;
+        stampScar("scorch", bx, by, 0, 0, f.color, d.r * 0.7);
+        if (!u.spent && Math.hypot(t.x - bx, t.y - by) <= d.r + t.radius) {
+          applyUltHit(u, d.dmg, t.x, t.y, Math.cos(u.ang), Math.sin(u.ang));
+        }
+      }
+    } else if (d.shape === "charge") {
+      if (!u.charging || u.spent) return;
+      if (u.t >= d.hold) {
+        u.charging = false;
+        return;
+      }
+      // The rush bends toward the target at a limited rate: a side-step still beats it.
+      const want = Math.atan2(t.y - f.y, t.x - f.x);
+      let turn = want - u.ang;
+      while (turn > Math.PI) turn -= TWO_PI;
+      while (turn < -Math.PI) turn += TWO_PI;
+      u.ang += clamp(turn, -d.turn * dt, d.turn * dt);
+      if (Math.hypot(t.x - f.x, t.y - f.y) <= f.radius + t.radius + d.reach) {
+        u.charging = false;
+        f.vx *= 0.2;
+        f.vy *= 0.2;
+        applyUltHit(u, d.dmg, t.x, t.y, Math.cos(u.ang), Math.sin(u.ang));
+        if (t.alive && !state.koPending) {
+          // Rammed: launched along the charge, hard enough for a wall slam.
+          t.vx = Math.cos(u.ang) * 620;
+          t.vy = Math.sin(u.ang) * 620;
+          t.knockedTimer = Math.max(t.knockedTimer, 0.45);
+        }
+      }
+    } else if (d.shape === "rain") {
+      const n = 3 + u.die;
+      const every = (d.dur * d.spread) / n;
+      while (u.active && u.step < n && u.t >= u.step * every) {
+        const [cx, cy] = ultCardSpot(u, u.step, n);
+        u.step += 1;
+        if (!u.spent && Math.hypot(t.x - cx, t.y - cy) <= d.cardR + t.radius) {
+          applyUltHit(u, d.dmg, t.x, t.y, t.x - cx || Math.cos(u.ang), t.y - cy || Math.sin(u.ang));
+        }
+      }
+    }
+  }
+
+  // Card k of n lands on a sunflower spiral over the aim disc (deterministic, no rng).
+  function ultCardSpot(u, k, n) {
+    const a = u.ang + k * 2.39996;
+    const r = u.def.r * Math.sqrt((k + 0.5) / n);
+    return [u.ax + Math.cos(a) * r, u.ay + Math.sin(a) * r];
+  }
+
+  function applyUltHit(u, dmg, x, y, kbx, kby) {
+    const f = u.owner;
+    const t = u.target;
+    const power = (TUNE.ultPower && TUNE.ultPower[f.id]) || 1;
+    const miracle = t.miracleUsed;
+    u.hits += 1;
+    f.ultHits += 1;
+    applyDamage(f, t, dmg * power, x, y, kbx, kby, false, u.def.pierce, "ult");
+    ultMoment("ultHit", { u, x, y });
+    // Last Stand: a Miracle stops the rest of the ultimate, like a Phase Break does.
+    if (u.active && t.miracleUsed !== miracle) u.spent = true;
+  }
+
+  // Phase Break clears hostile projectiles; it also spends an ultimate aimed at that core
+  // (its picture plays out, it deals nothing more). The broken core gets a chunk of meter:
+  // a visible comeback lever that also lands the first ultimates near the first breaks.
+  function ultOnPhaseBreak(target) {
+    const u = state.ult;
+    if (u.active && u.target === target) u.spent = true;
+    gainUlt(target, TUNE.ultFill ? TUNE.ultFill.phaseBreak || 0 : 0);
+  }
+
+  function releaseUltCaster(f) {
+    if (!f || !f.ultCasting) return;
+    f.ultCasting = false;
+    f.moveState = "recover";
+    f.moveTimer = 0.22;
+  }
+
+  function endUlt() {
+    const u = state.ult;
+    if (!u.active) return;
+    releaseUltCaster(u.owner);
+    u.active = false;
+    u.stage = "";
+    u.owner = null;
+    u.target = null;
+    u.charging = false;
+    u.quietUntil = state.elapsed + ULT_QUIET;
+  }
+
+  // The caster while it casts: held in place (or ramming, AEGIS), blades spinning up.
+  function moveUltCaster(f, dt, minB, maxB) {
+    const u = state.ult;
+    const charging = u.active && u.owner === f && u.charging;
+    if (charging) {
+      f.vx = Math.cos(u.ang) * u.def.speed;
+      f.vy = Math.sin(u.ang) * u.def.speed;
+    } else {
+      const hold = Math.max(0, 1 - 14 * dt);
+      f.vx *= hold;
+      f.vy *= hold;
+    }
+    f.x += f.vx * dt;
+    f.y += f.vy * dt;
+    let hitWall = false;
+    if (f.x - f.radius < minB) { f.x = minB + f.radius; f.vx = 0; hitWall = true; }
+    else if (f.x + f.radius > maxB) { f.x = maxB - f.radius; f.vx = 0; hitWall = true; }
+    if (f.y - f.radius < minB) { f.y = minB + f.radius; f.vy = 0; hitWall = true; }
+    else if (f.y + f.radius > maxB) { f.y = maxB - f.radius; f.vy = 0; hitWall = true; }
+    if (hitWall && charging) u.charging = false;
+    const windup = u.active && u.owner === f && u.stage === "windup";
+    const spinRate = f.weaponSpin * f.spinDir * (windup ? 1.6 : 1.0) * (f.overdriveTimer > 0 ? 1.25 : 1.0) * f.comebackMul;
+    for (let w = 0; w < f.weaponAngles.length; w++) f.weaponAngles[w] += spinRate * dt;
+    f.auraSpin += 2.2 * dt;
+    if (charging && f.ghostTimer <= 0) {
+      f.ghostTimer = 0.028;
+      spawnAfterimage(f, 0.36);
+    }
+    f.trail.push({ x: f.x, y: f.y });
+    if (f.trail.length > 14) f.trail.shift();
+  }
+
+  // A free target steers out of the locked zone (shapes still live keep it steering).
+  function ultEvade(f, dt) {
+    const u = state.ult;
+    if (!u.locked || u.spent || f.knockedTimer > 0 || f.moveState === "dash" || f.moveState === "telegraph") return;
+    const shape = u.def.shape;
+    if (u.stage === "fire" && (shape === "line" || shape === "dive")) return;
+    let ex = 0;
+    let ey = 0;
+    const side = f.slot % 2 === 0 ? 1 : -1;
+    if (shape === "line" || shape === "chain" || shape === "charge" || shape === "cyclone") {
+      const nx = -Math.sin(u.ang);
+      const ny = Math.cos(u.ang);
+      const bx = shape === "cyclone" ? u.cx : u.ox;
+      const by = shape === "cyclone" ? u.cy : u.oy;
+      const along = (f.x - bx) * Math.cos(u.ang) + (f.y - by) * Math.sin(u.ang);
+      const across = (f.x - bx) * nx + (f.y - by) * ny;
+      const d = u.def;
+      const half = shape === "line" ? d.halfW : shape === "charge" ? u.owner.radius + d.reach : d.r;
+      if (along < -f.radius || Math.abs(across) > half + f.radius + 24) return;
+      const s = across === 0 ? side : Math.sign(across);
+      ex = nx * s;
+      ey = ny * s;
+    } else {
+      const d = u.def;
+      const clear = shape === "well" ? d.core : shape === "cross" ? d.halfW + 60 : d.r;
+      const dx = f.x - u.ax;
+      const dy = f.y - u.ay;
+      const dist = Math.hypot(dx, dy);
+      if (dist > clear + f.radius + 24) return;
+      if (dist > 1) {
+        ex = dx / dist;
+        ey = dy / dist;
+      } else {
+        ex = -Math.sin(u.ang) * side;
+        ey = Math.cos(u.ang) * side;
+      }
+    }
+    f.vx += ex * TUNE.ultEvade * dt;
+    f.vy += ey * TUNE.ultEvade * dt;
+  }
+
+  // --- Season 3 ultimates: presentation. Like reelFx it never runs in HEADLESS, uses
+  // Math.random only, and only reads the ultimate's state. ---
+  function ultMoment(kind, d) {
+    fxMoment(kind, d); // fxMoment has no case for these; it lets measurement hooks see the beats
+    if (HEADLESS) return;
+    const reel = reelFxOn();
+    if (kind === "ultReady") {
+      const f = d.f;
+      sound.playUltReady(f.slot === 0 ? -0.5 : 0.5);
+      spawnParticles(f.x, f.y, f.color, 10, 260, true);
+      if (reel) {
+        const [rx, ry] = arenaToReel(f.x, f.y);
+        fxRing(reelFx, rx, ry, f.color, f.radius * 1.6, f.radius * 4.4, 0.42, 7);
+      } else {
+        fxRing(arenaFx, f.x, f.y, f.color, f.radius, f.radius * 2.6, 0.36, 4);
+      }
+      return;
+    }
+    const u = d.u || state.ult;
+    const f = u && u.owner;
+    if (!f) return;
+    if (kind === "ultWindup") {
+      sound.playUltWindup(f.slot === 0 ? -0.4 : 0.4);
+      triggerCamFocus(f.x, f.y, 0.1, 0.55, (f.slot === 0 ? -1 : 1) * 0.02);
+      if (reel) fxFlash(f.color, 0.3, 0.5, "edge");
+      else fxFlash(f.color, 0.26, 0.45, "edge", arenaFx);
+    } else if (kind === "ultLock") {
+      sound.playIntroCue("lock", f.slot === 0 ? -0.3 : 0.3);
+    } else if (kind === "ultFire") {
+      sound.playUltImpact(u.def.shape);
+      queueThumbPeak("ULTIMATE", 3);
+      const fx = u.def.shape === "line" || u.def.shape === "chain" ? (u.ox + u.target.x) * 0.5 : u.ax;
+      const fy = u.def.shape === "line" || u.def.shape === "chain" ? (u.oy + u.target.y) * 0.5 : u.ay;
+      triggerCamFocus(fx, fy, 0.16, 0.42, (Math.random() < 0.5 ? 1 : -1) * 0.03);
+      triggerDramaSlow(0.4, 0.3);
+      if (reel) {
+        const [rx, ry] = arenaToReel(fx, fy);
+        // A short impact frame, kept soft: the HUD numbers and the name band must stay
+        // readable through the peak.
+        fxFlash("#ffffff", 0.2, 0.14);
+        fxFlash(f.color, 0.3, 0.36, "edge");
+        fxRing(reelFx, rx, ry, f.color, 30, 520, 0.36, 10);
+        fxShake(12, 0.26);
+        fxPunch(0.045, 0.22, fx, fy);
+      } else {
+        fxFlash(f.color, 0.4, 0.32, "edge", arenaFx);
+        fxRing(arenaFx, fx, fy, f.color, 20, 300, 0.34, 7);
+        pushPunch(arenaFx, 0.045, 0.22, fx, fy);
+      }
+    } else if (kind === "ultHit") {
+      spawnImpact(d.x, d.y, f.color, 52, 10);
+      spawnParticles(d.x, d.y, f.color, 12, 380, true);
+      if (reel) {
+        fxShake(8, 0.14);
+        fxPunch(0.025, 0.14, d.x, d.y);
+      } else {
+        pushPunch(arenaFx, 0.025, 0.14, d.x, d.y);
+      }
+    }
+  }
+
+  // Adds the zone of the ultimate to the current path, filled to `p` (0-1) from its
+  // source: the floor telegraph is the outline at p = 1 plus a countdown fill.
+  function ultZonePath(g, u, p) {
+    const d = u.def;
+    const rect = (x, y, ang, x0, len, hw) => {
+      g.save();
+      g.translate(x, y);
+      g.rotate(ang);
+      g.rect(x0, -hw, len, hw * 2);
+      g.restore();
+    };
+    const disc = (x, y, r) => {
+      g.moveTo(x + r, y);
+      g.arc(x, y, Math.max(0.5, r), 0, TWO_PI);
+    };
+    g.beginPath();
+    if (d.shape === "line") rect(u.ox, u.oy, u.ang, 0, d.len * p, d.halfW + 8);
+    else if (d.shape === "cross") for (const a of ULT_CROSS) rect(u.ax, u.ay, u.ang + a, -d.halfLen * p, d.halfLen * 2 * p, d.halfW + 4);
+    else if (d.shape === "cyclone") rect(u.ox, u.oy, u.ang, 0, d.speed * d.dur * p, d.r);
+    else if (d.shape === "charge") rect(u.ox, u.oy, u.ang, 0, d.speed * d.hold * p, u.owner.radius + d.reach);
+    else if (d.shape === "chain") {
+      const n = Math.ceil(d.count * p - 1e-6);
+      for (let k = 0; k < n; k++) {
+        const reach = d.start + k * d.step;
+        disc(u.ox + Math.cos(u.ang) * reach, u.oy + Math.sin(u.ang) * reach, d.r);
+      }
+    } else disc(u.ax, u.ay, d.r * p);
+  }
+
+  // Floor layer (under the cores): the telegraph during the wind-up, the well and the
+  // card shadows during the resolution.
+  function drawUltFloor(g, now) {
+    const u = state.ult;
+    if (!u.active || !u.owner) return;
+    const f = u.owner;
+    const d = u.def;
+    const rgb = f.rgb.join(", ");
+    g.save();
+    if (u.stage === "windup") {
+      const p = clamp(u.t / ULT_WINDUP, 0, 1);
+      const beat = u.locked ? 0.5 + 0.5 * Math.sin(now * 0.045) : 0;
+      // Dashed while it follows the target, solid and pulsing once it locks.
+      g.setLineDash(u.locked ? [] : [10, 8]);
+      g.lineDashOffset = -now * 0.05;
+      g.lineWidth = u.locked ? 3.4 : 2.2;
+      g.strokeStyle = `rgba(${rgb}, ${u.locked ? 0.95 : 0.6})`;
+      g.fillStyle = `rgba(${rgb}, ${(0.07 + 0.08 * beat).toFixed(3)})`;
+      ultZonePath(g, u, 1);
+      g.fill();
+      g.stroke();
+      g.setLineDash([]);
+      g.fillStyle = `rgba(${rgb}, ${(0.14 + 0.16 * p).toFixed(3)})`;
+      ultZonePath(g, u, p);
+      g.fill();
+      if (d.shape === "well" || d.shape === "dive" || d.shape === "rain") {
+        // Where it really hits: the collapse core / the landing crosshair / the cards.
+        g.strokeStyle = `rgba(255, 255, 255, ${u.locked ? 0.85 : 0.4})`;
+        g.lineWidth = 2;
+        g.beginPath();
+        if (d.shape === "well") {
+          g.arc(u.ax, u.ay, d.core, 0, TWO_PI);
+        } else if (d.shape === "dive") {
+          g.moveTo(u.ax - 18, u.ay);
+          g.lineTo(u.ax + 18, u.ay);
+          g.moveTo(u.ax, u.ay - 18);
+          g.lineTo(u.ax, u.ay + 18);
+        } else {
+          // The die is rolled at the start, so the card count is known through the wind-up.
+          const n = 3 + u.die;
+          for (let k = 0; k < n; k++) {
+            const [cx, cy] = ultCardSpot(u, k, n);
+            g.rect(cx - 7, cy - 10, 14, 20);
+          }
+        }
+        g.stroke();
+      }
+    } else if (d.shape === "well") {
+      const q = clamp(u.t / d.dur, 0, 1);
+      g.fillStyle = `rgba(8, 2, 20, ${(0.55 + 0.25 * q).toFixed(3)})`;
+      g.beginPath();
+      g.arc(u.ax, u.ay, d.r + (d.core - d.r) * q * q, 0, TWO_PI);
+      g.fill();
+      g.lineWidth = 3;
+      for (let k = 0; k < 3; k++) {
+        const ph = (q * 1.6 + k / 3) % 1;
+        g.strokeStyle = `rgba(${rgb}, ${(0.85 * ph).toFixed(3)})`;
+        g.beginPath();
+        g.arc(u.ax, u.ay, Math.max(4, (d.r + (d.core - d.r) * q * q) * (1 - ph)), 0, TWO_PI);
+        g.stroke();
+      }
+    } else if (d.shape === "rain") {
+      const n = 3 + u.die;
+      const every = (d.dur * d.spread) / n;
+      g.fillStyle = "rgba(0, 0, 0, 0.35)";
+      for (let k = 0; k < n; k++) {
+        const ag = u.t - k * every;
+        if (ag < -0.22 || ag > 0) continue;
+        const [cx, cy] = ultCardSpot(u, k, n);
+        g.beginPath();
+        g.ellipse(cx, cy + 4, 12 * (1 + ag / 0.44), 5 * (1 + ag / 0.44), 0, 0, TWO_PI);
+        g.fill();
+      }
+    }
+    g.restore();
+  }
+
+  // Top layer (over the cores): READY sparks, the caster's charge, the resolution.
+  function drawUltTop(g, now, useGlow) {
+    if (!TUNE.ults) return;
+    for (const f of state.fighters) {
+      if (!f.alive || !f.ultReady || f.ultCasting) continue;
+      // READY: three bright arcs and sparks orbit a core whose ULT meter is full.
+      const rr = f.radius + 15;
+      const spin = now * 0.006 * (f.slot % 2 === 0 ? 1 : -1);
+      g.save();
+      if (useGlow) g.globalCompositeOperation = "lighter";
+      g.lineCap = "round";
+      g.strokeStyle = f.color;
+      g.lineWidth = 3;
+      g.globalAlpha = 0.8;
+      for (let k = 0; k < 3; k++) {
+        const a0 = spin + (k * TWO_PI) / 3;
+        g.beginPath();
+        g.arc(f.x, f.y, rr, a0, a0 + 0.75);
+        g.stroke();
+      }
+      g.globalAlpha = 1;
+      g.fillStyle = "#ffffff";
+      for (let k = 0; k < 3; k++) {
+        const a = spin + (k * TWO_PI) / 3 + 0.75;
+        g.beginPath();
+        g.arc(f.x + Math.cos(a) * rr, f.y + Math.sin(a) * rr, 3.4, 0, TWO_PI);
+        g.fill();
+      }
+      g.restore();
+    }
+    const u = state.ult;
+    if (!u.active || !u.owner) return;
+    const f = u.owner;
+    const d = u.def;
+    g.save();
+    g.lineCap = "round";
+    if (u.stage === "windup") {
+      const p = clamp(u.t / ULT_WINDUP, 0, 1);
+      if (useGlow) g.globalCompositeOperation = "lighter";
+      // A ring closes in on the caster as the wind-up runs out.
+      g.strokeStyle = f.color;
+      g.lineWidth = 3 + 4 * p;
+      g.globalAlpha = 0.35 + 0.6 * p;
+      g.beginPath();
+      g.arc(f.x, f.y, lerp(f.radius + 84, f.radius + 8, easeOutCubic(p)), 0, TWO_PI);
+      g.stroke();
+      g.globalAlpha = 0.16 + 0.3 * p;
+      g.fillStyle = f.color;
+      g.beginPath();
+      g.arc(f.x, f.y, f.radius + 10, 0, TWO_PI);
+      g.fill();
+      g.globalAlpha = 1;
+      drawUltWindupProp(g, u, p, now);
+    } else {
+      drawUltResolution(g, u, now, useGlow);
+    }
+    g.restore();
+  }
+
+  // Each core's own sign during the wind-up.
+  function drawUltWindupProp(g, u, p, now) {
+    const f = u.owner;
+    const d = u.def;
+    if (d.shape === "line") {
+      // AETHER: the blue and the red orb spin in toward the core.
+      const a = now * 0.012 * (1 + 2 * p);
+      const r = lerp(f.radius + 42, f.radius + 10, p);
+      [["#38bdf8", 0], ["#f43f5e", Math.PI]].forEach(([c, off]) => {
+        g.fillStyle = c;
+        g.beginPath();
+        g.arc(f.x + Math.cos(a + off) * r, f.y + Math.sin(a + off) * r, 7, 0, TWO_PI);
+        g.fill();
+      });
+    } else if (d.shape === "cross") {
+      // CRIMSON: the cuts glint on the target before they land.
+      g.strokeStyle = "#ffffff";
+      g.lineWidth = 2;
+      g.globalAlpha = 0.5 + 0.5 * p;
+      for (const off of ULT_CROSS) {
+        const a = u.ang + off;
+        const l = 18 + 14 * p;
+        g.beginPath();
+        g.moveTo(u.ax - Math.cos(a) * l, u.ay - Math.sin(a) * l);
+        g.lineTo(u.ax + Math.cos(a) * l, u.ay + Math.sin(a) * l);
+        g.stroke();
+      }
+    } else if (d.shape === "cyclone") {
+      // TEMPEST: wind spirals around the core.
+      g.strokeStyle = f.color;
+      g.lineWidth = 3;
+      for (let k = 0; k < 3; k++) {
+        const a = now * 0.02 + (k * TWO_PI) / 3;
+        g.beginPath();
+        g.arc(f.x, f.y, f.radius + 14 + k * 6, a, a + 1.6 + p);
+        g.stroke();
+      }
+    } else if (d.shape === "well") {
+      // ABYSS: motes spiral into the collapse point.
+      g.fillStyle = f.color;
+      for (let k = 0; k < 8; k++) {
+        const ph = (now * 0.0012 + k / 8) % 1;
+        const a = k * 0.785 + ph * 3;
+        const r = d.r * (1 - ph);
+        g.beginPath();
+        g.arc(u.ax + Math.cos(a) * r, u.ay + Math.sin(a) * r, 3 + 2 * ph, 0, TWO_PI);
+        g.fill();
+      }
+    } else if (d.shape === "chain") {
+      // SOLAR: the core heats up white.
+      g.strokeStyle = "#fde047";
+      g.lineWidth = 4;
+      g.globalAlpha = 0.4 + 0.6 * p;
+      g.beginPath();
+      g.arc(f.x, f.y, f.radius + 4 + 6 * Math.sin(now * 0.03), 0, TWO_PI);
+      g.stroke();
+    } else if (d.shape === "charge") {
+      // AEGIS: the big shield comes up facing the lane.
+      g.strokeStyle = f.color;
+      g.lineWidth = 8;
+      g.beginPath();
+      g.arc(f.x, f.y, f.radius + 13, u.ang - 1.05 * p, u.ang + 1.05 * p);
+      g.stroke();
+      g.strokeStyle = "#ffffff";
+      g.lineWidth = 2.5;
+      g.stroke();
+    } else if (d.shape === "rain") {
+      // WILDCARD: the die tumbles over the core and stops on the roll when it locks.
+      const face = u.locked ? u.die : 1 + Math.floor(Math.random() * 6);
+      drawDie(g, f.x, f.y - f.radius - 26, 22, face, { rot: u.locked ? 0 : now * 0.02, fill: "#fde68a", lw: 2.4 });
+    } else if (d.shape === "dive") {
+      // ZENITH: a column of light at the core, its shadow growing on the landing spot.
+      g.fillStyle = "rgba(0, 0, 0, 0.4)";
+      g.beginPath();
+      g.ellipse(u.ax, u.ay + 6, f.radius * (0.5 + 0.7 * p), f.radius * (0.25 + 0.3 * p), 0, 0, TWO_PI);
+      g.fill();
+      g.fillStyle = `rgba(${f.rgb.join(", ")}, ${(0.18 + 0.3 * p).toFixed(3)})`;
+      g.fillRect(f.x - 10, f.y - 260, 20, 260);
+    }
+  }
+
+  function drawUltResolution(g, u, now, useGlow) {
+    const f = u.owner;
+    const d = u.def;
+    const age = u.t;
+    const k = 1 - clamp(age / d.dur, 0, 1);
+    if (useGlow) g.globalCompositeOperation = "lighter";
+    if (d.shape === "line") {
+      // PRISM LANCE: one beam, the blue and red strands twisting through it.
+      const x2 = u.ox + Math.cos(u.ang) * d.len;
+      const y2 = u.oy + Math.sin(u.ang) * d.len;
+      const w = d.halfW * 2;
+      const strokeLine = (lw, color, alpha) => {
+        g.globalAlpha = alpha;
+        g.strokeStyle = color;
+        g.lineWidth = Math.max(1, lw);
+        g.beginPath();
+        g.moveTo(u.ox, u.oy);
+        g.lineTo(x2, y2);
+        g.stroke();
+      };
+      strokeLine((w + 22) * (0.7 + 0.3 * k), f.color, 0.3 * k);
+      strokeLine(w * k, "#a855f7", 0.85 * k);
+      strokeLine(w * 0.4 * k, "#ffffff", k);
+      const nx = -Math.sin(u.ang);
+      const ny = Math.cos(u.ang);
+      [["#38bdf8", 0], ["#f43f5e", Math.PI]].forEach(([c, off]) => {
+        g.globalAlpha = k;
+        g.strokeStyle = c;
+        g.lineWidth = 3;
+        g.beginPath();
+        for (let s = 0; s <= 24; s++) {
+          const along = (d.len * s) / 24;
+          const side = Math.sin(s * 0.9 + now * 0.03 + off) * d.halfW * 0.6;
+          const px = u.ox + Math.cos(u.ang) * along + nx * side;
+          const py = u.oy + Math.sin(u.ang) * along + ny * side;
+          if (s === 0) g.moveTo(px, py); else g.lineTo(px, py);
+        }
+        g.stroke();
+      });
+    } else if (d.shape === "cross") {
+      // SEVER CROSS: each cut snaps open across the aim point, then fades.
+      for (let i = 0; i < u.step; i++) {
+        const ag = age - i * d.gap;
+        if (ag < 0 || ag > 0.32) continue;
+        const grow = clamp(ag / 0.05, 0, 1);
+        const fade = 1 - clamp((ag - 0.05) / 0.27, 0, 1);
+        const a = u.ang + ULT_CROSS[i];
+        const lx = Math.cos(a) * d.halfLen * grow;
+        const ly = Math.sin(a) * d.halfLen * grow;
+        [[16 * fade + 4, f.color, 0.8 * fade], [5 * fade + 1.5, "#ffffff", fade]].forEach(([lw, c, al]) => {
+          g.globalAlpha = al;
+          g.strokeStyle = c;
+          g.lineWidth = lw;
+          g.beginPath();
+          g.moveTo(u.ax - lx, u.ay - ly);
+          g.lineTo(u.ax + lx, u.ay + ly);
+          g.stroke();
+        });
+      }
+    } else if (d.shape === "cyclone") {
+      // GALE CYCLONE: spiral arms around a travelling eye.
+      const rot = now * 0.025;
+      g.globalAlpha = Math.min(1, k * 3);
+      g.strokeStyle = f.color;
+      g.lineWidth = 3;
+      g.beginPath();
+      g.arc(u.cx, u.cy, d.r, 0, TWO_PI);
+      g.stroke();
+      for (let s = 0; s < 3; s++) {
+        g.lineWidth = 5 - s;
+        g.strokeStyle = s === 1 ? "#ffffff" : f.color;
+        g.beginPath();
+        g.arc(u.cx, u.cy, d.r * (0.3 + 0.25 * s), rot + s * 2.1, rot + s * 2.1 + 3.6);
+        g.stroke();
+      }
+    } else if (d.shape === "well") {
+      // VOID COLLAPSE: the core ring tightens and flashes as it implodes.
+      const q = clamp(age / d.dur, 0, 1);
+      g.globalAlpha = 0.4 + 0.6 * q;
+      g.strokeStyle = q > 0.85 ? "#ffffff" : f.color;
+      g.lineWidth = 3 + 5 * q;
+      g.beginPath();
+      g.arc(u.ax, u.ay, d.core * (1 - 0.08 * q), 0, TWO_PI);
+      g.stroke();
+    } else if (d.shape === "chain") {
+      // SUNCHAIN: bursts popping one after another down the line.
+      for (let i = 0; i < u.step; i++) {
+        const ag = age - i * d.gap;
+        if (ag < 0 || ag > 0.38) continue;
+        const reach = d.start + i * d.step;
+        const lo = state.wallInset + 12;
+        const hi = ARENA_SIZE - state.wallInset - 12;
+        const bx = clamp(u.ox + Math.cos(u.ang) * reach, lo, hi);
+        const by = clamp(u.oy + Math.sin(u.ang) * reach, lo, hi);
+        const rr = d.r * (0.45 + 0.55 * easeOutCubic(clamp(ag / 0.1, 0, 1)));
+        const fade = 1 - ag / 0.38;
+        g.globalAlpha = 0.55 * fade;
+        g.fillStyle = "#fde047";
+        g.beginPath();
+        g.arc(bx, by, rr, 0, TWO_PI);
+        g.fill();
+        g.globalAlpha = fade;
+        g.strokeStyle = "#ffffff";
+        g.lineWidth = 3;
+        g.stroke();
+      }
+    } else if (d.shape === "charge") {
+      // BULWARK RUSH: the shield leads, speed streaks trail.
+      g.strokeStyle = f.color;
+      g.lineWidth = 9;
+      g.beginPath();
+      g.arc(f.x, f.y, f.radius + 13, u.ang - 1.1, u.ang + 1.1);
+      g.stroke();
+      g.strokeStyle = "#ffffff";
+      g.lineWidth = 3;
+      g.stroke();
+      if (u.charging) {
+        g.strokeStyle = f.color;
+        g.lineWidth = 3;
+        g.globalAlpha = 0.7;
+        const nx = -Math.sin(u.ang);
+        const ny = Math.cos(u.ang);
+        for (let s = -2; s <= 2; s++) {
+          const sx = f.x + nx * s * 11 - Math.cos(u.ang) * (f.radius + 6);
+          const sy = f.y + ny * s * 11 - Math.sin(u.ang) * (f.radius + 6);
+          const l = 40 + 20 * Math.random();
+          g.beginPath();
+          g.moveTo(sx, sy);
+          g.lineTo(sx - Math.cos(u.ang) * l, sy - Math.sin(u.ang) * l);
+          g.stroke();
+        }
+      }
+    } else if (d.shape === "rain") {
+      // ALL IN: cards drop onto the spiral spots and flash where they land.
+      const n = 3 + u.die;
+      const every = (d.dur * d.spread) / n;
+      for (let i = 0; i < n; i++) {
+        const ag = age - i * every;
+        if (ag < -0.22 || ag > 0.3) continue;
+        const [cx, cy] = ultCardSpot(u, i, n);
+        const drop = ag < 0 ? (-ag / 0.22) * 110 : 0;
+        g.save();
+        g.globalAlpha = ag < 0 ? 1 : 1 - ag / 0.3;
+        g.translate(cx, cy - drop);
+        g.rotate(i * 0.9 + (ag < 0 ? now * 0.02 : 0));
+        g.fillStyle = "#f8fafc";
+        g.strokeStyle = f.color;
+        g.lineWidth = 2.5;
+        g.fillRect(-9, -13, 18, 26);
+        g.strokeRect(-9, -13, 18, 26);
+        g.restore();
+        if (ag >= 0) {
+          g.globalAlpha = 1 - ag / 0.3;
+          g.strokeStyle = f.color;
+          g.lineWidth = 3;
+          g.beginPath();
+          g.arc(cx, cy, d.cardR * (0.6 + ag * 3), 0, TWO_PI);
+          g.stroke();
+        }
+      }
+    } else if (d.shape === "dive") {
+      // APEX DIVE: a white streak falls onto the landing spot.
+      const q = clamp(age / 0.14, 0, 1);
+      if (q < 1) {
+        g.globalAlpha = 1 - q;
+        g.strokeStyle = "#ffffff";
+        g.lineWidth = 14 * (1 - q) + 2;
+        g.beginPath();
+        g.moveTo(u.ax, u.ay - 220);
+        g.lineTo(u.ax, u.ay);
+        g.stroke();
+      }
+      g.globalAlpha = k;
+      g.strokeStyle = f.color;
+      g.lineWidth = 4;
+      g.beginPath();
+      g.arc(u.ax, u.ay, d.r * (0.7 + 0.3 * (1 - k)), 0, TWO_PI);
+      g.stroke();
+    }
+  }
+
+  // Reels frame: the ULT gauge on each skill card, and the name band over the ribbon
+  // while an ultimate plays (it replaces the cards for that second, it adds no new row).
+  const ultBand = { startedAt: -1, at: 0, fireAt: 0, live: false, until: 0, name: "", sub: "", color: "#ffffff", p: 0 };
+
+  // True while the name band is up: the "call it" prompt line right above it waits, so
+  // the band is the only transient label down there.
+  function ultBandShowing() {
+    return TUNE.ults && (ultBand.live || animNow() < ultBand.until);
+  }
+
+  function drawUltReel(g) {
+    if (!TUNE.ults) return;
+    drawUltGauges(g);
+    drawUltBand(g);
+  }
+
+  function drawUltGauges(g) {
+    const fs = state.fighters;
+    if (fs.length !== 2 || state.preroll.active || introClock() !== null || state.finished) return;
+    const now = animNow();
+    const w = 236;
+    const h = 40;
+    fs.forEach((f, slot) => {
+      const cx = REEL_SLOT.cx[slot];
+      const cy = REEL_SLOT.top + REEL_SLOT.h;
+      const lit = f.alive && (f.ultReady || f.ultCasting);
+      const pulse = f.alive && f.ultReady ? 0.5 + 0.5 * Math.sin(now * 0.012) : 0;
+      g.save();
+      g.globalAlpha = f.alive ? 1 : 0.45;
+      if (pulse > 0) {
+        const s = 1 + 0.07 * pulse;
+        g.translate(cx, cy);
+        g.scale(s, s);
+        g.translate(-cx, -cy);
+      }
+      reelRoundRect(g, cx - w / 2, cy - h / 2, w, h, h / 2);
+      if (lit) {
+        // Soft halo from wide translucent strokes (no shadowBlur).
+        g.strokeStyle = f.color;
+        g.globalAlpha = 0.14 + 0.16 * pulse;
+        g.lineWidth = 26;
+        g.stroke();
+        g.globalAlpha = 1;
+      }
+      g.fillStyle = lit ? f.color : "rgba(2, 6, 23, 0.95)";
+      g.fill();
+      g.lineWidth = 3;
+      g.strokeStyle = lit ? "#ffffff" : f.color;
+      g.stroke();
+      if (lit) {
+        g.font = `900 25px ${REEL_FONT}`;
+        g.textAlign = "center";
+        g.textBaseline = "middle";
+        g.fillStyle = "#0f172a";
+        g.fillText(f.ultCasting ? "ULTIMATE!" : "ULT READY", cx, cy + 1);
+      } else {
+        reelText(g, "ULT", cx - w / 2 + 34, cy + 1, 22, f.color, "center", 900);
+        const bx = cx - w / 2 + 62;
+        const bw = w - 82;
+        const bh = 14;
+        reelRoundRect(g, bx, cy - bh / 2, bw, bh, bh / 2);
+        g.fillStyle = "rgba(51, 65, 85, 0.9)";
+        g.fill();
+        const frac = clamp(f.ultCharge / 100, 0, 1);
+        if (frac > 0) {
+          reelRoundRect(g, bx, cy - bh / 2, Math.max(bh, bw * frac), bh, bh / 2);
+          g.fillStyle = frac > 0.8 ? "#ffffff" : f.color;
+          g.fill();
+        }
+      }
+      g.restore();
+    });
+  }
+
+  function drawUltBand(g) {
+    const u = state.ult;
+    const now = animNow();
+    const B = ultBand;
+    if (u.active && u.owner && !state.koPending && !state.finished) {
+      if (!B.live || B.startedAt !== u.startedAt) {
+        B.startedAt = u.startedAt;
+        B.at = now;
+        B.fireAt = 0;
+        B.name = u.def.name;
+        B.color = u.owner.color;
+        B.sub = u.def.shape === "rain" ? `${u.owner.name} ULTIMATE • ROLLED ${u.die}` : `${u.owner.name} ULTIMATE`;
+        B.live = true;
+      }
+      if (u.stage === "fire" && !B.fireAt) B.fireAt = now;
+      B.p = u.stage === "windup" ? clamp(u.t / ULT_WINDUP, 0, 1) : 1;
+    } else if (B.live) {
+      B.live = false;
+      B.until = now + 380;
+    }
+    if (!B.live && now >= B.until) return;
+    const inA = clamp((now - B.at) / 120, 0, 1);
+    const alpha = inA * (B.live ? 1 : clamp((B.until - now) / 380, 0, 1));
+    if (alpha <= 0) return;
+    const x = 60;
+    const w = REEL_W - 120;
+    const y = REEL_SLOT.top - 14;
+    const h = REEL_SLOT.h + 28;
+    g.save();
+    g.globalAlpha = alpha;
+    const sc = 1 + 0.16 * (1 - easeOutCubic(inA));
+    g.translate(REEL_W / 2, y + h / 2);
+    g.scale(sc, sc);
+    g.translate(-REEL_W / 2, -(y + h / 2));
+    reelRoundRect(g, x, y, w, h, 28);
+    g.fillStyle = "#020617"; // opaque: the skill cards under it must not show through the name
+    g.fill();
+    // A slab of the caster's colour slides in behind the name.
+    g.save();
+    reelRoundRect(g, x, y, w, h, 28);
+    g.clip();
+    const slide = easeOutCubic(inA);
+    g.globalAlpha = alpha * 0.32;
+    g.fillStyle = B.color;
+    g.beginPath();
+    g.moveTo(x - 200 + slide * 260, y + h);
+    g.lineTo(x - 80 + slide * 260, y);
+    g.lineTo(x + w * 0.7 + slide * 60, y);
+    g.lineTo(x + w * 0.7 - 120 + slide * 60, y + h);
+    g.closePath();
+    g.fill();
+    g.restore();
+    // The impact flashes the band behind the name (the outlined text stays readable).
+    if (B.fireAt) {
+      const fa = clamp(1 - (now - B.fireAt) / 170, 0, 1);
+      if (fa > 0) {
+        g.save();
+        g.globalAlpha = alpha * fa * 0.45;
+        reelRoundRect(g, x, y, w, h, 28);
+        g.fillStyle = "#ffffff";
+        g.fill();
+        g.restore();
+      }
+    }
+    reelRoundRect(g, x, y, w, h, 28);
+    g.lineWidth = 6;
+    g.strokeStyle = B.color;
+    g.stroke();
+    reelText(g, B.sub, REEL_W / 2, y + 36, reelFitSize(g, B.sub, w - 80, 30), B.color);
+    reelText(g, B.name, REEL_W / 2, y + 108, reelFitSize(g, B.name, w - 90, 104), "#ffffff");
+    // Wind-up countdown under the name; full when the ultimate lands.
+    const bw = w - 200;
+    const bx = REEL_W / 2 - bw / 2;
+    const by = y + h - 22;
+    reelRoundRect(g, bx, by, bw, 10, 5);
+    g.fillStyle = "rgba(51, 65, 85, 0.9)";
+    g.fill();
+    reelRoundRect(g, bx, by, Math.max(10, bw * B.p), 10, 5);
+    g.fillStyle = B.fireAt ? "#ffffff" : B.color;
+    g.fill();
+    g.restore();
   }
 
   function spawnArenaOrb(fromDirector = false) {
@@ -4646,15 +5814,19 @@
       const ready = [];
       for (const tf of aliveList) {
         const otherOver = anyOver.length > (tf.overcharged ? 1 : 0);
-        tf.tension = Math.min(100, tf.tension + 1.2 * tf.ultMul * tf.comebackMul * (otherOver ? 1.5 : 1) * dt);
+        tf.tension = Math.min(100, tf.tension + 1.2 * tf.ultMul * tf.comebackMul * (otherOver ? 1.5 : 1) * TUNE.tensionPassiveMul * dt);
         tf.overcharged = tf.tension >= 100;
         if (tf.overcharged) ready.push(tf);
       }
-      if (ready.length >= 2) {
+      // Ruleset 3: a clash waits for the ultimate on screen to finish (and a short beat
+      // after it), so two set pieces never overlap; the full meters keep it queued.
+      if (ready.length >= 2 && !(TUNE.ults && ultHoldsClash())) {
         startForceClash(false, ready[0].slot, ready[1].slot);
         return;
       }
     }
+
+    if (TUNE.ults) stepUlt(dt);
 
     // Move Fighters + Weapons + Anti-Stall Velocity Locks
     for (const f of state.fighters) {
@@ -4735,6 +5907,13 @@
       // AETHER passive Repel Barrier regen before Endgame Overdrive (50s+) so 5-Block Reverse Pulse triggers reliably
       if (f.id === "aether" && state.elapsed < 50) {
         f.shield = Math.min(18, f.shield + 2.0 * dt);
+      }
+
+      // Ruleset 3: a core casting its ultimate leaves the AI: it is held in place (or
+      // driven by the ultimate itself, AEGIS's charge) until the ultimate lets it go.
+      if (TUNE.ults && f.ultCasting) {
+        moveUltCaster(f, dt, minB, maxB);
+        continue;
       }
 
       const opp = nearestEnemy(f);
@@ -4823,6 +6002,10 @@
           }
         }
       }
+
+      // Ruleset 3: the target of a locked ultimate steers out of its zone, unless it is
+      // knocked, winding up or mid-dash (committed). That is the visible way to dodge.
+      if (TUNE.ults && state.ult.active && state.ult.target === f) ultEvade(f, dt);
 
       if (f.relic && f.relic.kind === "berserk_magnet" && opp) {
         const mdx = f.x - opp.x; const mdy = f.y - opp.y;
@@ -5055,6 +6238,7 @@
             state.parries += 1;
             state.parryStreak += 1;
             p1.parriesWon += 1; p2.parriesWon += 1;
+            if (TUNE.ults) gainUltParry(p1, p2);
             p1.moveState = "recover"; p1.moveTimer = 0.20;
             p2.moveState = "recover"; p2.moveTimer = 0.20;
             p1.vx = -nx * 240; p1.vy = -ny * 240;
@@ -5127,8 +6311,9 @@
                   p2.spinBoostTimer = 0.50;
                 }
 
-                p1.tension = Math.min(100, p1.tension + 7 * p1.ultMul);
-                p2.tension = Math.min(100, p2.tension + 7 * p2.ultMul);
+                p1.tension = Math.min(100, p1.tension + 7 * p1.ultMul * TUNE.tensionContactMul);
+                p2.tension = Math.min(100, p2.tension + 7 * p2.ultMul * TUNE.tensionContactMul);
+                if (TUNE.ults) gainUltParry(p1, p2);
 
                 sound.playParry(state.parryStreak);
                 spawnImpact(px, py, "#fde047", 38, 9);
@@ -6999,6 +8184,7 @@
     for (const w of state.wells) {
       drawVoidWell(ctx, w, now);
     }
+    if (state.ult.active) drawUltFloor(ctx, now);
 
     // Map 2: Pinball Reactor Pillars
     for (const bmp of state.bumpers) {
@@ -7394,6 +8580,7 @@
       ctx.restore();
     }
 
+    drawUltTop(ctx, now, useGlow);
     drawImpactTop(ctx, isLight, useGlow);
 
     // Clean Pop-In Combat Numbers
@@ -10487,7 +11674,8 @@
 
     drawSkillLinks(g);
     drawSkillRibbon(g);
-    drawReelPrompt(g, calloutActive);
+    drawUltReel(g);
+    if (!ultBandShowing()) drawReelPrompt(g, calloutActive);
     drawFxRings(g, reelFx, now);
     drawConfetti(g);
     if (state.finished) drawReelResultCard(g);
@@ -12716,6 +13904,7 @@
       const alive = state.fighters.filter((f) => f.alive);
       if (state.finalShowdownTriggered || (alive.length <= 2 && alive.some((f) => f.phasesLeft === 1))) return 1;
     }
+    if (state.ult.active) return 1; // ruleset 3: an ultimate always plays at real speed
     if (state.clash.active) return TEMPO.clash;
     if (state.domain.active) return TEMPO.domain;
     return TEMPO.fast;
@@ -13493,6 +14682,15 @@
     // used to check that any frame pacing replays a seed exactly.
     frameStep: (rawDt) => advanceFrame(rawDt),
     simulateDuel: (seed) => simulateDuel(seed),
+    // Season 3 ultimates (QA): the one in play and every core's ULT meter.
+    ult: () => {
+      const u = state.ult;
+      return {
+        active: u.active, stage: u.stage, t: u.t, locked: u.locked, spent: u.spent, hits: u.hits, count: u.count, die: u.die,
+        name: u.def ? u.def.name : null, owner: u.owner ? u.owner.slot : -1, target: u.target ? u.target.slot : -1,
+        fighters: state.fighters.map((f) => ({ id: f.id, charge: f.ultCharge, ready: f.ultReady, casting: f.ultCasting, count: f.ultCount, hits: f.ultHits })),
+      };
+    },
     scanDuels: (count) => scanDuels(count),
     // Reels director: the forecast of the current match and the live tempo.
     getForecast: () => (state.forecast ? JSON.parse(JSON.stringify(state.forecast)) : null),
