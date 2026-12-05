@@ -2535,6 +2535,53 @@
       o.start(t0);
       o.stop(t0 + 1.0);
     }
+
+    // Season 3 ultimates: a bright chime when a ULT meter fills, a short rising charge
+    // under the wind-up, and a heavy hit when the ultimate resolves.
+    playUltReady(pan = 0) {
+      if (!this.allow("ultReady", 300)) return;
+      const ok = this.sfx("powerUp", { rate: 1.4, vol: 0.3, pan, maxDur: 0.45 });
+      this.tone(988, 1318, 0.12, "triangle", ok ? 0.05 : 0.1);
+      this.tone(1318, 1976, 0.18, "sine", ok ? 0.05 : 0.1, 0.09);
+    }
+
+    playUltWindup(pan = 0) {
+      if (!this.allow("ultWindup", 400)) return;
+      this.duckBgm(0.24, 0.55);
+      this.sfx("draw", { rate: 0.86, vol: 0.4, pan });
+      const ctx = this.ensure();
+      if (!ctx || !this.master) return;
+      const t0 = ctx.currentTime;
+      const o = ctx.createOscillator();
+      const lp = ctx.createBiquadFilter();
+      const g = ctx.createGain();
+      o.type = "sawtooth";
+      o.frequency.setValueAtTime(140, t0);
+      o.frequency.exponentialRampToValueAtTime(620, t0 + 0.46);
+      lp.type = "lowpass";
+      lp.frequency.setValueAtTime(500, t0);
+      lp.frequency.exponentialRampToValueAtTime(4200, t0 + 0.46);
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.exponentialRampToValueAtTime(0.08, t0 + 0.42);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.5);
+      o.connect(lp);
+      lp.connect(g);
+      g.connect(this.master);
+      o.start(t0);
+      o.stop(t0 + 0.55);
+    }
+
+    playUltImpact(shape = "") {
+      if (!this.allow("ultImpact", 120)) return;
+      this.duckPulse(0.12);
+      this.duckBgm(0.2, 0.4);
+      const ok = this.sfx("lowBoom", { rate: 0.88, vol: 0.56 });
+      this.sfx("subDrop", { rate: 1.0, vol: 0.44, maxDur: 0.55 });
+      if (shape === "line" || shape === "chain") this.sfx("laser", { rate: 0.9, vol: 0.34 });
+      else if (shape === "cross" || shape === "charge" || shape === "dive") this.sfx("slice", { rate: 0.82, vol: 0.4 });
+      else this.sfx("swish", { rate: 0.7, vol: 0.34 });
+      if (!ok) this.tone(160, 36, 0.4, "sawtooth", 0.24);
+    }
   }
 
   window.AC = {
