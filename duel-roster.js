@@ -2284,6 +2284,16 @@
       if (!this.sfx("rise", { vol: 0.3, jitter: 0.05, pan })) this.tone(620, 1480, 0.16, "triangle", 0.08);
     }
 
+    // Reels HUD: the lead changed hands (a swish toward the new leader, two rising notes)
+    // or a core that was far behind took it back (a low drop and three rising notes).
+    playLeadChange(comeback = false, pan = 0) {
+      if (!this.allow("lead", 900)) return;
+      this.sfx("swish", { vol: 0.34, rate: 1.08, pan });
+      if (comeback) this.sfx("subDrop", { vol: 0.32, rate: 1.2, maxDur: 0.45 });
+      const notes = comeback ? [523.25, 659.25, 880] : [659.25, 987.77];
+      notes.forEach((f, i) => this.tone(f, f * 1.01, 0.18, "triangle", 0.09, 0.05 + i * 0.075));
+    }
+
     playSuccess() {
       if (!this.sfx("success", { vol: 0.4 })) {
         this.tone(523, 1046, 0.18, "triangle", 0.1);
