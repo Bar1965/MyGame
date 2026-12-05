@@ -1001,15 +1001,93 @@
   }
 
   // The one transient label of the core layer (BLACK FLASH?, CLOSE!); a new one replaces it.
-  function showFxLabel(kind, text, color, x, y, dur) {
+  // The one transient label also carries the Season 3 calls (DEFLECT!, RALLY, READ!,
+  // STAGGER!, COUNTER!), so they never pile onto each other or onto the popups. A new label
+  // takes the slot unless a more important one is still young (first 60% of its time).
+  const FX_LABEL_PRIO = { bf: 1, close: 1, deflect: 2, read: 2, rally: 3, stagger: 4, counter: 5 };
+  // Season 3 calls sit under the core they belong to (under its name tag): hit and skill
+  // popups rise above the contact point, so the call does not pile onto them. Above the
+  // core instead when the bottom wall, or the rival's body or name tag, is in the way.
+  function showS3Label(kind, f, text, color, dur, size) {
     if (HEADLESS) return;
+    const x = clamp(f.x, WALL_PAD + 92, ARENA_SIZE - WALL_PAD - 92);
+    const hw = text.length * size * 0.31 + 6;
+    const hh = size * 0.6;
+    const blocked = (y) => {
+      if (y < WALL_PAD + 30 || y > ARENA_SIZE - WALL_PAD - 26) return true;
+      for (const o of state.fighters) {
+        if (o === f || !o.alive) continue;
+        const qx = clamp(o.x, x - hw, x + hw);
+        const qy = clamp(o.y, y - hh, y + hh);
+        if (Math.hypot(o.x - qx, o.y - qy) < o.radius + 4) return true; // the rival's body
+        if (Math.abs(o.x - x) < hw + 55 && Math.abs(o.y + o.radius + 13 - y) < hh + 8) return true; // its name tag
+      }
+      return false;
+    };
+    const below = f.y + f.radius + 40;
+    const above = f.y - f.radius - 38;
+    let y = !blocked(below) ? below : !blocked(above) ? above : null;
+    if (y === null) y = below <= ARENA_SIZE - WALL_PAD - 26 ? below : above;
+    showFxLabel(kind, text, color, x, y, dur, size);
+  }
+
+  function showFxLabel(kind, text, color, x, y, dur, size = 25) {
+    if (HEADLESS) return;
+    const cur = coreFx.label;
+    if (cur && cur.cutAt === null && (FX_LABEL_PRIO[cur.kind] || 1) > (FX_LABEL_PRIO[kind] || 1) && fxLabelAge(cur) < cur.dur * 0.6) return;
+    // The GUARD BREAK / WALL SLAM plaques share the slot. A STAGGER! is the news of the wall
+    // slam it comes with, so it takes that plaque's place; any other label waits until a
+    // fresh plaque has been read (PLAQUE_READ s); a BLACK FLASH? or CLOSE! is only worth it
+    // right away, so it is skipped instead.
+    if (kind === "stagger") dropPlaques("WALL SLAM");
+    const wait = Math.max(0, PLAQUE_READ - youngestPlaqueAge());
+    if (wait > 0 && (kind === "bf" || kind === "close")) return;
     coreFx.label = {
-      kind, text, color, dur,
+      kind, text, color, dur, size,
       x: clamp(x, WALL_PAD + 92, ARENA_SIZE - WALL_PAD - 92),
       y: clamp(y, WALL_PAD + 30, ARENA_SIZE - WALL_PAD - 26),
       at: animNow(),
+      wait,
       cutAt: null,
     };
+  }
+
+  // Seconds a label has been on screen (negative while it waits for a plaque).
+  function fxLabelAge(L) {
+    return (animNow() - L.at) / 1000 - (L.wait || 0);
+  }
+
+  // GUARD BREAK / WALL SLAM plaques (impactFx.bursts, visual only) are transient labels too:
+  // one at a time, the newest replaces the last, and a plaque cuts a label that is showing.
+  // Only a STAGGER! or COUNTER! still young keeps the slot from a WALL SLAM, and a fresh
+  // GUARD BREAK (the clash payoff) keeps it from the WALL SLAM of the launch it caused.
+  const PLAQUE_READ = 0.5;
+  function youngestPlaqueAge() {
+    let age = Infinity;
+    for (const b of impactFx.bursts) age = Math.min(age, b.maxLife - b.life);
+    return age;
+  }
+
+  function dropPlaques(text) {
+    for (let i = impactFx.bursts.length - 1; i >= 0; i--) {
+      if (impactFx.bursts[i].text === text && impactFx.bursts[i].maxLife - impactFx.bursts[i].life < PLAQUE_READ) impactFx.bursts.splice(i, 1);
+    }
+  }
+
+  function pushPlaque(b) {
+    if (HEADLESS) return;
+    const L = coreFx.label;
+    if (b.text === "WALL SLAM") {
+      if (impactFx.bursts.some((o) => o.text === "GUARD BREAK" && o.maxLife - o.life < PLAQUE_READ)) return;
+      if (L && L.cutAt === null && (FX_LABEL_PRIO[L.kind] || 1) >= 4 && fxLabelAge(L) < L.dur * 0.6) return;
+    }
+    if (L && L.cutAt === null) {
+      const age = fxLabelAge(L);
+      if (age < 0) coreFx.label = null; // still waiting: it never shows
+      else L.cutAt = age;
+    }
+    impactFx.bursts.length = 0;
+    impactFx.bursts.push(b);
   }
 
   // Parry streak escalation: each parry of a streak throws a bigger spark, a higher note
@@ -1144,11 +1222,23 @@
     coreFx.gbAt = state.elapsed;
   }
 
-  // The one indicator a core shows right now, or null (duels only, like the lock-on).
+  // The one indicator a core shows right now, or null. Every layer that marks a core reads
+  // it (drawCoreFx, drawSeason3Marks, the ultimate's READY ring in drawUltTop), so a core
+  // never wears two at once. Priority: the red KO lock-on > STAGGER > GUARD BROKEN > READ >
+  // ULT READY > cracked > CLASH READY > SKILL READY > clash charging. READ ranks above ULT
+  // READY because the ULT gauge on the skill card already shows READY, while a READ (the
+  // counter waiting for a dash) shows nowhere else. The Season 3 kinds only exist on
+  // ruleset 3; the FX kinds are duels only, like the lock-on.
   function coreIndicator(f) {
-    if (!f.alive || state.fighters.length !== 2 || state.clash.active || state.koPending || state.finished || state.intro.active || state.preroll.active) return null;
-    if (tensionLive() && lastLegsShare(f) <= TENSION.lethal) return null; // the red KO lock-on owns this core
-    if (coreFx.gbSlot === f.slot && state.elapsed - coreFx.gbAt < GUARD_BROKEN_SEC) return "dizzy";
+    if (!f.alive || state.clash.active || state.koPending || state.finished || state.intro.active || state.preroll.active) return null;
+    const duel = state.fighters.length === 2;
+    if (duel && tensionLive() && lastLegsShare(f) <= TENSION.lethal) return null; // the red KO lock-on owns this core
+    if (f.staggerTimer > 0) return "stagger";
+    if (duel && coreFx.gbSlot === f.slot && state.elapsed - coreFx.gbAt < GUARD_BROKEN_SEC) return "dizzy";
+    if (f.readTimer > 0) return "read";
+    if (TUNE.ults && f.ultReady && !f.ultCasting) return "ult";
+    if (f.crackedTimer > 0) return "cracked";
+    if (!duel) return null;
     if (f.overcharged) return "clash";
     if (skillReadyCue(f)) return "skill";
     if (f.tension >= 85) return "charge";
@@ -1173,12 +1263,6 @@
     glowSprites.set(rgb, c);
     return c;
   }
-
-  const STAR_PTS = Array.from({ length: 10 }, (_, k) => {
-    const a = -Math.PI / 2 + (k * Math.PI) / 5;
-    const r = k % 2 === 0 ? 1 : 0.45;
-    return [Math.cos(a) * r, Math.sin(a) * r];
-  });
 
   // Under the core: the heal glow.
   function drawCoreUnderFx(g, f, isLight) {
@@ -1267,37 +1351,32 @@
     }
 
     if (kind === "dizzy") {
+      // GUARD BROKEN (the clash loser's short knocked window): its guard ring bursts into
+      // six white shards that fly out and fade, each with a jagged break at its end. No
+      // stars, so it never reads as a STAGGER (grey core, swirl and stars).
       const age = state.elapsed - coreFx.gbAt;
-      const a = clamp(age / 0.05, 0, 1) * clamp((GUARD_BROKEN_SEC - age) / 0.12, 0, 1);
-      g.globalAlpha = a;
-      // A broken grey guard ring and three stars circling over the core.
-      g.setLineDash([9, 7]);
-      g.lineDashOffset = -now * 0.03;
-      g.lineWidth = 6;
-      g.strokeStyle = under;
+      const p = clamp(age / GUARD_BROKEN_SEC, 0, 1);
+      g.globalAlpha = clamp(age / 0.04, 0, 1) * clamp((GUARD_BROKEN_SEC - age) / 0.16, 0, 1);
+      const R = r + 12 + 22 * easeOutCubic(p);
+      const span = 0.62 - 0.22 * p;
+      const turn = 0.35 * p;
       g.beginPath();
-      g.arc(0, 0, r + 12, 0, TWO_PI);
-      g.stroke();
-      g.lineWidth = 3;
-      g.strokeStyle = "#cbd5e1";
-      g.stroke();
-      g.setLineDash([]);
-      const spin = now * 0.012;
-      for (let k = 0; k < 3; k++) {
-        const ang = spin + (k * TWO_PI) / 3;
-        const depth = Math.sin(ang);
-        const sx = Math.cos(ang) * r * 1.05;
-        const sy = -r * 1.02 + depth * r * 0.32;
-        const sz = 6.5 + 1.8 * depth;
-        g.beginPath();
-        STAR_PTS.forEach(([px, py], i) => (i === 0 ? g.moveTo(sx + px * sz, sy + py * sz) : g.lineTo(sx + px * sz, sy + py * sz)));
-        g.closePath();
-        g.lineWidth = 2.4;
-        g.strokeStyle = "#0f172a";
-        g.stroke();
-        g.fillStyle = "#fde047";
-        g.fill();
+      for (let k = 0; k < 6; k++) {
+        const a = (k * TWO_PI) / 6 + turn;
+        g.moveTo(Math.cos(a - span / 2) * R, Math.sin(a - span / 2) * R);
+        g.arc(0, 0, R, a - span / 2, a + span / 2);
+        // The break: a short zig-zag off the shard's leading end.
+        const ex = Math.cos(a + span / 2);
+        const ey = Math.sin(a + span / 2);
+        g.lineTo(ex * (R + 6), ey * (R + 6));
+        g.lineTo(ex * (R + 2) + Math.cos(a + span / 2 + 0.35) * 5, ey * (R + 2) + Math.sin(a + span / 2 + 0.35) * 5);
       }
+      g.lineWidth = 9;
+      g.strokeStyle = under;
+      g.stroke();
+      g.lineWidth = 4.2 - 1.6 * p;
+      g.strokeStyle = "#f8fafc";
+      g.stroke();
     } else if (kind === "clash") {
       // CLASH READY: a spinning gold ring with sparks, pulsing while it waits for the rival.
       const pulse = 0.5 + 0.5 * Math.sin(now * 0.012);
@@ -1395,17 +1474,22 @@
     return true;
   }
 
-  // The transient label (BLACK FLASH?, CLOSE!), drawn over the popups.
+  // The transient label (BLACK FLASH?, CLOSE!, the Season 3 calls), drawn over the popups.
   function drawFxLabel(g, isLight) {
     const L = coreFx.label;
     if (!L) return;
-    const age = (animNow() - L.at) / 1000;
+    if (animNow() < L.at) {
+      coreFx.label = null; // the render clock went back (a new match): drop it
+      return;
+    }
+    const age = fxLabelAge(L);
+    if (age < 0) return; // waiting for a plaque to be read
     // The tease goes as soon as it is answered (a hit broke the streak, or the flash fired)
     // or the cores drift apart.
     if (L.kind === "bf" && !followPair(L) && L.cutAt === null) L.cutAt = age;
     if (L.kind === "bf" && L.cutAt === null && state.parryStreak < 2) L.cutAt = age;
     const end = L.cutAt !== null ? Math.min(L.dur, L.cutAt + 0.12) : L.dur;
-    if (age >= end || age < 0) {
+    if (age >= end) {
       coreFx.label = null;
       return;
     }
@@ -1414,10 +1498,13 @@
     const flicker = L.kind === "bf" ? 0.85 + 0.15 * Math.sin(age * 60) : 1;
     g.save();
     g.globalAlpha = alpha * flicker;
-    g.translate(L.x, L.y - (L.kind === "bf" ? 0 : age * 12));
+    // A "PHASE N!" or secret banner covers the top of the arena (Reels frame): keep below it.
+    let ly = L.y - (L.kind === "bf" ? 0 : age * 12);
+    if (state.duelAlertTimer > 0 || state.secretBanner) ly = Math.max(ly, WALL_PAD + 62);
+    g.translate(L.x, ly);
     g.scale(pop, pop);
     if (L.kind === "close") g.transform(1, 0, -0.18, 1, 0, 0); // a slanted, fast-looking word
-    g.font = `900 ${L.kind === "bf" ? 23 : 25}px 'Segoe UI', sans-serif`;
+    g.font = `900 ${L.kind === "bf" ? 23 : L.size || 25}px 'Segoe UI', sans-serif`;
     g.textAlign = "center";
     g.textBaseline = "middle";
     g.lineJoin = "round";
@@ -1433,28 +1520,40 @@
   // desktop and in the Reels frame alike. They only read the match state.
   // Cracks: [angle, bend at the middle, bend at the rim] of each crack across a core.
   const S3_CRACKS = [[-0.5, 0.35, -0.3], [1.6, -0.3, 0.4], [3.5, 0.4, -0.25]];
-  function drawSeason3Marks(g, f, now) {
-    if (!f.alive || !(f.crackedTimer > 0 || f.staggerTimer > 0 || f.readTimer > 0)) return;
+  // `kind` is coreIndicator(f): only the mark it names is drawn (one indicator per core).
+  function drawSeason3Marks(g, f, now, kind) {
+    if (!f.alive || (kind !== "stagger" && kind !== "cracked" && kind !== "read")) return;
     const x = f.x + (f.renderOffsetX || 0);
     const y = f.y + (f.renderOffsetY || 0);
     const R = f.radius;
     g.save();
     g.lineCap = "round";
     g.lineJoin = "round";
-    if (f.staggerTimer > 0) {
-      // Stagger: the core goes grey and three stars circle over it.
+    if (kind === "stagger") {
+      // Stagger (helpless until hit, up to TUNE.staggerTime): the core goes grey, a grey
+      // swirl turns on it and three stars circle over it. The stars are the stagger's
+      // alone: GUARD BROKEN (a clash loss) shows its guard ring bursting instead.
       g.globalAlpha = 0.62;
       g.fillStyle = "#475569";
       g.beginPath();
       g.arc(x, y, R + 1.5, 0, TWO_PI);
       g.fill();
+      g.globalAlpha = 0.9;
+      g.lineWidth = 3;
+      g.strokeStyle = "#e2e8f0";
+      const sw = -now * 0.006;
+      for (let k = 0; k < 2; k++) {
+        g.beginPath();
+        g.arc(x, y, R * (0.35 + 0.3 * k), sw + k * Math.PI, sw + k * Math.PI + 2.4);
+        g.stroke();
+      }
       g.globalAlpha = 1;
       const spin = now * 0.007;
       for (let k = 0; k < 3; k++) {
         const a = spin + (k * TWO_PI) / 3;
-        const sx = x + Math.cos(a) * R * 0.85;
-        const sy = y - R - 14 + Math.sin(a) * 5;
-        const s = 8.5 + 1.5 * Math.sin(a);
+        const sx = x + Math.cos(a) * R * 0.95;
+        const sy = y - R - 16 + Math.sin(a) * 6;
+        const s = 10 + 2 * Math.sin(a);
         g.beginPath();
         for (let p = 0; p < 8; p++) {
           const rr = p % 2 === 0 ? s : s * 0.38;
@@ -1469,7 +1568,7 @@
         g.fillStyle = "#fde047";
         g.fill();
       }
-    } else if (f.crackedTimer > 0) {
+    } else if (kind === "cracked") {
       // Cracked: cracks run across the core while they spread (CRACK_ARM s), then flash
       // white while a wall slam would stagger it.
       const age = TUNE.crackedTime - f.crackedTimer;
@@ -1493,8 +1592,9 @@
       g.strokeStyle = armed ? "#ffffff" : "#cbd5e1";
       g.stroke();
     }
-    if (f.readTimer > 0 && !(f.staggerTimer > 0)) {
-      // READ: a ring in the core's colour; the bright arc is the time left on it.
+    if (kind === "read") {
+      // READ: a ring in the core's colour; the bright arc is the time left on it. Four
+      // white sight ticks point out at the rival's approach (SKILL READY's ticks point in).
       const left = clamp(f.readTimer / Math.max(0.01, TUNE.readTime), 0, 1);
       const RR = R + 11 + 2 * Math.sin(now * 0.018);
       g.globalAlpha = 1;
@@ -1510,6 +1610,19 @@
       g.strokeStyle = "#ffffff";
       g.beginPath();
       g.arc(x, y, RR, -Math.PI / 2, -Math.PI / 2 + TWO_PI * left);
+      g.stroke();
+      const rot = now * 0.0012 + Math.PI / 4;
+      g.beginPath();
+      for (let k = 0; k < 4; k++) {
+        const a = rot + (k * Math.PI) / 2;
+        g.moveTo(x + Math.cos(a) * (RR + 5), y + Math.sin(a) * (RR + 5));
+        g.lineTo(x + Math.cos(a) * (RR + 15), y + Math.sin(a) * (RR + 15));
+      }
+      g.lineWidth = 6.5;
+      g.strokeStyle = "rgba(2, 6, 23, 0.85)";
+      g.stroke();
+      g.lineWidth = 3;
+      g.strokeStyle = "#ffffff";
       g.stroke();
     }
     g.restore();
@@ -1561,7 +1674,9 @@
       g.closePath();
     };
     g.beginPath();
-    tri(W / 2, pad + 6, 0, 1);
+    // The wall steps at a Phase Break, whose "PHASE N!" banner sits over the top of the
+    // arena right then: the top arrow waits for a free top edge (the strip still shows).
+    if (!(state.duelAlertTimer > 0) && !state.secretBanner) tri(W / 2, pad + 6, 0, 1);
     tri(W / 2, H - pad - 6, 0, -1);
     tri(pad + 6, H / 2, 1, 0);
     tri(W - pad - 6, H / 2, -1, 0);
@@ -1860,12 +1975,11 @@
     impactFx.rings.push({ x: wx, y: wy, ang, r0: 7, r1: 96, width: 2.8, color: "#ffffff", life: 0.25, maxLife: 0.25 });
     impactFx.cracks.push({ x: wx, y: wy, color: f.color, branches: crackBranches(nx, ny, 7, 24, 66), life: 3.0, maxLife: 3.0 });
     if (impactFx.cracks.length > 8) impactFx.cracks.shift();
-    impactFx.bursts.push({
+    pushPlaque({
       x: clamp(wx + nx * 88 + tx * (wx > ARENA_SIZE * 0.5 ? -18 : 18), 86, ARENA_SIZE - 86),
       y: clamp(wy + ny * 72, 58, ARENA_SIZE - 78),
       text: "WALL SLAM", color: f.color, rot: rndIn(-0.04, 0.04), life: 0.78, maxLife: 0.78,
     });
-    if (impactFx.bursts.length > 3) impactFx.bursts.shift();
     spawnParticles(wx, wy, "#ffffff", 8, 460, true, ang, 0.9);
     fxMoment("wallSlam", { x: wx, y: wy });
   }
@@ -4768,7 +4882,7 @@
           state.hitStop = Math.max(state.hitStop, 0.06);
           spawnImpact(pr.x, pr.y, "#ffffff", 52, 12);
           spawnParticles(pr.x, pr.y, pr.color, 14, 360, true);
-          spawnText(pr.x, pr.y - 16, "BURST!", "#ffffff", 1.12);
+          showS3Label("rally", t, "BURST!", "#ffffff", 0.75, 27);
           sound.playBlackFlash();
           fxMoment("deflectBurst", { f: t, x: pr.x, y: pr.y });
           return true;
@@ -4791,7 +4905,9 @@
         state.hitStop = Math.max(state.hitStop, 0.02 + 0.02 * rally);
         spawnImpact(pr.x, pr.y, t.color, 30 + rally * 8, 8);
         spawnParticles(pr.x, pr.y, "#ffffff", 6 + rally * 3, 300, true, back, 0.8);
-        spawnText(pr.x, pr.y - 16, rally > 1 ? `RALLY x${rally}!` : "DEFLECT!", rally > 1 ? "#fde047" : t.color, 1 + rally * 0.06);
+        // One label per projectile: each return replaces the last (DEFLECT!, RALLY x2!...).
+        if (rally > 1) showS3Label("rally", t, `RALLY x${rally}!`, "#fde047", 0.75, 25 + rally);
+        else showS3Label("deflect", t, "DEFLECT!", t.color, 0.7, 24);
         sound.playParry(1 + rally);
         fxMoment("deflect", { f: t, x: pr.x, y: pr.y, rally });
         return false;
@@ -4820,7 +4936,7 @@
     f.moveState = "recover";
     f.moveTimer = TUNE.staggerTime;
     f.staggers += 1;
-    spawnText(f.x, f.y - f.radius - 22, "STAGGER!", "#cbd5e1", 1.1);
+    showS3Label("stagger", f, "STAGGER!", "#e2e8f0", 1.0, 27);
     fxMoment("stagger", { f });
   }
 
@@ -4843,7 +4959,7 @@
     else r = p1.parryLocalStreak >= p2.parryLocalStreak ? p1 : p2;
     if (r.staggerTimer > 0) return;
     r.readTimer = TUNE.readTime;
-    spawnText(r.x, r.y - r.radius - 22, "READ!", r.color, 1.04);
+    showS3Label("read", r, "READ!", r.color, 0.85, 25);
     fxMoment("read", { f: r });
   }
 
@@ -4868,7 +4984,7 @@
     const hx = att.x - (dx / d) * att.radius;
     const hy = att.y - (dy / d) * att.radius;
     state.hitStop = Math.max(state.hitStop, 0.07);
-    spawnText(hx, hy - 24, "COUNTER!", reader.color, 1.2);
+    showS3Label("counter", reader, "COUNTER!", reader.color, 0.9, 29);
     fxMoment("counter", { f: reader, target: att, x: hx, y: hy });
     applyDamage(reader, att, TUNE.counterDamage, hx, hy, dx, dy, true, 0.5, "counter");
     return true;
@@ -5677,11 +5793,10 @@
         impactFx.rings.push({ x: lockX, y: lockY, ang: launchAng, r0: 8, r1: 120, width: 3.2, color: "#ffffff", life: 0.26, maxLife: 0.26 });
         impactFx.cracks.push({ x: lockX, y: lockY, color: winner.color, branches: crackBranches(Math.cos(launchAng), Math.sin(launchAng), 6, 26, 68), life: 3.0, maxLife: 3.0 });
         if (impactFx.cracks.length > 8) impactFx.cracks.shift();
-        impactFx.bursts.push({
+        pushPlaque({
           x: clamp(winner.x, 86, ARENA_SIZE - 86), y: clamp(winner.y - winner.radius - 28, 54, ARENA_SIZE - 54),
           text: "GUARD BREAK", color: winner.color, rot: rndIn(-0.035, 0.035), life: 0.80, maxLife: 0.80,
         });
-        if (impactFx.bursts.length > 3) impactFx.bursts.shift();
         spawnParticles(lockX, lockY, winner.color, 16, 480, true, launchAng, 0.55);
         spawnParticles(lockX, lockY, "#ffffff", 10, 420, true, launchAng, 0.45);
       }
@@ -6324,8 +6439,9 @@
   function drawUltTop(g, now, useGlow) {
     if (!TUNE.ults) return;
     for (const f of state.fighters) {
-      if (!f.alive || !f.ultReady || f.ultCasting) continue;
-      // READY: three bright arcs and sparks orbit a core whose ULT meter is full.
+      // READY: three bright arcs and sparks orbit a core whose ULT meter is full, unless a
+      // more urgent indicator owns the core (coreIndicator).
+      if (coreIndicator(f) !== "ult") continue;
       const rr = f.radius + 15;
       const spin = now * 0.006 * (f.slot % 2 === 0 ? 1 : -1);
       g.save();
@@ -10482,7 +10598,7 @@
       drawSkillPips(ctx, f, fxKind === "skill");
       drawLethalLock(ctx, f, state.fighters.indexOf(f), isLight && !isImpactFrame);
       drawCoreFx(ctx, f, fxKind, isLight && !isImpactFrame);
-      drawSeason3Marks(ctx, f, now);
+      drawSeason3Marks(ctx, f, now, fxKind);
 
       // Fighter Name + HP Label cleanly outlined beneath Core
       ctx.save();
